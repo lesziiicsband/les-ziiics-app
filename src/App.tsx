@@ -482,6 +482,9 @@ export default function App() {
       });
       const apiPayload = {
         ID: newContrat.id,
+        id: newContrat.id,
+        contratId: newContrat.id,
+        contractId: newContrat.id,
         Numero_Contrat: newContrat.numero,
         Titre: newContrat.titre,
         Date: newContrat.date,
@@ -549,6 +552,9 @@ export default function App() {
 
       const apiPayload = {
         ID: updatedContrat.id,
+        id: updatedContrat.id,
+        contratId: updatedContrat.id,
+        contractId: updatedContrat.id,
         Numero_Contrat: updatedContrat.numero,
         Titre: updatedContrat.titre,
         Date: updatedContrat.date,
@@ -699,6 +705,30 @@ export default function App() {
     [showToast]
   );
 
+  const buildSetlistApiPayload = useCallback(
+    (contratId: string, record: ContractSetlist) => {
+      const matchedContrat = contratsRef.current.find((c) => c.id === contratId);
+      const numeroContrat = matchedContrat
+        ? matchedContrat.numero
+        : contratId === '__session_libre__'
+        ? 'SESSION_LIBRE'
+        : '';
+      return {
+        ID: contratId,
+        id: contratId,
+        contratId,
+        contractId: contratId,
+        Numero_Contrat: numeroContrat,
+        sets: record.sets,
+        parties: record.sets,
+        validated: Boolean(record.validated),
+        validatedAt: record.validatedAt ?? '',
+        updatedAt: record.updatedAt,
+      };
+    },
+    []
+  );
+
   const handleUpdateSetlist = useCallback(
     (contratId: string, sets: SetPart[]) => {
       const prevSetlist = setlistsRef.current[contratId];
@@ -709,6 +739,12 @@ export default function App() {
         contratId,
         sets,
         updatedAt: new Date().toISOString(),
+        validated: structureChanged ? false : Boolean(prevSetlist?.validated),
+        ...(structureChanged
+          ? {}
+          : prevSetlist?.validatedAt
+          ? { validatedAt: prevSetlist.validatedAt }
+          : {}),
       };
       setSetlists((prev) => {
         const next = { ...prev, [contratId]: updated };
@@ -716,24 +752,12 @@ export default function App() {
         return next;
       });
 
-      if (structureChanged) {
-        const matchedContrat = contratsRef.current.find((c) => c.id === contratId);
-        const targetLabel = matchedContrat
-          ? matchedContrat.titre || matchedContrat.numero
-          : contratId === '__session_libre__'
-          ? 'Session libre'
-          : 'Setlist';
-        pushNotification(
-          'setlist',
-          `${prevSetlist ? 'Setlist modifiée' : 'Nouvelle setlist'} : ${targetLabel}`
-        );
-      }
-
-      postBandAction('setlist', { ...updated }).then((res) => {
+      const payload = buildSetlistApiPayload(contratId, updated);
+      postBandAction('setlist', payload).then((res) => {
         if (res.ok) {
           showToast('Enregistré sur Google Sheet', 'success');
         } else {
-          setPendingSync(enqueuePendingSync({ type: 'setlist', payload: { ...updated } }));
+          setPendingSync(enqueuePendingSync({ type: 'setlist', payload }));
           showToast(
             `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
             'error'
@@ -741,7 +765,51 @@ export default function App() {
         }
       });
     },
-    [pushNotification, showToast]
+    [buildSetlistApiPayload, showToast]
+  );
+
+  const handleValidateSetlist = useCallback(
+    (contratId: string, sets: SetPart[]) => {
+      const hasContent = sets.some((s) => s.items.length > 0);
+      if (!hasContent) return;
+
+      const now = new Date().toISOString();
+      const updated: ContractSetlist = {
+        contratId,
+        sets,
+        updatedAt: now,
+        validated: true,
+        validatedAt: now,
+      };
+      setSetlists((prev) => {
+        const next = { ...prev, [contratId]: updated };
+        saveSetlists(next);
+        return next;
+      });
+
+      const matchedContrat = contratsRef.current.find((c) => c.id === contratId);
+      const targetLabel = matchedContrat
+        ? matchedContrat.titre || matchedContrat.numero
+        : contratId === '__session_libre__'
+        ? 'Session libre'
+        : 'Setlist';
+
+      pushNotification('setlist', `Setlist prête : ${targetLabel}`);
+
+      const payload = buildSetlistApiPayload(contratId, updated);
+      postBandAction('setlist', payload).then((res) => {
+        if (res.ok) {
+          showToast('Setlist validée · Enregistrée sur Google Sheet', 'success');
+        } else {
+          setPendingSync(enqueuePendingSync({ type: 'setlist', payload }));
+          showToast(
+            `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
+            'error'
+          );
+        }
+      });
+    },
+    [buildSetlistApiPayload, pushNotification, showToast]
   );
 
   const handleCacheToggle = useCallback(
@@ -916,6 +984,7 @@ export default function App() {
               selectedContratId={selectedSetlistContratId}
               onSelectContratId={setSelectedSetlistContratId}
               onUpdateSetlist={handleUpdateSetlist}
+              onValidateSetlist={handleValidateSetlist}
               pupitrePrincipal={effectivePupitrePrincipal}
               pupitreSecondaire={effectivePupitreSecondaire}
               pdfZoom={prefs.pdfZoom}

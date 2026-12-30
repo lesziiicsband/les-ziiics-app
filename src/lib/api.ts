@@ -185,6 +185,19 @@ function normalizeSetlist(row: RawRow, index: number): ContractSetlist | null {
     sets = rawSets as SetPart[];
   }
 
+  const rawValidated = row.validated ?? row.Validated ?? row.valide ?? row.Valide;
+  const validated =
+    rawValidated === true ||
+    rawValidated === 1 ||
+    normalizeText(String(rawValidated ?? '')) === 'true' ||
+    normalizeText(String(rawValidated ?? '')) === 'oui' ||
+    normalizeText(String(rawValidated ?? '')) === '1';
+  const validatedAt = pickString(
+    row,
+    ['validatedAt', 'ValidatedAt', 'Date_Validation'],
+    ''
+  );
+
   return {
     contratId,
     sets: sets.slice(0, 5).map((s, sIdx) => ({
@@ -193,6 +206,8 @@ function normalizeSetlist(row: RawRow, index: number): ContractSetlist | null {
       items: Array.isArray(s.items) ? s.items : [],
     })),
     updatedAt: pickString(row, ['updatedAt', 'UpdatedAt', 'Date_Maj'], new Date().toISOString()),
+    ...(validated ? { validated: true } : {}),
+    ...(validatedAt ? { validatedAt } : {}),
   };
 }
 
@@ -276,25 +291,68 @@ export async function postBandAction(
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return { ok: false, error: 'Hors-ligne — action mise en file d’attente' };
   }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    // Use mode: "no-cors" + text/plain (never application/json) so browsers
-    // send the POST directly to Google Apps Script without CORS preflight blocking.
+    // Use text/plain (CORS simple request, no preflight OPTIONS) without no-cors
+    // so we can verify the real HTTP status and Google Apps Script JSON response.
     const response = await fetch(APPS_SCRIPT_URL, {
       method: 'POST',
-      mode: 'no-cors',
       redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ action, ...payload }),
+      signal: controller.signal,
     });
 
-    // With mode: "no-cors", a resolved fetch returns an opaque response (status 0),
-    // which means the request was dispatched successfully to Google Apps Script.
-    if (response.type === 'opaque' || response.ok) {
+    if (!response.ok) {
+      return { ok: false, error: `Erreur HTTP ${response.status}` };
+    }
+
+    const rawText = (await response.text()).trim();
+    if (!rawText) {
       return { ok: true };
     }
-    return { ok: false, error: `Réponse inattendue (${response.status})` };
+
+    const lower = rawText.toLowerCase();
+    if (lower.startsWith('<!doctype html') || lower.startsWith('<html')) {
+      return { ok: false, error: 'Réponse HTML inattendue du script Google' };
+    }
+
+    if (rawText.startsWith('{') || rawText.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(rawText) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const statusStr = String(parsed.status ?? '').toLowerCase();
+          const hasError =
+            parsed.ok === false ||
+            parsed.success === false ||
+            statusStr === 'error' ||
+            statusStr === 'ko' ||
+            (typeof parsed.error === 'string' && parsed.error.trim() !== '');
+          if (hasError) {
+            const errMsg =
+              (typeof parsed.error === 'string' && parsed.error.trim()) ||
+              (typeof parsed.message === 'string' && parsed.message.trim()) ||
+              'Refusé par Google Apps Script';
+            return { ok: false, error: errMsg };
+          }
+          return { ok: true };
+        }
+      } catch {
+        // Non-JSON text with HTTP 200 falls through below
+      }
+    }
+
+    return { ok: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erreur réseau';
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    const message = isAbort
+      ? 'Délai dépassé (Google Sheet ne répond pas)'
+      : err instanceof Error
+      ? err.message
+      : 'Erreur réseau';
     return { ok: false, error: message };
+  } finally {
+    clearTimeout(timeout);
   }
 }

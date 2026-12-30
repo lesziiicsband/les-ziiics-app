@@ -516,6 +516,14 @@
                 try { sets = JSON.parse(sets); } catch { sets = []; }
               }
               if (!Array.isArray(sets)) sets = [];
+              const rawValidated = r.validated ?? r.Validated ?? r.valide ?? r.Valide;
+              const validated =
+                rawValidated === true ||
+                rawValidated === 1 ||
+                normalizeText(String(rawValidated ?? '')) === 'true' ||
+                normalizeText(String(rawValidated ?? '')) === 'oui' ||
+                normalizeText(String(rawValidated ?? '')) === '1';
+              const validatedAt = pickStr(r, ['validatedAt', 'ValidatedAt', 'Date_Validation'], '');
               return {
                 contratId: cid,
                 sets: sets.slice(0, MAX_SETS).map((s, si) => ({
@@ -524,6 +532,8 @@
                   items: Array.isArray(s.items) ? s.items : [],
                 })),
                 updatedAt: pickStr(r, ['updatedAt', 'UpdatedAt'], new Date().toISOString()),
+                ...(validated ? { validated: true } : {}),
+                ...(validatedAt ? { validatedAt } : {}),
               };
             })
             .filter(Boolean);
@@ -535,20 +545,60 @@
           if (!navigator.onLine) {
             return { ok: false, error: 'Hors-ligne — action mise en file d’attente' };
           }
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 15000);
           try {
             const response = await fetch(APPS_SCRIPT_URL, {
               method: 'POST',
-              mode: 'no-cors',
               redirect: 'follow',
               headers: { 'Content-Type': 'text/plain;charset=utf-8' },
               body: JSON.stringify({ action, ...payload }),
+              signal: controller.signal,
             });
-            if (response.type === 'opaque' || response.ok) {
-              return { ok: true };
+            if (!response.ok) {
+              return { ok: false, error: `Erreur HTTP ${response.status}` };
             }
-            return { ok: false, error: `Réponse inattendue (${response.status})` };
+            const rawText = (await response.text()).trim();
+            if (!rawText) return { ok: true };
+            const lower = rawText.toLowerCase();
+            if (lower.startsWith('<!doctype html') || lower.startsWith('<html')) {
+              return { ok: false, error: 'Réponse HTML inattendue du script Google' };
+            }
+            if (rawText.startsWith('{') || rawText.startsWith('[')) {
+              try {
+                const parsed = JSON.parse(rawText);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  const statusStr = String(parsed.status ?? '').toLowerCase();
+                  const hasError =
+                    parsed.ok === false ||
+                    parsed.success === false ||
+                    statusStr === 'error' ||
+                    statusStr === 'ko' ||
+                    (typeof parsed.error === 'string' && parsed.error.trim() !== '');
+                  if (hasError) {
+                    const errMsg =
+                      (typeof parsed.error === 'string' && parsed.error.trim()) ||
+                      (typeof parsed.message === 'string' && parsed.message.trim()) ||
+                      'Refusé par Google Apps Script';
+                    return { ok: false, error: errMsg };
+                  }
+                  return { ok: true };
+                }
+              } catch {}
+            }
+            return { ok: true };
           } catch (err) {
-            return { ok: false, error: err && err.message ? err.message : 'Erreur réseau' };
+            const isAbort = err && err.name === 'AbortError';
+            return {
+              ok: false,
+              error: isAbort
+                ? 'Délai dépassé (Google Sheet ne répond pas)'
+                : err && err.message
+                ? err.message
+                : 'Erreur réseau',
+            };
+          } finally {
+            clearTimeout(timeout);
           }
         }
 
@@ -1235,7 +1285,8 @@
           state.contratModal = null;
           render();
           const payload = {
-            ID: c.id, Numero_Contrat: c.numero, Titre: c.titre, Date: c.date,
+            ID: c.id, id: c.id, contratId: c.id, contractId: c.id,
+            Numero_Contrat: c.numero, Titre: c.titre, Date: c.date,
             Heure_RDV: c.heureRdv, Plage_Horaire_Signee: c.plageHoraire, Lieu: c.lieu,
             Tenue: c.tenue, Tarif: c.tarif, Notes: c.notes || '', Statut: c.statut,
           };
@@ -1268,7 +1319,8 @@
           state.contratModal = null;
           render();
           const payload = {
-            ID: updated.id, Numero_Contrat: updated.numero, Titre: updated.titre, Date: updated.date,
+            ID: updated.id, id: updated.id, contratId: updated.id, contractId: updated.id,
+            Numero_Contrat: updated.numero, Titre: updated.titre, Date: updated.date,
             Heure_RDV: updated.heureRdv, Plage_Horaire_Signee: updated.plageHoraire, Lieu: updated.lieu,
             Tenue: updated.tenue, Tarif: updated.tarif, Notes: updated.notes || '', Statut: updated.statut,
           };
@@ -1320,22 +1372,69 @@
           render();
         }
 
+        function buildSetlistPayload(contratId, record) {
+          const c = getContrats().find((x) => x.id === contratId);
+          const numeroContrat = c ? c.numero : (contratId === FREE_SESSION_ID ? 'SESSION_LIBRE' : '');
+          return {
+            ID: contratId,
+            id: contratId,
+            contratId,
+            contractId: contratId,
+            Numero_Contrat: numeroContrat,
+            sets: record.sets,
+            parties: record.sets,
+            validated: Boolean(record.validated),
+            validatedAt: record.validatedAt || '',
+            updatedAt: record.updatedAt,
+          };
+        }
+
         function saveSetlist(contratId, sets) {
           const prev = state.setlists[contratId];
           const structureChanged = !prev || setlistStructureKey(prev.sets) !== setlistStructureKey(sets);
-          const updated = { contratId, sets: sets.slice(0, MAX_SETS), updatedAt: new Date().toISOString() };
+          const updated = {
+            contratId,
+            sets: sets.slice(0, MAX_SETS),
+            updatedAt: new Date().toISOString(),
+            validated: structureChanged ? false : Boolean(prev && prev.validated),
+            ...(!structureChanged && prev && prev.validatedAt ? { validatedAt: prev.validatedAt } : {}),
+          };
           state.setlists[contratId] = updated;
           writeJson(STORAGE_KEYS.setlists, state.setlists);
-          if (structureChanged) {
-            const c = getContrats().find((x) => x.id === contratId);
-            const target = c ? (c.titre || c.numero) : (contratId === FREE_SESSION_ID ? 'Session libre' : 'Setlist');
-            pushNotification('setlist', `${prev ? 'Setlist modifiée' : 'Nouvelle setlist'} : ${target}`);
-          }
           render();
-          postBandAction('setlist', { ...updated }).then((res) => {
+          const payload = buildSetlistPayload(contratId, updated);
+          postBandAction('setlist', payload).then((res) => {
             if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
             else {
-              enqueue('setlist', { ...updated });
+              enqueue('setlist', payload);
+              showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
+            }
+          });
+        }
+
+        function validateSetlist(contratId) {
+          const cur = (state.setlists[contratId] && state.setlists[contratId].sets) || [];
+          const hasContent = cur.some((s) => Array.isArray(s.items) && s.items.length > 0);
+          if (!hasContent) return;
+          const now = new Date().toISOString();
+          const updated = {
+            contratId,
+            sets: cur.slice(0, MAX_SETS),
+            updatedAt: now,
+            validated: true,
+            validatedAt: now,
+          };
+          state.setlists[contratId] = updated;
+          writeJson(STORAGE_KEYS.setlists, state.setlists);
+          const c = getContrats().find((x) => x.id === contratId);
+          const target = c ? (c.titre || c.numero) : (contratId === FREE_SESSION_ID ? 'Session libre' : 'Setlist');
+          pushNotification('setlist', `Setlist prête : ${target}`);
+          render();
+          const payload = buildSetlistPayload(contratId, updated);
+          postBandAction('setlist', payload).then((res) => {
+            if (res.ok) showToast('Setlist validée · Enregistrée sur Google Sheet', 'success');
+            else {
+              enqueue('setlist', payload);
               showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
             }
           });
@@ -1663,9 +1762,12 @@
             state.setlistContratId && (state.setlistContratId === FREE_SESSION_ID || contrats.some((c) => c.id === state.setlistContratId))
               ? state.setlistContratId
               : (contrats[0] && contrats[0].id) || FREE_SESSION_ID;
-          const sets = (state.setlists[effCid] && state.setlists[effCid].sets && state.setlists[effCid].sets.length)
-            ? state.setlists[effCid].sets.slice(0, MAX_SETS)
+          const curRecord = state.setlists[effCid];
+          const isValidated = Boolean(curRecord && curRecord.validated);
+          const sets = (curRecord && curRecord.sets && curRecord.sets.length)
+            ? curRecord.sets.slice(0, MAX_SETS)
             : [{ id: 'set-1', name: 'Partie 1', items: [] }];
+          const totalItems = sets.reduce((sum, s) => sum + (Array.isArray(s.items) ? s.items.length : 0), 0);
           const idx = Math.min(state.activeSetIdx, sets.length - 1);
           const activeSet = sets[idx];
           const pp = getPupitrePrincipal();
@@ -1715,8 +1817,12 @@
                 <h1 class="font-display text-3xl sm:text-4xl font-extrabold leading-none">Setlists &amp; Live</h1>
                 <p class="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">1 à 5 parties maximum · Modification rapide avant de jouer</p>
               </div>
-              <button data-action="toggle-stage" class="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">▶ Mode scène</button>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" data-action="validate-setlist" data-cid="${esc(effCid)}" ${totalItems === 0 ? 'disabled' : ''} title="${totalItems === 0 ? 'Ajoutez au moins un morceau pour valider' : isValidated ? 'Setlist prête — cliquer pour renvoyer la notification' : 'Valider la setlist et notifier les musiciens'}" class="min-h-[44px] px-4 rounded-xl text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${isValidated ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-[#0a0a0b] text-white dark:bg-white dark:text-[#0a0a0b] hover:opacity-90'}">✓ Validé</button>
+                <button data-action="toggle-stage" class="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">▶ Mode scène</button>
+              </div>
             </div>
+            ${isValidated ? `<div class="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">✓ Setlist prête et validée — vous pouvez continuer à la modifier et la re-valider à tout moment.</div>` : ''}
             <select id="setlist-contrat-select" class="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-semibold">
               ${contrats.map((c) => `<option value="${esc(c.id)}" ${c.id === effCid ? 'selected' : ''}>Contrat #${esc(c.numero)} — ${esc(c.titre)}</option>`).join('')}
               <option value="${FREE_SESSION_ID}" ${effCid === FREE_SESSION_ID ? 'selected' : ''}>Répétition / Session libre</option>
@@ -2269,6 +2375,7 @@
             render();
           } else if (act === 'select-set') { state.activeSetIdx = +btn.dataset.idx; render(); }
           else if (act === 'toggle-stage') { state.stageMode = !state.stageMode; render(); }
+          else if (act === 'validate-setlist') { validateSetlist(btn.dataset.cid); }
           else if (act === 'add-set') {
             const cid = btn.dataset.cid;
             const cur = (state.setlists[cid] && state.setlists[cid].sets) || [{ id: 'set-1', name: 'Partie 1', items: [] }];

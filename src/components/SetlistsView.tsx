@@ -34,6 +34,7 @@ interface SetlistsViewProps {
   selectedContratId: string;
   onSelectContratId: (id: string) => void;
   onUpdateSetlist: (contratId: string, sets: SetPart[]) => void;
+  onValidateSetlist: (contratId: string, sets: SetPart[]) => void;
   pupitrePrincipal: string;
   pupitreSecondaire: string;
   pdfZoom: number;
@@ -56,6 +57,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   selectedContratId,
   onSelectContratId,
   onUpdateSetlist,
+  onValidateSetlist,
   pupitrePrincipal,
   pupitreSecondaire,
   pdfZoom,
@@ -68,11 +70,19 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
       ? selectedContratId
       : contrats[0]?.id ?? FREE_SESSION_ID;
 
+  const currentSetlistRecord = setlists[effectiveContratId];
+  const isValidated = Boolean(currentSetlistRecord?.validated);
+
   const currentSets = useMemo<SetPart[]>(() => {
-    const saved = setlists[effectiveContratId]?.sets;
+    const saved = currentSetlistRecord?.sets;
     if (saved && saved.length > 0) return saved.slice(0, MAX_SETS);
     return makeDefaultSets();
-  }, [setlists, effectiveContratId]);
+  }, [currentSetlistRecord]);
+
+  const totalItems = useMemo(
+    () => currentSets.reduce((sum, s) => sum + s.items.length, 0),
+    [currentSets]
+  );
 
   const [activeSetIdx, setActiveSetIdx] = useState(0);
   const [quickNum, setQuickNum] = useState('');
@@ -431,15 +441,45 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setStageMode(true)}
-          className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap"
-        >
-          <Play className="w-4 h-4 fill-current" />
-          <span>Mode scène</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={totalItems === 0}
+            onClick={() => onValidateSetlist(effectiveContratId, currentSets)}
+            title={
+              totalItems === 0
+                ? 'Ajoutez au moins un morceau pour valider'
+                : isValidated
+                ? 'Setlist prête — cliquer pour renvoyer la notification'
+                : 'Valider la setlist et notifier les musiciens'
+            }
+            className={`inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl text-sm font-bold active:scale-[0.98] transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+              isValidated
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-[#0a0a0b] text-white dark:bg-white dark:text-[#0a0a0b] hover:opacity-90'
+            }`}
+          >
+            <Check className="w-4 h-4 stroke-[2.5]" />
+            <span>Validé</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStageMode(true)}
+            className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap"
+          >
+            <Play className="w-4 h-4 fill-current" />
+            <span>Mode scène</span>
+          </button>
+        </div>
       </div>
+
+      {isValidated && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+          <Check className="w-4 h-4 shrink-0" />
+          <span>Setlist prête et validée — vous pouvez continuer à la modifier et la re-valider à tout moment.</span>
+        </div>
+      )}
 
       {/* Contract Selector */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">

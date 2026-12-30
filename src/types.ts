@@ -89,6 +89,8 @@ export interface ContractSetlist {
   contratId: string;
   sets: SetPart[];
   updatedAt: string;
+  validated?: boolean;
+  validatedAt?: string;
 }
 
 export interface UserPreferences {
