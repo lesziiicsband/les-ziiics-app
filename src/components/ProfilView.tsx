@@ -1,0 +1,424 @@
+import React, { useMemo } from 'react';
+import {
+  CloudDownload,
+  Monitor,
+  Moon,
+  RefreshCw,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import {
+  ALL_PUPITRES,
+  PUPITRE_GROUPS,
+  formatSyncTime,
+  getPupitreGroupKey,
+} from '../lib/constants';
+import { PWAInstallButton } from './PWAInstallButton';
+import type { OfflineMeta } from '../lib/storage';
+import type {
+  Membre,
+  RepertoireSort,
+  TabId,
+  TextSize,
+  ThemeMode,
+  UserPreferences,
+} from '../types';
+
+interface ProfilViewProps {
+  membres: Membre[];
+  prefs: UserPreferences;
+  onUpdatePrefs: (patch: Partial<UserPreferences>) => void;
+  effectivePupitrePrincipal: string;
+  effectivePupitreSecondaire: string;
+  lastSyncedAt?: string;
+  pendingCount: number;
+  cachedPdfCount: number;
+  offlineMeta: OfflineMeta;
+  isPreloading: boolean;
+  preloadProgress: { done: number; total: number } | null;
+  onPreloadOffline: () => void;
+  onClearPdfCache: () => void;
+  onRefresh: () => void;
+  isSyncing: boolean;
+}
+
+export const ProfilView: React.FC<ProfilViewProps> = ({
+  membres,
+  prefs,
+  onUpdatePrefs,
+  effectivePupitrePrincipal,
+  effectivePupitreSecondaire,
+  lastSyncedAt,
+  pendingCount,
+  cachedPdfCount,
+  offlineMeta,
+  isPreloading,
+  preloadProgress,
+  onPreloadOffline,
+  onClearPdfCache,
+  onRefresh,
+  isSyncing,
+}) => {
+  const activeMember = useMemo(
+    () => membres.find((m) => m.ID === prefs.activeMemberId) ?? membres[0] ?? null,
+    [membres, prefs.activeMemberId]
+  );
+
+  const groupedRoster = useMemo(() => {
+    return PUPITRE_GROUPS.map((group) => ({
+      ...group,
+      members: membres.filter((m) => getPupitreGroupKey(m.Pupitre_Principal) === group.key),
+    }));
+  }, [membres]);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-none">
+          Profil &amp; Personnalisation
+        </h1>
+        <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">
+          Réglages enregistrés sur cet appareil · Aucune donnée personnelle stockée
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Left Column: Musician Selection + Display Preferences */}
+        <div className="xl:col-span-7 space-y-6">
+          {/* Musician Identity Card */}
+          <section className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6 space-y-4">
+            <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white">
+              Mon profil musicien
+            </h2>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                Choisir mon nom parmi les {membres.length || 10} musiciens
+              </span>
+              <select
+                value={activeMember?.ID ?? ''}
+                onChange={(e) => {
+                  const chosen = membres.find((m) => m.ID === e.target.value);
+                  onUpdatePrefs({
+                    activeMemberId: e.target.value,
+                    overridePupitrePrincipal: chosen?.Pupitre_Principal,
+                    overridePupitreSecondaire: chosen?.Pupitre_Secondaire,
+                  });
+                }}
+                className="mt-1.5 w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-semibold text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+              >
+                {membres.length === 0 && (
+                  <option value="">En attente de synchronisation…</option>
+                )}
+                {membres.map((m) => (
+                  <option key={m.ID} value={m.ID}>
+                    {m.Nom} — {m.Pupitre_Principal}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                  Pupitre principal
+                </span>
+                <select
+                  value={effectivePupitrePrincipal}
+                  onChange={(e) => onUpdatePrefs({ overridePupitrePrincipal: e.target.value })}
+                  className="mt-1.5 w-full min-h-[48px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-medium text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                >
+                  {ALL_PUPITRES.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                  Pupitre secondaire
+                </span>
+                <select
+                  value={effectivePupitreSecondaire}
+                  onChange={(e) => onUpdatePrefs({ overridePupitreSecondaire: e.target.value })}
+                  className="mt-1.5 w-full min-h-[48px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-medium text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                >
+                  <option value="">Aucun</option>
+                  {ALL_PUPITRES.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </section>
+
+          {/* Display Preferences */}
+          <section className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6 space-y-5">
+            <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white">
+              Affichage &amp; Préférences
+            </h2>
+
+            {/* Theme */}
+            <div>
+              <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                Thème
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'light', label: 'Clair', icon: Sun },
+                    { id: 'dark', label: 'Sombre', icon: Moon },
+                    { id: 'auto', label: 'Auto', icon: Monitor },
+                  ] as Array<{ id: ThemeMode; label: string; icon: React.ComponentType<{ className?: string }> }>
+                ).map(({ id, label, icon: Icon }) => {
+                  const active = prefs.theme === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => onUpdatePrefs({ theme: id })}
+                      className={`min-h-[48px] rounded-xl border text-sm font-semibold inline-flex items-center justify-center gap-2 transition ${
+                        active
+                          ? 'bg-[#facc15] border-[#facc15] text-[#0a0a0b] font-bold'
+                          : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] text-neutral-700 dark:text-neutral-300 hover:border-neutral-400 dark:hover:border-neutral-600'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Text Size */}
+            <div>
+              <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                Taille du texte
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'normal', label: 'Normal' },
+                    { id: 'large', label: 'Grand' },
+                    { id: 'xlarge', label: 'Très grand' },
+                  ] as Array<{ id: TextSize; label: string }>
+                ).map(({ id, label }) => {
+                  const active = prefs.textSize === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => onUpdatePrefs({ textSize: id })}
+                      className={`min-h-[48px] rounded-xl border text-sm font-semibold transition ${
+                        active
+                          ? 'bg-[#0a0a0b] border-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:border-[#facc15] dark:text-[#0a0a0b] font-bold'
+                          : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] text-neutral-700 dark:text-neutral-300 hover:border-neutral-400 dark:hover:border-neutral-600'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* PDF Zoom */}
+            <div>
+              <div className="flex items-center justify-between text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                <span>Zoom PDF par défaut</span>
+                <span className="font-mono-num text-neutral-950 dark:text-[#facc15] font-bold">
+                  {prefs.pdfZoom}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={75}
+                max={200}
+                step={5}
+                value={prefs.pdfZoom}
+                onChange={(e) => onUpdatePrefs({ pdfZoom: Number(e.target.value) })}
+                className="w-full accent-[#eab308] h-2 cursor-pointer"
+              />
+              <div className="flex justify-between text-[11px] font-mono-num text-neutral-400 mt-1">
+                <span>75%</span>
+                <span>100%</span>
+                <span>150%</span>
+                <span>200%</span>
+              </div>
+            </div>
+
+            {/* Default Opening Tab + Repertoire Sort */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                  Onglet d’ouverture par défaut
+                </span>
+                <select
+                  value={prefs.defaultTab}
+                  onChange={(e) => onUpdatePrefs({ defaultTab: e.target.value as TabId })}
+                  className="mt-1.5 w-full min-h-[48px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-medium text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                >
+                  <option value="agenda">Agenda &amp; Sondages</option>
+                  <option value="partitions">Partitions</option>
+                  <option value="setlists">Setlists &amp; Live</option>
+                  <option value="profil">Profil</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                  Tri du répertoire
+                </span>
+                <select
+                  value={prefs.repertoireSort}
+                  onChange={(e) =>
+                    onUpdatePrefs({ repertoireSort: e.target.value as RepertoireSort })
+                  }
+                  className="mt-1.5 w-full min-h-[48px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-medium text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                >
+                  <option value="numero">Par numéro</option>
+                  <option value="titre">Par titre (A–Z)</option>
+                </select>
+              </label>
+            </div>
+          </section>
+        </div>
+
+        {/* Right Column: Offline / PWA + Band Roster */}
+        <div className="xl:col-span-5 space-y-6">
+          {/* Offline Preload & PWA Install */}
+          <section className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6 space-y-4">
+            <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white">
+              Hors-ligne &amp; Installation
+            </h2>
+
+            <div className="text-xs text-neutral-600 dark:text-neutral-400 space-y-1 font-mono-num">
+              <div>Dernière synchro API : {formatSyncTime(lastSyncedAt)}</div>
+              <div>PDF en cache : {cachedPdfCount}</div>
+              {pendingCount > 0 && (
+                <div className="text-[#ca8a04] dark:text-[#facc15] font-bold">
+                  Actions en attente d’envoi : {pendingCount}
+                </div>
+              )}
+              {offlineMeta.lastPreloadAt && (
+                <div>
+                  Dernier préchargement : {formatSyncTime(offlineMeta.lastPreloadAt)}
+                </div>
+              )}
+            </div>
+
+            {preloadProgress && preloadProgress.total > 0 && (
+              <div className="space-y-1.5">
+                <div className="h-2 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
+                  <div
+                    className="h-full bg-[#facc15] transition-all duration-200"
+                    style={{
+                      width: `${(preloadProgress.done / preloadProgress.total) * 100}%`,
+                    }}
+                  />
+                </div>
+                <div className="text-xs font-mono-num text-neutral-500">
+                  {preloadProgress.done}/{preloadProgress.total} ressources traitées
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onPreloadOffline}
+              disabled={isPreloading}
+              className="w-full min-h-[48px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-[#eab308] disabled:opacity-60 active:scale-[0.99] transition"
+            >
+              <CloudDownload className="w-4 h-4 stroke-[2.2]" />
+              <span>
+                {isPreloading
+                  ? 'Préchargement en cours…'
+                  : 'Tout précharger pour le hors-ligne'}
+              </span>
+            </button>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={isSyncing}
+                className="flex-1 min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-neutral-800 dark:text-neutral-200 inline-flex items-center justify-center gap-1.5 hover:border-[#eab308] transition"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>Synchroniser</span>
+              </button>
+              {cachedPdfCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearPdfCache}
+                  className="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-neutral-600 dark:text-neutral-300 inline-flex items-center justify-center gap-1.5 hover:text-red-600 dark:hover:text-red-400 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Vider PDF</span>
+                </button>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800">
+              <PWAInstallButton variant="full" />
+            </div>
+          </section>
+
+          {/* Band Roster by Pupitre (Strictly No Contact Data) */}
+          <section className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white">
+                Pupitres du groupe
+              </h2>
+              <span className="font-mono-num text-xs text-neutral-500 dark:text-neutral-400">
+                {membres.length || 10} musiciens
+              </span>
+            </div>
+
+            <div className="mt-4 divide-y divide-neutral-200 dark:divide-neutral-800">
+              {groupedRoster.map((group) => (
+                <div key={group.key} className="py-3 first:pt-0 last:pb-0">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-sm font-bold text-neutral-950 dark:text-white">
+                      {group.label}
+                    </span>
+                    <span className="font-mono-num text-xs font-semibold text-[#ca8a04] dark:text-[#facc15]">
+                      {group.members.length}/{group.target}
+                    </span>
+                  </div>
+                  {group.members.length > 0 ? (
+                    <ul className="mt-1.5 space-y-1">
+                      {group.members.map((m) => (
+                        <li
+                          key={m.ID}
+                          className="text-sm text-neutral-700 dark:text-neutral-300 flex items-baseline justify-between gap-2"
+                        >
+                          <span className="truncate">{m.Nom}</span>
+                          {m.Pupitre_Secondaire &&
+                            m.Pupitre_Secondaire !== m.Pupitre_Principal && (
+                              <span className="text-[11px] text-neutral-500 shrink-0">
+                                {m.Pupitre_Secondaire}
+                              </span>
+                            )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-xs text-neutral-400">
+                      Aucun musicien rattaché
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};

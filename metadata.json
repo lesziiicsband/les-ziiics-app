@@ -1,0 +1,6 @@
+{
+  "name": "Les Ziiics",
+  "description": "Application mobile-first hors-ligne pour le brass band Les Ziiics : agenda et quorum par pupitre, partitions PDF, setlists live et mode scène.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

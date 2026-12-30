@@ -1,0 +1,770 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
+import { fetchBandData, postBandAction } from './lib/api';
+import { formatPdfEmbedUrl, normalizeContratStatut } from './lib/constants';
+import {
+  cachePdfUrl,
+  clearAllCachedPdfs,
+  getAllCachedPdfUrls,
+  removeCachedPdfUrl,
+} from './lib/pdfCache';
+import {
+  enqueuePendingSync,
+  loadApiCache,
+  loadContratOverrides,
+  loadLocalContrats,
+  loadLocalPieces,
+  loadOfflineMeta,
+  loadPendingSync,
+  loadPieceOverrides,
+  loadPreferences,
+  loadSetlists,
+  loadVotesOverride,
+  saveApiCache,
+  saveContratOverrides,
+  saveLocalContrats,
+  saveLocalPieces,
+  saveOfflineMeta,
+  savePendingSync,
+  savePieceOverrides,
+  savePreferences,
+  saveSetlists,
+  saveVotesOverride,
+  type OfflineMeta,
+  type PieceOverride,
+} from './lib/storage';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { BottomNav } from './components/BottomNav';
+import { AgendaView } from './components/AgendaView';
+import { PartitionsView, type SaveMorceauInput } from './components/PartitionsView';
+import { SetlistsView } from './components/SetlistsView';
+import { ProfilView } from './components/ProfilView';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import type {
+  ApiPayload,
+  Contrat,
+  ContractSetlist,
+  PendingSyncAction,
+  RepertoirePiece,
+  SetPart,
+  TabId,
+  UserPreferences,
+  VoteStatus,
+} from './types';
+
+export default function App() {
+  const isOnline = useOnlineStatus();
+
+  const [prefs, setPrefs] = useState<UserPreferences>(() => loadPreferences());
+  const [activeTab, setActiveTab] = useState<TabId>(() => loadPreferences().defaultTab);
+
+  const [apiData, setApiData] = useState<ApiPayload>(() => {
+    const cached = loadApiCache();
+    return (
+      cached ?? {
+        membres: [],
+        contrats: [],
+        repertoire: [],
+        setlists: [],
+        syncedAt: '',
+      }
+    );
+  });
+
+  const [localContrats, setLocalContrats] = useState<Contrat[]>(() => loadLocalContrats());
+  const [contratOverrides, setContratOverrides] = useState<
+    Record<string, Partial<Omit<Contrat, 'id' | 'votes' | 'source'>>>
+  >(() => loadContratOverrides());
+  const [localPieces, setLocalPieces] = useState<RepertoirePiece[]>(() => loadLocalPieces());
+  const [pieceOverrides, setPieceOverrides] = useState<Record<string, PieceOverride>>(() =>
+    loadPieceOverrides()
+  );
+  const [votesOverride, setVotesOverride] = useState<Record<string, Record<string, VoteStatus>>>(
+    () => loadVotesOverride()
+  );
+  const [setlists, setSetlists] = useState<Record<string, ContractSetlist>>(() => loadSetlists());
+  const [pendingSync, setPendingSync] = useState<PendingSyncAction[]>(() => loadPendingSync());
+  const [selectedSetlistContratId, setSelectedSetlistContratId] = useState<string>('');
+
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [cachedUrls, setCachedUrls] = useState<Set<string>>(() => new Set());
+  const [offlineMeta, setOfflineMeta] = useState<OfflineMeta>(() => loadOfflineMeta());
+  const [isPreloading, setIsPreloading] = useState(false);
+  const [preloadProgress, setPreloadProgress] = useState<{ done: number; total: number } | null>(
+    null
+  );
+  const [toast, setToast] = useState<{
+    message: string;
+    variant: 'info' | 'success' | 'error';
+  } | null>(null);
+  const toastTimerRef = React.useRef<number | null>(null);
+
+  const showToast = useCallback(
+    (message: string, variant: 'info' | 'success' | 'error' = 'info') => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToast({ message, variant });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast((prev) => (prev?.message === message ? null : prev));
+      }, variant === 'error' ? 4500 : 3200);
+    },
+    []
+  );
+
+  // Apply theme (light / dark / auto)
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark =
+        prefs.theme === 'dark' || (prefs.theme === 'auto' && media.matches);
+      document.documentElement.classList.toggle('dark', isDark);
+      const metaTheme = document.getElementById('meta-theme-color');
+      if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0A0A0B' : '#F6F6F2');
+    };
+    apply();
+    if (prefs.theme === 'auto') {
+      media.addEventListener('change', apply);
+      return () => media.removeEventListener('change', apply);
+    }
+  }, [prefs.theme]);
+
+  // Apply text scale preference
+  useEffect(() => {
+    const scale =
+      prefs.textSize === 'xlarge' ? '1.16' : prefs.textSize === 'large' ? '1.08' : '1';
+    document.documentElement.style.setProperty('--app-font-scale', scale);
+  }, [prefs.textSize]);
+
+  // Persist preferences
+  const updatePrefs = useCallback((patch: Partial<UserPreferences>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      savePreferences(next);
+      return next;
+    });
+  }, []);
+
+  // Load cached PDF list on mount
+  useEffect(() => {
+    getAllCachedPdfUrls().then(setCachedUrls);
+  }, []);
+
+  // Flush pending offline actions when online
+  const flushPendingQueue = useCallback(async () => {
+    const queue = loadPendingSync();
+    if (queue.length === 0 || !navigator.onLine) return;
+    const remaining: PendingSyncAction[] = [];
+    for (const action of queue) {
+      const res = await postBandAction(action.type, action.payload);
+      if (!res.ok) remaining.push(action);
+    }
+    savePendingSync(remaining);
+    setPendingSync(remaining);
+  }, []);
+
+  // Sync live data from Google Apps Script API
+  const refreshData = useCallback(
+    async (silent = false) => {
+      if (!navigator.onLine) {
+        if (!silent) showToast('Mode hors-ligne : données locales affichées');
+        return;
+      }
+      setIsSyncing(true);
+      setSyncError(null);
+      try {
+        const fresh = await fetchBandData();
+        setApiData(fresh);
+        saveApiCache(fresh);
+
+        // Merge API setlists without clobbering more recent local edits
+        if (fresh.setlists.length > 0) {
+          setSetlists((prev) => {
+            const next = { ...prev };
+            for (const remote of fresh.setlists) {
+              const local = next[remote.contratId];
+              if (!local || new Date(remote.updatedAt) >= new Date(local.updatedAt)) {
+                next[remote.contratId] = remote;
+              }
+            }
+            saveSetlists(next);
+            return next;
+          });
+        }
+
+        // Auto-select first member if none chosen yet
+        if (fresh.membres.length > 0) {
+          setPrefs((prev) => {
+            if (prev.activeMemberId && fresh.membres.some((m) => m.ID === prev.activeMemberId)) {
+              return prev;
+            }
+            const first = fresh.membres[0];
+            const next: UserPreferences = {
+              ...prev,
+              activeMemberId: first.ID,
+              overridePupitrePrincipal: prev.overridePupitrePrincipal || first.Pupitre_Principal,
+              overridePupitreSecondaire:
+                prev.overridePupitreSecondaire !== undefined
+                  ? prev.overridePupitreSecondaire
+                  : first.Pupitre_Secondaire,
+            };
+            savePreferences(next);
+            return next;
+          });
+        }
+
+        await flushPendingQueue();
+        if (!silent) showToast('Données synchronisées');
+      } catch {
+        setSyncError('Synchronisation impossible pour le moment. Cache local utilisé.');
+        if (!silent) showToast('API indisponible : cache local conservé');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [flushPendingQueue, showToast]
+  );
+
+  // Initial silent fetch on boot
+  useEffect(() => {
+    refreshData(true);
+  }, [refreshData]);
+
+  // Retry flushing queue when connectivity returns
+  useEffect(() => {
+    if (isOnline && pendingSync.length > 0) {
+      flushPendingQueue();
+    }
+  }, [isOnline, pendingSync.length, flushPendingQueue]);
+
+  // Merged contracts with field overrides, safe defaults, and vote overrides
+  const allContrats = useMemo<Contrat[]>(() => {
+    const merged = [...apiData.contrats, ...localContrats];
+    return merged.map((c) => {
+      const ovFields = contratOverrides[c.id];
+      const ovVotes = votesOverride[c.id];
+      const withFields = ovFields ? { ...c, ...ovFields } : c;
+      return {
+        ...withFields,
+        tarif: withFields.tarif ?? '',
+        statut: normalizeContratStatut(withFields.statut),
+        votes: ovVotes ? { ...withFields.votes, ...ovVotes } : withFields.votes,
+      };
+    });
+  }, [apiData.contrats, localContrats, contratOverrides, votesOverride]);
+
+  // Merged repertoire with local edit overrides
+  const allRepertoire = useMemo<RepertoirePiece[]>(() => {
+    const merged = [...apiData.repertoire, ...localPieces];
+    return merged.map((p) => {
+      const ov = pieceOverrides[p.id];
+      if (!ov) return p;
+      return {
+        ...p,
+        numero: ov.numero ?? p.numero,
+        titre: ov.titre ?? p.titre,
+        style: ov.style !== undefined ? ov.style : p.style,
+        partitions: ov.partitions ? { ...p.partitions, ...ov.partitions } : p.partitions,
+      };
+    });
+  }, [apiData.repertoire, localPieces, pieceOverrides]);
+
+  const activeMember = useMemo(
+    () =>
+      apiData.membres.find((m) => m.ID === prefs.activeMemberId) ??
+      apiData.membres[0] ??
+      null,
+    [apiData.membres, prefs.activeMemberId]
+  );
+
+  const effectivePupitrePrincipal =
+    prefs.overridePupitrePrincipal || activeMember?.Pupitre_Principal || 'Trompette 1';
+  const effectivePupitreSecondaire =
+    prefs.overridePupitreSecondaire !== undefined
+      ? prefs.overridePupitreSecondaire
+      : activeMember?.Pupitre_Secondaire || '';
+
+  // Handlers
+  const handleVote = useCallback(
+    async (contratId: string, memberId: string, status: VoteStatus) => {
+      setVotesOverride((prev) => {
+        const next = {
+          ...prev,
+          [contratId]: { ...(prev[contratId] ?? {}), [memberId]: status },
+        };
+        saveVotesOverride(next);
+        return next;
+      });
+      const payload = { contratId, memberId, status };
+      const res = await postBandAction('vote', payload);
+      if (res.ok) {
+        showToast('Enregistré sur Google Sheet', 'success');
+      } else {
+        setPendingSync(enqueuePendingSync({ type: 'vote', payload }));
+        showToast(
+          `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
+          'error'
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const handleCreateContrat = useCallback(
+    async (draft: Omit<Contrat, 'id' | 'votes' | 'source'>) => {
+      const newContrat: Contrat = {
+        ...draft,
+        id: `local-${Date.now()}`,
+        votes: {},
+        source: 'local',
+      };
+      setLocalContrats((prev) => {
+        const next = [newContrat, ...prev];
+        saveLocalContrats(next);
+        return next;
+      });
+      const apiPayload = {
+        ID: newContrat.id,
+        Numero_Contrat: newContrat.numero,
+        Titre: newContrat.titre,
+        Date: newContrat.date,
+        Heure_RDV: newContrat.heureRdv,
+        Plage_Horaire_Signee: newContrat.plageHoraire,
+        Lieu: newContrat.lieu,
+        Tenue: newContrat.tenue,
+        Tarif: newContrat.tarif,
+        Notes: newContrat.notes ?? '',
+        Statut: newContrat.statut,
+      };
+      const res = await postBandAction('contrat', apiPayload);
+      if (res.ok) {
+        showToast('Enregistré sur Google Sheet', 'success');
+      } else {
+        setPendingSync(enqueuePendingSync({ type: 'contrat', payload: apiPayload }));
+        showToast(
+          `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
+          'error'
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const handleUpdateContrat = useCallback(
+    async (
+      contratId: string,
+      updates: Partial<Omit<Contrat, 'id' | 'votes' | 'source'>>,
+      toastMessage?: string
+    ) => {
+      const existing = allContrats.find((c) => c.id === contratId);
+      if (!existing) return;
+
+      const updatedContrat: Contrat = {
+        ...existing,
+        ...updates,
+        tarif: updates.tarif !== undefined ? updates.tarif : existing.tarif ?? '',
+        statut: normalizeContratStatut(updates.statut ?? existing.statut),
+      };
+
+      if (existing.source === 'local') {
+        setLocalContrats((prev) => {
+          const next = prev.map((c) => (c.id === contratId ? updatedContrat : c));
+          saveLocalContrats(next);
+          return next;
+        });
+      } else {
+        setContratOverrides((prev) => {
+          const next = {
+            ...prev,
+            [contratId]: {
+              ...(prev[contratId] ?? {}),
+              ...updates,
+            },
+          };
+          saveContratOverrides(next);
+          return next;
+        });
+      }
+
+      const apiPayload = {
+        ID: updatedContrat.id,
+        Numero_Contrat: updatedContrat.numero,
+        Titre: updatedContrat.titre,
+        Date: updatedContrat.date,
+        Heure_RDV: updatedContrat.heureRdv,
+        Plage_Horaire_Signee: updatedContrat.plageHoraire,
+        Lieu: updatedContrat.lieu,
+        Tenue: updatedContrat.tenue,
+        Tarif: updatedContrat.tarif,
+        Notes: updatedContrat.notes ?? '',
+        Statut: updatedContrat.statut,
+      };
+
+      const res = await postBandAction('updateContrat', apiPayload);
+      if (res.ok) {
+        showToast(
+          toastMessage
+            ? `${toastMessage} · Enregistré sur Google Sheet`
+            : 'Enregistré sur Google Sheet',
+          'success'
+        );
+      } else {
+        setPendingSync(enqueuePendingSync({ type: 'updateContrat', payload: apiPayload }));
+        showToast(
+          `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
+          'error'
+        );
+      }
+    },
+    [allContrats, showToast]
+  );
+
+  const handleDeleteLocalContrat = useCallback(
+    (contratId: string) => {
+      setLocalContrats((prev) => {
+        const next = prev.filter((c) => c.id !== contratId);
+        saveLocalContrats(next);
+        return next;
+      });
+      showToast('Contrat local supprimé');
+    },
+    [showToast]
+  );
+
+  const handleSaveMorceau = useCallback(
+    async (input: SaveMorceauInput) => {
+      const { existingPieceId, Numero, Titre_Morceau, Style, pupitre, lienPdf } = input;
+      const existing = existingPieceId
+        ? allRepertoire.find((p) => p.id === existingPieceId)
+        : undefined;
+
+      const updatedPartitions: Record<string, string> = existing
+        ? { ...existing.partitions }
+        : {};
+      if (pupitre) {
+        if (lienPdf) {
+          updatedPartitions[pupitre] = lienPdf;
+        } else if (existing && lienPdf === '') {
+          delete updatedPartitions[pupitre];
+        }
+      }
+
+      if (existing) {
+        if (existing.source === 'local') {
+          setLocalPieces((prev) => {
+            const next = prev.map((p) =>
+              p.id === existing.id
+                ? {
+                    ...p,
+                    numero: Numero,
+                    titre: Titre_Morceau,
+                    style: Style,
+                    partitions: updatedPartitions,
+                  }
+                : p
+            );
+            saveLocalPieces(next);
+            return next;
+          });
+        } else {
+          setPieceOverrides((prev) => {
+            const next = {
+              ...prev,
+              [existing.id]: {
+                numero: Numero,
+                titre: Titre_Morceau,
+                style: Style,
+                partitions: updatedPartitions,
+              },
+            };
+            savePieceOverrides(next);
+            return next;
+          });
+        }
+      } else {
+        const newPiece: RepertoirePiece = {
+          id: `local-piece-${Date.now()}`,
+          numero: Numero,
+          titre: Titre_Morceau,
+          style: Style,
+          partitions: updatedPartitions,
+          source: 'local',
+        };
+        setLocalPieces((prev) => {
+          const next = [...prev, newPiece];
+          saveLocalPieces(next);
+          return next;
+        });
+      }
+
+      const apiPayload = {
+        Numero,
+        Titre_Morceau,
+        Style,
+        pupitre,
+        lienPdf,
+      };
+      const res = await postBandAction('saveMorceau', apiPayload);
+      if (res.ok) {
+        showToast('Enregistré sur Google Sheet', 'success');
+      } else {
+        setPendingSync(enqueuePendingSync({ type: 'saveMorceau', payload: apiPayload }));
+        showToast(
+          `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
+          'error'
+        );
+      }
+    },
+    [allRepertoire, showToast]
+  );
+
+  const handleDeleteLocalPiece = useCallback(
+    (pieceId: string) => {
+      setLocalPieces((prev) => {
+        const next = prev.filter((p) => p.id !== pieceId);
+        saveLocalPieces(next);
+        return next;
+      });
+      showToast('Morceau local supprimé');
+    },
+    [showToast]
+  );
+
+  const handleUpdateSetlist = useCallback((contratId: string, sets: SetPart[]) => {
+    const updated: ContractSetlist = {
+      contratId,
+      sets,
+      updatedAt: new Date().toISOString(),
+    };
+    setSetlists((prev) => {
+      const next = { ...prev, [contratId]: updated };
+      saveSetlists(next);
+      return next;
+    });
+    postBandAction('setlist', { ...updated }).then((res) => {
+      if (res.ok) {
+        showToast('Enregistré sur Google Sheet', 'success');
+      } else {
+        setPendingSync(enqueuePendingSync({ type: 'setlist', payload: { ...updated } }));
+        showToast(
+          `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
+          'error'
+        );
+      }
+    });
+  }, [showToast]);
+
+  const handleCacheToggle = useCallback(
+    async (url: string, currentlyCached: boolean) => {
+      if (currentlyCached) {
+        await removeCachedPdfUrl(url);
+        showToast('Partition retirée du hors-ligne');
+      } else {
+        const ok = await cachePdfUrl(url);
+        showToast(
+          ok
+            ? 'Partition enregistrée hors-ligne'
+            : 'Mise en cache bloquée par le serveur distant'
+        );
+      }
+      const next = await getAllCachedPdfUrls();
+      setCachedUrls(next);
+    },
+    [showToast]
+  );
+
+  const handlePreloadOffline = useCallback(async () => {
+    setIsPreloading(true);
+    try {
+      await refreshData(true);
+      const urls = new Set<string>();
+      for (const piece of allRepertoire) {
+        for (const u of Object.values(piece.partitions)) {
+          if (u) {
+            const { directUrl } = formatPdfEmbedUrl(u);
+            if (directUrl) urls.add(directUrl);
+          }
+        }
+      }
+      const urlList = Array.from(urls);
+      let okCount = 0;
+      let failCount = 0;
+      setPreloadProgress({ done: 0, total: urlList.length });
+      for (let i = 0; i < urlList.length; i += 1) {
+        const ok = await cachePdfUrl(urlList[i]);
+        if (ok) okCount += 1;
+        else failCount += 1;
+        setPreloadProgress({ done: i + 1, total: urlList.length });
+      }
+      const nextCached = await getAllCachedPdfUrls();
+      setCachedUrls(nextCached);
+      const meta: OfflineMeta = {
+        lastPreloadAt: new Date().toISOString(),
+        cachedCount: okCount,
+        failedCount: failCount,
+      };
+      setOfflineMeta(meta);
+      saveOfflineMeta(meta);
+      showToast(
+        urlList.length > 0
+          ? `Préchargement terminé : ${okCount}/${urlList.length} PDF`
+          : 'Données hors-ligne actualisées'
+      );
+    } finally {
+      setIsPreloading(false);
+      window.setTimeout(() => setPreloadProgress(null), 1500);
+    }
+  }, [allRepertoire, refreshData, showToast]);
+
+  const handleClearPdfCache = useCallback(async () => {
+    await clearAllCachedPdfs();
+    setCachedUrls(new Set());
+    showToast('Cache PDF vidé');
+  }, [showToast]);
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#f6f6f2] dark:bg-[#0a0a0b] text-neutral-950 dark:text-[#f5f5f0]">
+      {/* Compact Sticky Top Bar */}
+      <header className="sticky top-0 z-30 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 bg-white/95 dark:bg-[#0a0a0b]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 pt-safe">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src="./logo.png"
+            alt="Logo Les Ziiics"
+            className="w-8 h-8 rounded-full object-contain shrink-0"
+          />
+          <span className="font-display text-2xl font-extrabold tracking-tight text-neutral-950 dark:text-white whitespace-nowrap">
+            Les Ziiics
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="compact" />
+          <button
+            type="button"
+            onClick={() => refreshData(false)}
+            disabled={isSyncing}
+            aria-label="Synchroniser avec Google Sheets"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+          >
+            <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin text-[#ca8a04] dark:text-[#facc15]' : ''}`} />
+          </button>
+        </div>
+      </header>
+
+      {/* Real Offline Banner (only shown when actually offline) */}
+      {!isOnline && (
+        <div className="bg-[#facc15] text-[#0a0a0b] px-4 py-2 text-xs font-bold flex items-center justify-center gap-2">
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Mode hors-ligne — Données en cache utilisées</span>
+        </div>
+      )}
+
+      {/* Body Layout: Desktop Left Rail + Fluid Main Content */}
+      <div className="flex-1 flex min-w-0">
+        <BottomNav
+          activeTab={activeTab}
+          onSelect={setActiveTab}
+          pendingCount={pendingSync.length}
+        />
+
+        <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-5 pb-24 lg:pb-10 max-w-6xl mx-auto w-full">
+          {syncError && isOnline && (
+            <div className="mb-4 rounded-xl border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 px-4 py-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
+              {syncError}
+            </div>
+          )}
+
+          {activeTab === 'agenda' && (
+            <AgendaView
+              membres={apiData.membres}
+              contrats={allContrats}
+              activeMember={activeMember}
+              effectivePupitrePrincipal={effectivePupitrePrincipal}
+              isSyncing={isSyncing}
+              onRefresh={() => refreshData(false)}
+              onVote={handleVote}
+              onCreateContrat={handleCreateContrat}
+              onUpdateContrat={handleUpdateContrat}
+              onDeleteLocalContrat={handleDeleteLocalContrat}
+              onSelectForSetlist={(contratId) => {
+                setSelectedSetlistContratId(contratId);
+                setActiveTab('setlists');
+              }}
+            />
+          )}
+
+          {activeTab === 'partitions' && (
+            <PartitionsView
+              repertoire={allRepertoire}
+              pupitrePrincipal={effectivePupitrePrincipal}
+              pupitreSecondaire={effectivePupitreSecondaire}
+              pdfZoom={prefs.pdfZoom}
+              sortMode={prefs.repertoireSort}
+              cachedUrls={cachedUrls}
+              onCacheToggle={handleCacheToggle}
+              onSaveMorceau={handleSaveMorceau}
+              onDeleteLocalPiece={handleDeleteLocalPiece}
+            />
+          )}
+
+          {activeTab === 'setlists' && (
+            <SetlistsView
+              contrats={allContrats}
+              repertoire={allRepertoire}
+              setlists={setlists}
+              selectedContratId={selectedSetlistContratId}
+              onSelectContratId={setSelectedSetlistContratId}
+              onUpdateSetlist={handleUpdateSetlist}
+              pupitrePrincipal={effectivePupitrePrincipal}
+              pupitreSecondaire={effectivePupitreSecondaire}
+              pdfZoom={prefs.pdfZoom}
+              sortMode={prefs.repertoireSort}
+              cachedUrls={cachedUrls}
+              onCacheToggle={handleCacheToggle}
+            />
+          )}
+
+          {activeTab === 'profil' && (
+            <ProfilView
+              membres={apiData.membres}
+              prefs={prefs}
+              onUpdatePrefs={updatePrefs}
+              effectivePupitrePrincipal={effectivePupitrePrincipal}
+              effectivePupitreSecondaire={effectivePupitreSecondaire}
+              lastSyncedAt={apiData.syncedAt}
+              pendingCount={pendingSync.length}
+              cachedPdfCount={cachedUrls.size}
+              offlineMeta={offlineMeta}
+              isPreloading={isPreloading}
+              preloadProgress={preloadProgress}
+              onPreloadOffline={handlePreloadOffline}
+              onClearPdfCache={handleClearPdfCache}
+              onRefresh={() => refreshData(false)}
+              isSyncing={isSyncing}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Transient Sync & Feedback Toast */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-xs font-bold shadow-xl inline-flex items-center gap-2 max-w-[92vw] ${
+            toast.variant === 'success'
+              ? 'bg-emerald-600 text-white'
+              : toast.variant === 'error'
+              ? 'bg-rose-600 text-white'
+              : 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+          }`}
+        >
+          {toast.variant === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+          {toast.variant === 'error' && <AlertCircle className="w-4 h-4 shrink-0" />}
+          <span className="truncate">{toast.message}</span>
+        </div>
+      )}
+    </div>
+  );
+}

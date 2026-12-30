@@ -1,0 +1,264 @@
+import { APPS_SCRIPT_URL, normalizeContratStatut, normalizeText } from './constants';
+import type {
+  ApiPayload,
+  Contrat,
+  ContractSetlist,
+  Membre,
+  RepertoirePiece,
+  SetPart,
+  VoteStatus,
+} from '../types';
+
+type RawRow = Record<string, unknown>;
+
+function pickString(row: RawRow, keys: string[], fallback = ''): string {
+  for (const key of keys) {
+    const val = row[key];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      return String(val).trim();
+    }
+  }
+  // Case-insensitive / accent-insensitive fallback
+  const entryKeys = Object.keys(row);
+  for (const target of keys) {
+    const normTarget = normalizeText(target).replace(/[_\s-]+/g, '');
+    const foundKey = entryKeys.find(
+      (ek) => normalizeText(ek).replace(/[_\s-]+/g, '') === normTarget
+    );
+    if (foundKey && row[foundKey] !== undefined && row[foundKey] !== null) {
+      const s = String(row[foundKey]).trim();
+      if (s !== '') return s;
+    }
+  }
+  return fallback;
+}
+
+function normalizeVote(raw: unknown): VoteStatus | null {
+  const s = normalizeText(String(raw ?? ''));
+  if (!s) return null;
+  if (s.startsWith('pres') || s === 'oui' || s === 'ok' || s === 'yes' || s === '1') return 'present';
+  if (s.startsWith('abs') || s === 'non' || s === 'no' || s === '0') return 'absent';
+  if (s.startsWith('inc') || s.startsWith('peut') || s === '?' || s === 'maybe') return 'incertain';
+  return null;
+}
+
+function normalizeMembre(row: RawRow, index: number): Membre {
+  return {
+    ID: pickString(row, ['ID', 'id', 'Id_Membre'], `MEM-${index + 1}`),
+    Nom: pickString(row, ['Nom', 'nom', 'Name', 'Musicien'], `Musicien ${index + 1}`),
+    Pupitre_Principal: pickString(
+      row,
+      ['Pupitre_Principal', 'Pupitre Principal', 'Pupitre', 'Instrument'],
+      'Trompette 1'
+    ),
+    Pupitre_Secondaire: pickString(
+      row,
+      ['Pupitre_Secondaire', 'Pupitre Secondaire', 'Secondaire'],
+      ''
+    ),
+  };
+}
+
+function normalizeContrat(row: RawRow, index: number): Contrat {
+  const id = pickString(
+    row,
+    ['ID', 'id', 'Id_Contrat', 'Numero_Contrat', 'Numero', 'Num'],
+    `CTR-${index + 1}`
+  );
+  const numero = pickString(row, ['Numero_Contrat', 'Numero', 'Num', 'Code', 'ID'], id);
+  const titre = pickString(row, ['Titre', 'Evenement', 'Nom', 'Prestation', 'Client'], `Contrat ${numero}`);
+
+  const votesRaw = row.votes || row.Votes || row.Sondage || row.sondage;
+  const votes: Record<string, VoteStatus> = {};
+  if (votesRaw && typeof votesRaw === 'object' && !Array.isArray(votesRaw)) {
+    for (const [k, v] of Object.entries(votesRaw as RawRow)) {
+      const nv = normalizeVote(v);
+      if (nv) votes[k] = nv;
+    }
+  } else if (typeof votesRaw === 'string') {
+    try {
+      const parsed = JSON.parse(votesRaw);
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed as RawRow)) {
+          const nv = normalizeVote(v);
+          if (nv) votes[k] = nv;
+        }
+      }
+    } catch {
+      // Ignore malformed JSON string
+    }
+  }
+
+  return {
+    id,
+    numero,
+    titre,
+    date: pickString(row, ['Date', 'date', 'Jour'], ''),
+    heureRdv: pickString(row, ['Heure_RDV', 'RDV', 'HeureRDV', 'Heure Rendez-vous'], ''),
+    plageHoraire: pickString(
+      row,
+      ['Plage_Horaire_Signee', 'Plage_Horaire', 'Horaires', 'Plage', 'Heure_Debut_Fin', 'Creneau'],
+      ''
+    ),
+    lieu: pickString(row, ['Lieu', 'Adresse', 'Ville', 'Emplacement'], ''),
+    gpsUrl: pickString(row, ['Lien_GPS', 'GPS', 'Maps', 'URL_GPS'], ''),
+    tenue: pickString(row, ['Tenue', 'Dress_Code', 'Costume'], ''),
+    tarif: pickString(row, ['Tarif', 'Prix', 'Montant', 'Cachet', 'Tarif_EUR'], ''),
+    notes: pickString(row, ['Notes', 'Commentaire', 'Infos', 'Remarques'], ''),
+    statut: normalizeContratStatut(pickString(row, ['Statut', 'Status', 'Phase', 'Etat'], '')),
+    votes,
+    source: 'api',
+  };
+}
+
+function normalizePiece(row: RawRow, index: number): RepertoirePiece {
+  const rawNum = row.Numero;
+  const numParsed =
+    typeof rawNum === 'number'
+      ? rawNum
+      : parseInt(String(rawNum ?? '').replace(/\D/g, ''), 10);
+  const numero = Number.isFinite(numParsed) && numParsed > 0 ? numParsed : index + 1;
+  const id = pickString(row, ['ID', 'id', 'Code'], `PIECE-${numero}`);
+
+  // Read exact Google Sheet property Titre_Morceau; fallback only if truly empty
+  const rawTitreMorceau =
+    row.Titre_Morceau !== undefined && row.Titre_Morceau !== null
+      ? String(row.Titre_Morceau).trim()
+      : '';
+  const titre = rawTitreMorceau !== '' ? rawTitreMorceau : `Morceau #${numero}`;
+
+  const partitions: Record<string, string> = {};
+
+  // Parse exact Google Sheet column Liens_Drive_JSON (JSON string or object)
+  const rawLiens = row.Liens_Drive_JSON;
+  if (rawLiens && typeof rawLiens === 'object' && !Array.isArray(rawLiens)) {
+    for (const [k, v] of Object.entries(rawLiens as RawRow)) {
+      if (typeof v === 'string' && v.trim()) partitions[k] = v.trim();
+    }
+  } else if (typeof rawLiens === 'string' && rawLiens.trim()) {
+    try {
+      const parsed = JSON.parse(rawLiens.trim());
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed as RawRow)) {
+          if (typeof v === 'string' && v.trim()) partitions[k] = v.trim();
+        }
+      }
+    } catch {
+      if (/^https?:\/\//i.test(rawLiens.trim())) {
+        partitions['Conducteur'] = rawLiens.trim();
+      }
+    }
+  }
+
+  return {
+    id,
+    numero,
+    titre,
+    style:
+      row.Style !== undefined && row.Style !== null ? String(row.Style).trim() : '',
+    annee:
+      row.Annee !== undefined && row.Annee !== null ? String(row.Annee).trim() : '',
+    duree: pickString(row, ['Duree', 'Durée', 'Temps'], ''),
+    tonalite: pickString(row, ['Tonalite', 'Tonalité', 'Key', 'Ton'], ''),
+    notes: pickString(row, ['Notes', 'Commentaire', 'Indication'], ''),
+    partitions,
+    source: 'api',
+  };
+}
+
+function normalizeSetlist(row: RawRow, index: number): ContractSetlist | null {
+  const contratId = pickString(row, ['contratId', 'Contrat_ID', 'Id_Contrat', 'Numero_Contrat', 'contrat'], '');
+  if (!contratId) return null;
+
+  let sets: SetPart[] = [];
+  const rawSets = row.sets ?? row.Sets ?? row.Parties ?? row.parties;
+  if (typeof rawSets === 'string') {
+    try {
+      const parsed = JSON.parse(rawSets);
+      if (Array.isArray(parsed)) sets = parsed as SetPart[];
+    } catch {
+      sets = [];
+    }
+  } else if (Array.isArray(rawSets)) {
+    sets = rawSets as SetPart[];
+  }
+
+  return {
+    contratId,
+    sets: sets.slice(0, 5).map((s, sIdx) => ({
+      id: s.id || `set-${index}-${sIdx + 1}`,
+      name: s.name || `Partie ${sIdx + 1}`,
+      items: Array.isArray(s.items) ? s.items : [],
+    })),
+    updatedAt: pickString(row, ['updatedAt', 'UpdatedAt', 'Date_Maj'], new Date().toISOString()),
+  };
+}
+
+export async function fetchBandData(): Promise<ApiPayload> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const response = await fetch(APPS_SCRIPT_URL, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const json = (await response.json()) as Record<string, unknown>;
+
+    const rawMembres = Array.isArray(json.membres) ? (json.membres as RawRow[]) : [];
+    const rawContrats = Array.isArray(json.contrats) ? (json.contrats as RawRow[]) : [];
+    const rawRepertoire = Array.isArray(json.repertoire) ? (json.repertoire as RawRow[]) : [];
+    const rawSetlists = Array.isArray(json.setlists) ? (json.setlists as RawRow[]) : [];
+
+    return {
+      membres: rawMembres.map(normalizeMembre),
+      contrats: rawContrats.map(normalizeContrat),
+      repertoire: rawRepertoire.map(normalizePiece),
+      setlists: rawSetlists
+        .map(normalizeSetlist)
+        .filter((s): s is ContractSetlist => s !== null),
+      syncedAt: new Date().toISOString(),
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export interface PostActionResult {
+  ok: boolean;
+  error?: string;
+}
+
+export async function postBandAction(
+  action: string,
+  payload: Record<string, unknown>
+): Promise<PostActionResult> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, error: 'Hors-ligne — action mise en file d’attente' };
+  }
+  try {
+    // Use mode: "no-cors" + text/plain (never application/json) so browsers
+    // send the POST directly to Google Apps Script without CORS preflight blocking.
+    const response = await fetch(APPS_SCRIPT_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, ...payload }),
+    });
+
+    // With mode: "no-cors", a resolved fetch returns an opaque response (status 0),
+    // which means the request was dispatched successfully to Google Apps Script.
+    if (response.type === 'opaque' || response.ok) {
+      return { ok: true };
+    }
+    return { ok: false, error: `Réponse inattendue (${response.status})` };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erreur réseau';
+    return { ok: false, error: message };
+  }
+}

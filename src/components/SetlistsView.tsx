@@ -1,0 +1,765 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  FileMusic,
+  GripVertical,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  findPartitionUrlForPupitre,
+  formatPdfEmbedUrl,
+  normalizeText,
+} from '../lib/constants';
+import { PdfViewerModal } from './PdfViewerModal';
+import type {
+  Contrat,
+  ContractSetlist,
+  RepertoirePiece,
+  RepertoireSort,
+  SetPart,
+  SetlistItem,
+} from '../types';
+
+interface SetlistsViewProps {
+  contrats: Contrat[];
+  repertoire: RepertoirePiece[];
+  setlists: Record<string, ContractSetlist>;
+  selectedContratId: string;
+  onSelectContratId: (id: string) => void;
+  onUpdateSetlist: (contratId: string, sets: SetPart[]) => void;
+  pupitrePrincipal: string;
+  pupitreSecondaire: string;
+  pdfZoom: number;
+  sortMode: RepertoireSort;
+  cachedUrls: Set<string>;
+  onCacheToggle: (url: string, currentlyCached: boolean) => Promise<void>;
+}
+
+const FREE_SESSION_ID = '__session_libre__';
+const MAX_SETS = 5;
+
+function makeDefaultSets(): SetPart[] {
+  return [{ id: 'set-1', name: 'Partie 1', items: [] }];
+}
+
+export const SetlistsView: React.FC<SetlistsViewProps> = ({
+  contrats,
+  repertoire,
+  setlists,
+  selectedContratId,
+  onSelectContratId,
+  onUpdateSetlist,
+  pupitrePrincipal,
+  pupitreSecondaire,
+  pdfZoom,
+  sortMode,
+  cachedUrls,
+  onCacheToggle,
+}) => {
+  const effectiveContratId =
+    selectedContratId && (selectedContratId === FREE_SESSION_ID || contrats.some((c) => c.id === selectedContratId))
+      ? selectedContratId
+      : contrats[0]?.id ?? FREE_SESSION_ID;
+
+  const currentSets = useMemo<SetPart[]>(() => {
+    const saved = setlists[effectiveContratId]?.sets;
+    if (saved && saved.length > 0) return saved.slice(0, MAX_SETS);
+    return makeDefaultSets();
+  }, [setlists, effectiveContratId]);
+
+  const [activeSetIdx, setActiveSetIdx] = useState(0);
+  const [quickNum, setQuickNum] = useState('');
+  const [repSearch, setRepSearch] = useState('');
+  const [stageMode, setStageMode] = useState(false);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [activePdf, setActivePdf] = useState<{
+    title: string;
+    numero: number;
+    pupitreLabel: string;
+    url: string;
+  } | null>(null);
+
+  const safeSetIdx = Math.min(activeSetIdx, currentSets.length - 1);
+  const activeSet = currentSets[safeSetIdx];
+
+  const activeContratObj = contrats.find((c) => c.id === effectiveContratId);
+
+  const sortedRepertoire = useMemo(() => {
+    const q = normalizeText(repSearch);
+    const filtered = repertoire.filter((p) => {
+      if (!q) return true;
+      return (
+        String(p.numero).includes(q) ||
+        normalizeText(p.titre).includes(q) ||
+        normalizeText(p.style || '').includes(q)
+      );
+    });
+    return [...filtered].sort((a, b) =>
+      sortMode === 'titre'
+        ? a.titre.localeCompare(b.titre, 'fr')
+        : a.numero - b.numero
+    );
+  }, [repertoire, repSearch, sortMode]);
+
+  const quickMatch = useMemo(() => {
+    const n = parseInt(quickNum.trim(), 10);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return repertoire.find((p) => p.numero === n) ?? null;
+  }, [quickNum, repertoire]);
+
+  const saveSets = (nextSets: SetPart[]) => {
+    onUpdateSetlist(effectiveContratId, nextSets.slice(0, MAX_SETS));
+  };
+
+  const addItemToActiveSet = (piece: { id: string; numero: number; titre: string }) => {
+    const newItem: SetlistItem = {
+      instanceId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      pieceId: piece.id,
+      numero: piece.numero,
+      titre: piece.titre,
+      played: false,
+    };
+    const next = currentSets.map((s, idx) =>
+      idx === safeSetIdx ? { ...s, items: [...s.items, newItem] } : s
+    );
+    saveSets(next);
+  };
+
+  const handleQuickAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const n = parseInt(quickNum.trim(), 10);
+    if (!Number.isFinite(n) || n <= 0) return;
+
+    if (quickMatch) {
+      addItemToActiveSet({
+        id: quickMatch.id,
+        numero: quickMatch.numero,
+        titre: quickMatch.titre,
+      });
+    } else {
+      addItemToActiveSet({
+        id: `num-${n}`,
+        numero: n,
+        titre: `Morceau #${n}`,
+      });
+    }
+    setQuickNum('');
+  };
+
+  const removeItem = (instanceId: string) => {
+    const next = currentSets.map((s, idx) =>
+      idx === safeSetIdx
+        ? { ...s, items: s.items.filter((it) => it.instanceId !== instanceId) }
+        : s
+    );
+    saveSets(next);
+  };
+
+  const moveItem = (fromIndex: number, toIndex: number) => {
+    if (toIndex < 0 || toIndex >= activeSet.items.length || fromIndex === toIndex) return;
+    const nextItems = [...activeSet.items];
+    const [moved] = nextItems.splice(fromIndex, 1);
+    nextItems.splice(toIndex, 0, moved);
+    const next = currentSets.map((s, idx) =>
+      idx === safeSetIdx ? { ...s, items: nextItems } : s
+    );
+    saveSets(next);
+  };
+
+  const togglePlayed = (instanceId: string) => {
+    const next = currentSets.map((s, idx) =>
+      idx === safeSetIdx
+        ? {
+            ...s,
+            items: s.items.map((it) =>
+              it.instanceId === instanceId ? { ...it, played: !it.played } : it
+            ),
+          }
+        : s
+    );
+    saveSets(next);
+  };
+
+  const resetPlayed = () => {
+    const next = currentSets.map((s, idx) =>
+      idx === safeSetIdx
+        ? { ...s, items: s.items.map((it) => ({ ...it, played: false })) }
+        : s
+    );
+    saveSets(next);
+  };
+
+  const addSetPart = () => {
+    if (currentSets.length >= MAX_SETS) return;
+    const nextNum = currentSets.length + 1;
+    const next = [
+      ...currentSets,
+      { id: `set-${Date.now()}`, name: `Partie ${nextNum}`, items: [] },
+    ];
+    saveSets(next);
+    setActiveSetIdx(next.length - 1);
+  };
+
+  const removeSetPart = (idxToRemove: number) => {
+    if (currentSets.length <= 1) return;
+    const next = currentSets.filter((_, idx) => idx !== idxToRemove);
+    saveSets(next);
+    setActiveSetIdx(Math.max(0, Math.min(safeSetIdx, next.length - 1)));
+  };
+
+  const openPartitionForItem = (item: SetlistItem) => {
+    const piece =
+      repertoire.find((p) => p.id === item.pieceId) ??
+      repertoire.find((p) => p.numero === item.numero);
+    if (!piece) return;
+    const match = findPartitionUrlForPupitre(
+      piece.partitions,
+      pupitrePrincipal,
+      pupitreSecondaire
+    );
+    if (!match) return;
+    setActivePdf({
+      title: piece.titre,
+      numero: piece.numero,
+      pupitreLabel: match.matchedLabel,
+      url: match.url,
+    });
+  };
+
+  const hasPartitionForItem = (item: SetlistItem): boolean => {
+    const piece =
+      repertoire.find((p) => p.id === item.pieceId) ??
+      repertoire.find((p) => p.numero === item.numero);
+    if (!piece) return false;
+    return Boolean(
+      findPartitionUrlForPupitre(piece.partitions, pupitrePrincipal, pupitreSecondaire)
+    );
+  };
+
+  const resolveItemTitle = (item: SetlistItem): string => {
+    const piece =
+      repertoire.find((p) => p.id === item.pieceId) ??
+      repertoire.find((p) => p.numero === item.numero);
+    if (piece && piece.titre.trim() !== '') {
+      return piece.titre;
+    }
+    return item.titre || `Morceau #${item.numero}`;
+  };
+
+  const playedCount = activeSet.items.filter((i) => i.played).length;
+
+  // Fullscreen Stage Mode
+  if (stageMode) {
+    return (
+      <div className="fixed inset-0 z-50 bg-[#0a0a0b] text-white flex flex-col">
+        {/* Stage Top Bar */}
+        <div className="flex items-center justify-between gap-3 px-4 min-h-[60px] border-b border-neutral-800 pt-safe shrink-0">
+          <div className="min-w-0">
+            <div className="text-xs font-mono-num text-[#facc15] font-bold">
+              MODE SCÈNE · {playedCount}/{activeSet.items.length} joués
+            </div>
+            <h2 className="font-display text-2xl font-extrabold leading-none truncate">
+              {activeSet.name}
+              {activeContratObj ? ` — #${activeContratObj.numero}` : ''}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {playedCount > 0 && (
+              <button
+                type="button"
+                onClick={resetPlayed}
+                aria-label="Réinitialiser les morceaux cochés"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-neutral-700 text-neutral-300 hover:text-white"
+              >
+                <RotateCcw className="w-5 h-5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setStageMode(false)}
+              className="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold inline-flex items-center gap-1.5"
+            >
+              <X className="w-4 h-4 stroke-[2.5]" />
+              <span>Quitter</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Stage Progress Bar */}
+        <div className="h-2 bg-neutral-900 shrink-0">
+          <div
+            className="h-full bg-[#facc15] transition-all duration-300"
+            style={{
+              width:
+                activeSet.items.length > 0
+                  ? `${(playedCount / activeSet.items.length) * 100}%`
+                  : '0%',
+            }}
+          />
+        </div>
+
+        {/* Stage Set Switcher */}
+        {currentSets.length > 1 && (
+          <div className="flex gap-2 px-4 py-2.5 border-b border-neutral-800 overflow-x-auto shrink-0">
+            {currentSets.map((s, idx) => {
+              const p = s.items.filter((i) => i.played).length;
+              const isAct = idx === safeSetIdx;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setActiveSetIdx(idx)}
+                  className={`min-h-[44px] px-4 rounded-xl text-sm font-bold whitespace-nowrap shrink-0 transition ${
+                    isAct
+                      ? 'bg-[#facc15] text-[#0a0a0b]'
+                      : 'bg-neutral-900 text-neutral-300 border border-neutral-700'
+                  }`}
+                >
+                  {s.name} ({p}/{s.items.length})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Stage Track List */}
+        <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-2.5 max-w-4xl w-full mx-auto">
+          {activeSet.items.length === 0 ? (
+            <div className="py-16 text-center text-neutral-400">
+              <p className="font-display text-2xl font-bold text-white">
+                Set vide
+              </p>
+              <p className="mt-2 text-sm">
+                Quittez le mode scène pour ajouter des numéros à cette partie.
+              </p>
+            </div>
+          ) : (
+            activeSet.items.map((item, idx) => {
+              const hasPdf = hasPartitionForItem(item);
+              return (
+                <div
+                  key={item.instanceId}
+                  className={`flex items-stretch gap-2 rounded-2xl border transition ${
+                    item.played
+                      ? 'bg-neutral-900/60 border-neutral-800 opacity-55'
+                      : 'bg-[#151518] border-neutral-700'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => togglePlayed(item.instanceId)}
+                    className="flex-1 min-h-[72px] px-4 py-3 flex items-center gap-4 text-left"
+                  >
+                    <span
+                      className={`min-w-[48px] h-[48px] rounded-xl font-mono-num text-xl font-extrabold flex items-center justify-center shrink-0 transition ${
+                        item.played
+                          ? 'bg-neutral-800 text-neutral-400'
+                          : 'bg-[#facc15] text-[#0a0a0b]'
+                      }`}
+                    >
+                      {item.played ? <Check className="w-6 h-6 stroke-[3]" /> : item.numero}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-mono-num text-neutral-400">
+                        #{idx + 1} · N° {item.numero}
+                      </div>
+                      <div
+                        className={`font-display text-2xl sm:text-3xl font-extrabold leading-tight truncate ${
+                          item.played ? 'line-through text-neutral-400' : 'text-white'
+                        }`}
+                      >
+                        {resolveItemTitle(item)}
+                      </div>
+                    </div>
+                  </button>
+
+                  {hasPdf && (
+                    <button
+                      type="button"
+                      onClick={() => openPartitionForItem(item)}
+                      aria-label={`Ouvrir la partition ${resolveItemTitle(item)}`}
+                      className="min-w-[64px] px-3 rounded-r-2xl border-l border-neutral-800 flex flex-col items-center justify-center text-[#facc15] hover:bg-neutral-800 transition shrink-0"
+                    >
+                      <FileMusic className="w-6 h-6" />
+                      <span className="text-[10px] font-bold mt-1">PDF</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {activePdf && (
+          <PdfViewerModal
+            title={activePdf.title}
+            numero={activePdf.numero}
+            pupitreLabel={activePdf.pupitreLabel}
+            url={activePdf.url}
+            initialZoom={pdfZoom}
+            isCached={
+              cachedUrls.has(formatPdfEmbedUrl(activePdf.url).directUrl) ||
+              cachedUrls.has(activePdf.url)
+            }
+            onCacheToggle={onCacheToggle}
+            onClose={() => setActivePdf(null)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-none">
+            Setlists &amp; Live
+          </h1>
+          <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">
+            1 à 5 parties maximum · Modification rapide avant de jouer
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setStageMode(true)}
+          className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap"
+        >
+          <Play className="w-4 h-4 fill-current" />
+          <span>Mode scène</span>
+        </button>
+      </div>
+
+      {/* Contract Selector */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <label className="flex-1 min-w-0">
+          <span className="sr-only">Contrat sélectionné</span>
+          <select
+            value={effectiveContratId}
+            onChange={(e) => {
+              onSelectContratId(e.target.value);
+              setActiveSetIdx(0);
+            }}
+            className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-semibold text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+          >
+            {contrats.map((c) => (
+              <option key={c.id} value={c.id}>
+                Contrat #{c.numero} — {c.titre}
+              </option>
+            ))}
+            <option value={FREE_SESSION_ID}>Répétition / Session libre</option>
+          </select>
+        </label>
+      </div>
+
+      {/* 1 to 5 Sets Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        {currentSets.map((s, idx) => {
+          const isAct = idx === safeSetIdx;
+          return (
+            <div key={s.id} className="inline-flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveSetIdx(idx)}
+                className={`min-h-[44px] px-4 rounded-xl text-sm font-bold transition whitespace-nowrap ${
+                  isAct
+                    ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                    : 'bg-white dark:bg-[#121215] text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800 hover:border-[#eab308]'
+                }`}
+              >
+                {s.name}
+                <span className="ml-1.5 font-mono-num text-xs opacity-75">
+                  ({s.items.length})
+                </span>
+              </button>
+              {isAct && currentSets.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => removeSetPart(idx)}
+                  aria-label={`Supprimer ${s.name}`}
+                  className="ml-1 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 transition"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+
+        {currentSets.length < MAX_SETS && (
+          <button
+            type="button"
+            onClick={addSetPart}
+            className="min-h-[44px] px-3.5 rounded-xl border border-dashed border-neutral-400 dark:border-neutral-600 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:border-[#eab308] hover:text-[#ca8a04] dark:hover:text-[#facc15] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Ajouter partie ({currentSets.length}/{MAX_SETS})</span>
+          </button>
+        )}
+      </div>
+
+      {/* Main Split: Active Set Editor + Repertoire */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Left: Active Set Builder */}
+        <section className="xl:col-span-7 rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 space-y-4">
+          {/* Ultra-fast add by number */}
+          <form onSubmit={handleQuickAddSubmit} className="flex gap-2">
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              value={quickNum}
+              onChange={(e) => setQuickNum(e.target.value)}
+              placeholder="N° du morceau (ex. 12)"
+              className="flex-1 min-w-0 min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-base font-mono-num font-bold text-neutral-950 dark:text-white placeholder:font-sans placeholder:font-normal placeholder:text-neutral-400 focus:outline-none focus:border-[#eab308]"
+            />
+            <button
+              type="submit"
+              className="min-h-[48px] px-5 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>Ajouter</span>
+            </button>
+          </form>
+
+          {quickNum.trim() !== '' && (
+            <div className="text-xs text-neutral-600 dark:text-neutral-400 -mt-2 px-1">
+              {quickMatch ? (
+                <>
+                  Trouvé : <strong className="text-neutral-950 dark:text-white">{quickMatch.titre}</strong>
+                </>
+              ) : (
+                'Numéro libre : sera ajouté sous le libellé « Morceau #' + quickNum.trim() + ' »'
+              )}
+            </div>
+          )}
+
+          {/* Set Header Info */}
+          <div className="flex items-center justify-between pt-1">
+            <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white">
+              {activeSet.name}
+            </h2>
+            <span className="font-mono-num text-xs text-neutral-500 dark:text-neutral-400">
+              {activeSet.items.length} morceau{activeSet.items.length > 1 ? 'x' : ''} · {playedCount} joué{playedCount > 1 ? 's' : ''}
+            </span>
+          </div>
+
+          {/* Editable List with Drag & Drop + Arrow Buttons */}
+          {activeSet.items.length === 0 ? (
+            <div className="py-10 text-center border border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl px-4">
+              <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
+                Aucun morceau dans {activeSet.name}
+              </p>
+              <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                Tapez un numéro ci-dessus ou choisissez dans le répertoire annuel.
+              </p>
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {activeSet.items.map((item, idx) => {
+                const hasPdf = hasPartitionForItem(item);
+                const isDragOver = dragOverIndex === idx && dragIndex !== idx;
+                return (
+                  <li
+                    key={item.instanceId}
+                    draggable
+                    onDragStart={() => setDragIndex(idx)}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragOverIndex(idx);
+                    }}
+                    onDragLeave={() => setDragOverIndex(null)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragIndex !== null) moveItem(dragIndex, idx);
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    className={`flex items-center gap-2 rounded-xl border p-2 transition ${
+                      isDragOver
+                        ? 'border-[#facc15] bg-[#facc15]/10'
+                        : item.played
+                        ? 'border-neutral-200 dark:border-neutral-800 bg-neutral-100/70 dark:bg-[#0e0e10] opacity-70'
+                        : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f]'
+                    }`}
+                  >
+                    <span
+                      title="Glisser pour réorganiser"
+                      className="hidden sm:flex min-h-[40px] w-7 items-center justify-center text-neutral-400 cursor-grab active:cursor-grabbing shrink-0"
+                    >
+                      <GripVertical className="w-4 h-4" />
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => togglePlayed(item.instanceId)}
+                      aria-label={item.played ? 'Marquer non joué' : 'Marquer joué'}
+                      className={`min-w-[44px] h-[44px] rounded-lg font-mono-num text-sm font-bold flex items-center justify-center shrink-0 transition ${
+                        item.played
+                          ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                          : 'bg-white dark:bg-[#121215] border border-neutral-300 dark:border-neutral-700 text-neutral-950 dark:text-white'
+                      }`}
+                    >
+                      {item.played ? <Check className="w-4 h-4 stroke-[3]" /> : item.numero}
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`text-sm font-bold truncate ${
+                          item.played
+                            ? 'line-through text-neutral-500'
+                            : 'text-neutral-950 dark:text-white'
+                        }`}
+                      >
+                        {resolveItemTitle(item)}
+                      </div>
+                      <div className="text-[11px] font-mono-num text-neutral-500 dark:text-neutral-400">
+                        Position {idx + 1} · N° {item.numero}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {hasPdf && (
+                        <button
+                          type="button"
+                          onClick={() => openPartitionForItem(item)}
+                          aria-label={`Ouvrir la partition ${resolveItemTitle(item)}`}
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#ca8a04] dark:text-[#facc15] hover:bg-neutral-200 dark:hover:bg-neutral-800 transition"
+                        >
+                          <FileMusic className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => moveItem(idx, idx - 1)}
+                        disabled={idx === 0}
+                        aria-label="Monter"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-800 disabled:opacity-30 transition"
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveItem(idx, idx + 1)}
+                        disabled={idx === activeSet.items.length - 1}
+                        aria-label="Descendre"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-800 disabled:opacity-30 transition"
+                      >
+                        <ArrowDown className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeItem(item.instanceId)}
+                        aria-label="Retirer de la setlist"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-neutral-200 dark:hover:bg-neutral-800 transition"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Right: Annual Numbered Repertoire */}
+        <section className="xl:col-span-5 rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 space-y-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white">
+              Répertoire annuel
+            </h2>
+            <span className="text-xs text-neutral-500 dark:text-neutral-400">
+              Tri : {sortMode === 'titre' ? 'A–Z' : 'Numéro'}
+            </span>
+          </div>
+
+          <label className="relative block">
+            <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={repSearch}
+              onChange={(e) => setRepSearch(e.target.value)}
+              placeholder="Filtrer le répertoire..."
+              className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+            />
+          </label>
+
+          {sortedRepertoire.length === 0 ? (
+            <p className="py-6 text-sm text-neutral-500 dark:text-neutral-400">
+              {repertoire.length === 0
+                ? 'Le répertoire du Google Sheet est vide. Vous pouvez déjà composer votre setlist en saisissant des numéros à gauche.'
+                : 'Aucun morceau ne correspond au filtre.'}
+            </p>
+          ) : (
+            <ul className="divide-y divide-neutral-200 dark:divide-neutral-800 max-h-[420px] overflow-y-auto pr-1">
+              {sortedRepertoire.map((p) => (
+                <li
+                  key={p.id}
+                  className="py-2 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="font-mono-num text-xs font-bold text-[#ca8a04] dark:text-[#facc15] min-w-[28px]">
+                      #{p.numero}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-neutral-950 dark:text-white truncate">
+                        {p.titre}
+                      </div>
+                      {p.style && (
+                        <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                          {p.style}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      addItemToActiveSet({ id: p.id, numero: p.numero, titre: p.titre })
+                    }
+                    aria-label={`Ajouter ${p.titre} à ${activeSet.name}`}
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-100 dark:bg-[#1b1b1f] text-neutral-900 dark:text-[#facc15] hover:bg-[#facc15] hover:text-[#0a0a0b] transition shrink-0"
+                  >
+                    <Plus className="w-4 h-4 stroke-[2.5]" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {activePdf && (
+        <PdfViewerModal
+          title={activePdf.title}
+          numero={activePdf.numero}
+          pupitreLabel={activePdf.pupitreLabel}
+          url={activePdf.url}
+          initialZoom={pdfZoom}
+          isCached={
+            cachedUrls.has(formatPdfEmbedUrl(activePdf.url).directUrl) ||
+            cachedUrls.has(activePdf.url)
+          }
+          onCacheToggle={onCacheToggle}
+          onClose={() => setActivePdf(null)}
+        />
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,1758 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Les Ziiics — Brass Band PWA</title>
+    <meta name="description" content="Application mobile-first hors-ligne pour le brass band Les Ziiics : agenda et quorum par pupitre, partitions PDF, setlists live et mode scène." />
+    <meta name="theme-color" content="#0A0A0B" id="meta-theme-color" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Les Ziiics" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/png" href="./logo.png" />
+    <link rel="apple-touch-icon" href="./logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            fontFamily: {
+              display: ['"Barlow Condensed"', '"Arial Narrow"', 'sans-serif'],
+              sans: ['"DM Sans"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+              mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+            },
+          },
+        },
+      };
+    </script>
+    <style>
+      :root { --app-font-scale: 1; }
+      html {
+        font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+        font-size: calc(16px * var(--app-font-scale));
+        -webkit-tap-highlight-color: transparent;
+      }
+      body { background: #f6f6f2; color: #0e0e10; overflow-x: hidden; }
+      .dark body { background: #0a0a0b; color: #f5f5f0; }
+      .font-display { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; }
+      .font-mono-num { font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+      .pb-safe { padding-bottom: max(0.25rem, env(safe-area-inset-bottom)); }
+      .pt-safe { padding-top: env(safe-area-inset-top); }
+      .no-scrollbar::-webkit-scrollbar { display: none; }
+      .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+      @keyframes spinSlow { to { transform: rotate(360deg); } }
+      .spin-anim { animation: spinSlow 0.9s linear infinite; }
+    </style>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('les_ziiics_prefs_v1');
+          var prefs = raw ? JSON.parse(raw) : {};
+          var theme = prefs.theme || 'dark';
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = theme === 'dark' || (theme === 'auto' && prefersDark);
+          document.documentElement.classList.toggle('dark', isDark);
+          var meta = document.getElementById('meta-theme-color');
+          if (meta) meta.setAttribute('content', isDark ? '#0A0A0B' : '#F6F6F2');
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app" class="min-h-screen flex flex-col"></div>
+    <div id="modal-root"></div>
+    <div id="toast-root"></div>
+
+    <script>
+      (() => {
+        'use strict';
+
+        // -------------------------------------------------------------------
+        // CONFIGURATION & CONSTANTES
+        // -------------------------------------------------------------------
+        const APPS_SCRIPT_URL =
+          'https://script.google.com/macros/s/AKfycbzJs3TzXzWoCrZG2Ys9r5Fn6qeGXblwgjGaYUvuoNoecDxxtTK9Yl4rbBt-g7QsQ2LI4w/exec';
+
+        const STORAGE_KEYS = {
+          prefs: 'les_ziiics_prefs_v1',
+          apiCache: 'les_ziiics_api_cache_v1',
+          localContrats: 'les_ziiics_local_contrats_v1',
+          contratOverrides: 'les_ziiics_contrat_overrides_v1',
+          localPieces: 'les_ziiics_local_pieces_v1',
+          pieceOverrides: 'les_ziiics_piece_overrides_v1',
+          votesOverride: 'les_ziiics_votes_v1',
+          setlists: 'les_ziiics_setlists_v1',
+          pendingSync: 'les_ziiics_pending_sync_v1',
+          offlineMeta: 'les_ziiics_offline_meta_v1',
+        };
+
+        const PARTITIONS_CACHE_NAME = 'les-ziiics-partitions-v1';
+        const TOTAL_QUORUM_TARGET = 10;
+        const FREE_SESSION_ID = '__session_libre__';
+        const MAX_SETS = 5;
+
+        const ALL_PUPITRES = [
+          'Trompette 1',
+          'Trompette 2',
+          'Sax Alto 1',
+          'Sax Alto 2',
+          'Sax Ténor',
+          'Trombone',
+          'Batterie',
+          'Souba',
+        ];
+
+        const PUPITRE_GROUPS = [
+          { key: 'trompettes', label: 'Trompettes', target: 3, variants: ['trompette 1', 'trompette 2', 'trompette 3', 'trompette', 'trompettes', 'tpt'] },
+          { key: 'sax_altos', label: 'Sax Altos', target: 3, variants: ['sax alto 1', 'sax alto 2', 'sax alto 3', 'sax alto', 'saxophone alto', 'saxophones altos', 'alto'] },
+          { key: 'sax_tenor', label: 'Sax Ténor', target: 1, variants: ['sax ténor', 'sax tenor', 'saxophone ténor', 'saxophone tenor', 'ténor', 'tenor'] },
+          { key: 'trombone', label: 'Trombone', target: 1, variants: ['trombone', 'trombones', 'tbn'] },
+          { key: 'batterie', label: 'Batterie', target: 1, variants: ['batterie', 'batteur', 'percu', 'percussions', 'caisse claire'] },
+          { key: 'souba', label: 'Souba', target: 1, variants: ['souba', 'sousaphone', 'tuba', 'basses', 'basse'] },
+        ];
+
+        const CONTRAT_STATUTS = [
+          { value: 'Proposition', label: 'Proposition', desc: 'Proposé aux musiciens pour sondage', cls: 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/70 dark:text-blue-200 dark:border-blue-800/80', clsDark: 'bg-blue-500/20 text-blue-200 border-blue-400/40' },
+          { value: 'En attente', label: 'En attente', desc: 'Validé par les musiciens, en attente de confirmation ou de signature', cls: 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800/80', clsDark: 'bg-amber-500/20 text-amber-200 border-amber-400/40' },
+          { value: 'Confirmé', label: 'Confirmé', desc: 'Contrat signé', cls: 'bg-emerald-100 text-emerald-900 border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-800/80', clsDark: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' },
+          { value: 'Refusé', label: 'Refusé', desc: 'Refusé par les musiciens', cls: 'bg-rose-100 text-rose-900 border-rose-200 dark:bg-rose-950/70 dark:text-rose-200 dark:border-rose-800/80', clsDark: 'bg-rose-500/20 text-rose-200 border-rose-400/40' },
+          { value: 'Terminé', label: 'Terminé', desc: 'Prestation réalisée', cls: 'bg-neutral-200 text-neutral-800 border-neutral-300 dark:bg-neutral-800 dark:text-neutral-200 dark:border-neutral-700', clsDark: 'bg-neutral-700/70 text-neutral-200 border-neutral-500/50' },
+          { value: 'Annulé', label: 'Annulé', desc: "Annulé par l'organisateur", cls: 'bg-orange-100 text-orange-900 border-orange-200 dark:bg-orange-950/70 dark:text-orange-200 dark:border-orange-800/80', clsDark: 'bg-orange-500/20 text-orange-200 border-orange-400/40' },
+          { value: 'Réservé', label: 'Réservé', desc: 'Date bloquée / à réserver', cls: 'bg-violet-100 text-violet-900 border-violet-200 dark:bg-violet-950/70 dark:text-violet-200 dark:border-violet-800/80', clsDark: 'bg-violet-500/20 text-violet-200 border-violet-400/40' },
+        ];
+
+        const DEFAULT_PREFS = {
+          activeMemberId: '',
+          overridePupitrePrincipal: '',
+          overridePupitreSecondaire: undefined,
+          theme: 'dark',
+          textSize: 'normal',
+          pdfZoom: 100,
+          defaultTab: 'agenda',
+          repertoireSort: 'numero',
+        };
+
+        // -------------------------------------------------------------------
+        // HELPERS
+        // -------------------------------------------------------------------
+        const esc = (s) =>
+          String(s ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+
+        const normalizeText = (v) =>
+          String(v ?? '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+
+        const readJson = (key, fb) => {
+          try {
+            const raw = localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : fb;
+          } catch {
+            return fb;
+          }
+        };
+        const writeJson = (key, val) => {
+          try {
+            localStorage.setItem(key, JSON.stringify(val));
+          } catch {}
+        };
+
+        const isSafeUrl = (url) => {
+          try {
+            const u = new URL(String(url || '').trim());
+            return u.protocol === 'https:' || u.protocol === 'http:';
+          } catch {
+            return false;
+          }
+        };
+
+        const getPupitreGroupKey = (raw) => {
+          const n = normalizeText(raw);
+          if (!n) return null;
+          for (const g of PUPITRE_GROUPS) {
+            if (g.variants.some((v) => normalizeText(v) === n)) return g.key;
+          }
+          for (const g of PUPITRE_GROUPS) {
+            if (g.variants.some((v) => n.includes(normalizeText(v)))) return g.key;
+          }
+          return null;
+        };
+
+        const getStatutCfg = (statut) =>
+          CONTRAT_STATUTS.find((s) => s.value === statut) || CONTRAT_STATUTS[0];
+
+        const normalizeStatut = (raw) => {
+          const s = normalizeText(raw);
+          if (!s) return 'Proposition';
+          if (s.includes('confirm') || s.includes('signe')) return 'Confirmé';
+          if (s.includes('attente') || s.includes('devis') || s.includes('option')) return 'En attente';
+          if (s.includes('refus') || s.includes('rejet')) return 'Refusé';
+          if (s.includes('termin') || s.includes('realis') || s.includes('passe') || s.includes('effectu')) return 'Terminé';
+          if (s.includes('annul')) return 'Annulé';
+          if (s.includes('reserv') || s.includes('bloqu')) return 'Réservé';
+          return 'Proposition';
+        };
+
+        const parseDateTs = (dateStr) => {
+          if (!dateStr) return Infinity;
+          const t = String(dateStr).trim();
+          const fr = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);
+          if (fr) {
+            const d = new Date(+fr[3], +fr[2] - 1, +fr[1]);
+            if (!isNaN(d.getTime())) return d.getTime();
+          }
+          const iso = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+          if (iso) {
+            const d = new Date(+iso[1], +iso[2] - 1, +iso[3]);
+            if (!isNaN(d.getTime())) return d.getTime();
+          }
+          const p = Date.parse(t);
+          return isNaN(p) ? Infinity : p;
+        };
+
+        const formatFrDate = (dateStr) => {
+          if (!dateStr) return 'Date à confirmer';
+          const ts = parseDateTs(dateStr);
+          if (ts === Infinity) return String(dateStr);
+          return new Intl.DateTimeFormat('fr-FR', {
+            weekday: 'short',
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          }).format(new Date(ts));
+        };
+
+        const formatSyncTime = (iso) => {
+          if (!iso) return 'Jamais';
+          const d = new Date(iso);
+          if (isNaN(d.getTime())) return String(iso);
+          return new Intl.DateTimeFormat('fr-FR', {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          }).format(d);
+        };
+
+        const formatTarif = (tarif) => {
+          const clean = String(tarif ?? '').trim();
+          if (!clean) return 'À définir';
+          const numStr = clean.replace(/€/g, '').replace(/\s+/g, '').replace(',', '.');
+          const num = Number(numStr);
+          if (isFinite(num) && numStr !== '') {
+            return (
+              new Intl.NumberFormat('fr-FR', {
+                minimumFractionDigits: num % 1 === 0 ? 0 : 2,
+                maximumFractionDigits: 2,
+              }).format(num) + ' €'
+            );
+          }
+          return clean.includes('€') ? clean : clean + ' €';
+        };
+
+        const getMapsUrl = (lieu, explicit) => {
+          if (explicit && isSafeUrl(explicit)) return explicit.trim();
+          return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(String(lieu || '').trim());
+        };
+
+        const formatPdfUrl = (url) => {
+          const t = String(url || '').trim();
+          if (!t || !isSafeUrl(t)) return { embedUrl: '', directUrl: '', isDrive: false };
+          const m1 = t.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+          if (m1) {
+            return {
+              embedUrl: `https://drive.google.com/file/d/${m1[1]}/preview`,
+              directUrl: `https://drive.google.com/uc?export=download&id=${m1[1]}`,
+              isDrive: true,
+            };
+          }
+          const m2 = t.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
+          if (m2) {
+            return {
+              embedUrl: `https://drive.google.com/file/d/${m2[1]}/preview`,
+              directUrl: `https://drive.google.com/uc?export=download&id=${m2[1]}`,
+              isDrive: true,
+            };
+          }
+          return { embedUrl: t, directUrl: t, isDrive: false };
+        };
+
+        const findPartitionForPupitre = (partitions, primary, secondary) => {
+          const entries = Object.entries(partitions || {}).filter(([, u]) => Boolean(u && String(u).trim()));
+          if (!entries.length) return null;
+          const match = (target) => {
+            if (!target) return null;
+            const nt = normalizeText(target);
+            const exact = entries.find(([k]) => normalizeText(k) === nt);
+            if (exact) return { url: exact[1], label: exact[0] };
+            const gk = getPupitreGroupKey(target);
+            if (gk) {
+              const grouped = entries.find(([k]) => getPupitreGroupKey(k) === gk);
+              if (grouped) return { url: grouped[1], label: grouped[0] };
+            }
+            return null;
+          };
+          return match(primary) || match(secondary) || null;
+        };
+
+        const pickStr = (row, keys, fb = '') => {
+          for (const k of keys) {
+            const v = row[k];
+            if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+          }
+          const rkeys = Object.keys(row || {});
+          for (const target of keys) {
+            const nt = normalizeText(target).replace(/[_\s-]+/g, '');
+            const fk = rkeys.find((ek) => normalizeText(ek).replace(/[_\s-]+/g, '') === nt);
+            if (fk && row[fk] !== undefined && row[fk] !== null && String(row[fk]).trim() !== '') {
+              return String(row[fk]).trim();
+            }
+          }
+          return fb;
+        };
+
+        const normalizeVote = (raw) => {
+          const s = normalizeText(raw);
+          if (!s) return null;
+          if (s.startsWith('pres') || s === 'oui' || s === 'ok' || s === 'yes' || s === '1') return 'present';
+          if (s.startsWith('abs') || s === 'non' || s === 'no' || s === '0') return 'absent';
+          if (s.startsWith('inc') || s.startsWith('peut') || s === '?' || s === 'maybe') return 'incertain';
+          return null;
+        };
+
+        // -------------------------------------------------------------------
+        // API & CACHE
+        // -------------------------------------------------------------------
+        const normalizePayload = (json) => {
+          const membres = (Array.isArray(json.membres) ? json.membres : []).map((r, i) => ({
+            ID: pickStr(r, ['ID', 'id'], `MEM-${i + 1}`),
+            Nom: pickStr(r, ['Nom', 'nom', 'Name'], `Musicien ${i + 1}`),
+            Pupitre_Principal: pickStr(r, ['Pupitre_Principal', 'Pupitre'], 'Trompette 1'),
+            Pupitre_Secondaire: pickStr(r, ['Pupitre_Secondaire', 'Secondaire'], ''),
+          }));
+
+          const contrats = (Array.isArray(json.contrats) ? json.contrats : []).map((r, i) => {
+            const id = pickStr(r, ['ID', 'id', 'Numero_Contrat', 'Numero'], `CTR-${i + 1}`);
+            const votes = {};
+            let vr = r.votes || r.Votes || r.Sondage;
+            if (typeof vr === 'string') {
+              try { vr = JSON.parse(vr); } catch { vr = null; }
+            }
+            if (vr && typeof vr === 'object') {
+              for (const [k, v] of Object.entries(vr)) {
+                const nv = normalizeVote(v);
+                if (nv) votes[k] = nv;
+              }
+            }
+            return {
+              id,
+              numero: pickStr(r, ['Numero_Contrat', 'Numero', 'Num', 'ID'], id),
+              titre: pickStr(r, ['Titre', 'Evenement', 'Nom', 'Prestation'], `Contrat ${id}`),
+              date: pickStr(r, ['Date', 'date', 'Jour'], ''),
+              heureRdv: pickStr(r, ['Heure_RDV', 'RDV', 'HeureRDV'], ''),
+              plageHoraire: pickStr(r, ['Plage_Horaire_Signee', 'Plage_Horaire', 'Horaires', 'Plage'], ''),
+              lieu: pickStr(r, ['Lieu', 'Adresse', 'Ville'], ''),
+              gpsUrl: pickStr(r, ['Lien_GPS', 'GPS', 'Maps'], ''),
+              tenue: pickStr(r, ['Tenue', 'Dress_Code'], ''),
+              tarif: pickStr(r, ['Tarif', 'Prix', 'Montant', 'Cachet'], ''),
+              notes: pickStr(r, ['Notes', 'Commentaire', 'Infos'], ''),
+              statut: normalizeStatut(pickStr(r, ['Statut', 'Status', 'Phase', 'Etat'], '')),
+              votes,
+              source: 'api',
+            };
+          });
+
+          const repertoire = (Array.isArray(json.repertoire) ? json.repertoire : []).map((r, i) => {
+            const rawNum = r.Numero;
+            const parsedNum = typeof rawNum === 'number' ? rawNum : parseInt(String(rawNum ?? '').replace(/\D/g, ''), 10);
+            const numero = isFinite(parsedNum) && parsedNum > 0 ? parsedNum : i + 1;
+            const rawTitle = r.Titre_Morceau !== undefined && r.Titre_Morceau !== null ? String(r.Titre_Morceau).trim() : '';
+            const titre = rawTitle !== '' ? rawTitle : `Morceau #${numero}`;
+            const partitions = {};
+            let rawLiens = r.Liens_Drive_JSON;
+            if (typeof rawLiens === 'string' && rawLiens.trim()) {
+              try { rawLiens = JSON.parse(rawLiens.trim()); } catch {
+                if (isSafeUrl(rawLiens)) partitions['Conducteur'] = rawLiens.trim();
+                rawLiens = null;
+              }
+            }
+            if (rawLiens && typeof rawLiens === 'object' && !Array.isArray(rawLiens)) {
+              for (const [k, v] of Object.entries(rawLiens)) {
+                if (typeof v === 'string' && v.trim()) partitions[k] = v.trim();
+              }
+            }
+            return {
+              id: pickStr(r, ['ID', 'id'], `PIECE-${numero}`),
+              numero,
+              titre,
+              style: r.Style !== undefined && r.Style !== null ? String(r.Style).trim() : '',
+              annee: r.Annee !== undefined && r.Annee !== null ? String(r.Annee).trim() : '',
+              partitions,
+              source: 'api',
+            };
+          });
+
+          const setlists = (Array.isArray(json.setlists) ? json.setlists : [])
+            .map((r, i) => {
+              const cid = pickStr(r, ['contratId', 'Contrat_ID', 'Id_Contrat', 'Numero_Contrat'], '');
+              if (!cid) return null;
+              let sets = r.sets ?? r.Sets ?? r.Parties;
+              if (typeof sets === 'string') {
+                try { sets = JSON.parse(sets); } catch { sets = []; }
+              }
+              if (!Array.isArray(sets)) sets = [];
+              return {
+                contratId: cid,
+                sets: sets.slice(0, MAX_SETS).map((s, si) => ({
+                  id: s.id || `set-${i}-${si + 1}`,
+                  name: s.name || `Partie ${si + 1}`,
+                  items: Array.isArray(s.items) ? s.items : [],
+                })),
+                updatedAt: pickStr(r, ['updatedAt', 'UpdatedAt'], new Date().toISOString()),
+              };
+            })
+            .filter(Boolean);
+
+          return { membres, contrats, repertoire, setlists, syncedAt: new Date().toISOString() };
+        };
+
+        async function postBandAction(action, payload) {
+          if (!navigator.onLine) {
+            return { ok: false, error: 'Hors-ligne — action mise en file d’attente' };
+          }
+          try {
+            const response = await fetch(APPS_SCRIPT_URL, {
+              method: 'POST',
+              mode: 'no-cors',
+              redirect: 'follow',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({ action, ...payload }),
+            });
+            if (response.type === 'opaque' || response.ok) {
+              return { ok: true };
+            }
+            return { ok: false, error: `Réponse inattendue (${response.status})` };
+          } catch (err) {
+            return { ok: false, error: err && err.message ? err.message : 'Erreur réseau' };
+          }
+        }
+
+        async function getCachedPdfSet() {
+          const out = new Set();
+          if (!('caches' in window)) return out;
+          try {
+            const cache = await caches.open(PARTITIONS_CACHE_NAME);
+            const keys = await cache.keys();
+            keys.forEach((req) => out.add(req.url));
+          } catch {}
+          return out;
+        }
+
+        async function cachePdf(url) {
+          if (!url || !('caches' in window)) return false;
+          try {
+            const cache = await caches.open(PARTITIONS_CACHE_NAME);
+            try {
+              const r = await fetch(url, { mode: 'cors' });
+              if (r.ok) { await cache.put(url, r.clone()); return true; }
+            } catch {
+              const op = await fetch(url, { mode: 'no-cors' });
+              await cache.put(url, op.clone());
+              return true;
+            }
+          } catch {}
+          return false;
+        }
+
+        async function uncachePdf(url) {
+          if (!url || !('caches' in window)) return false;
+          try {
+            const cache = await caches.open(PARTITIONS_CACHE_NAME);
+            return await cache.delete(url);
+          } catch { return false; }
+        }
+
+        // -------------------------------------------------------------------
+        // STATE
+        // -------------------------------------------------------------------
+        const state = {
+          prefs: { ...DEFAULT_PREFS, ...readJson(STORAGE_KEYS.prefs, {}) },
+          activeTab: 'agenda',
+          apiData: readJson(STORAGE_KEYS.apiCache, { membres: [], contrats: [], repertoire: [], setlists: [], syncedAt: '' }),
+          localContrats: readJson(STORAGE_KEYS.localContrats, []),
+          contratOverrides: readJson(STORAGE_KEYS.contratOverrides, {}),
+          localPieces: readJson(STORAGE_KEYS.localPieces, []),
+          pieceOverrides: readJson(STORAGE_KEYS.pieceOverrides, {}),
+          votesOverride: readJson(STORAGE_KEYS.votesOverride, {}),
+          setlists: readJson(STORAGE_KEYS.setlists, {}),
+          pendingSync: readJson(STORAGE_KEYS.pendingSync, []),
+          offlineMeta: readJson(STORAGE_KEYS.offlineMeta, { cachedCount: 0, failedCount: 0 }),
+          cachedUrls: new Set(),
+          isOnline: navigator.onLine,
+          isSyncing: false,
+          isPreloading: false,
+          preloadProgress: null,
+          syncError: '',
+          // UI state
+          statutFilter: 'Confirmé',
+          selectedContratId: '',
+          showRosterVotes: false,
+          partFilter: 'principal',
+          partSearch: '',
+          setlistContratId: '',
+          activeSetIdx: 0,
+          repSearch: '',
+          stageMode: false,
+          dragIdx: null,
+          // Modals
+          contratModal: null, // { mode: 'create'|'edit', contrat?: ... }
+          pieceModal: null, // { mode: 'create'|'edit', piece?: ..., pupitre, url }
+          pdfModal: null, // { title, numero, label, url, zoom, fs }
+          iosGuide: false,
+          deferredPrompt: null,
+          isInstalled:
+            window.matchMedia('(display-mode: standalone)').matches ||
+            window.navigator.standalone === true,
+        };
+        state.activeTab = state.prefs.defaultTab || 'agenda';
+
+        let toastTimer = null;
+        function showToast(message, variant = 'info') {
+          const root = document.getElementById('toast-root');
+          if (toastTimer) clearTimeout(toastTimer);
+          const bg =
+            variant === 'success'
+              ? 'bg-emerald-600 text-white'
+              : variant === 'error'
+              ? 'bg-rose-600 text-white'
+              : 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]';
+          root.innerHTML = `<div role="status" class="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl text-xs font-bold shadow-xl max-w-[92vw] truncate ${bg}">${esc(message)}</div>`;
+          toastTimer = setTimeout(() => { root.innerHTML = ''; }, variant === 'error' ? 4500 : 3200);
+        }
+
+        // Derived getters
+        function getContrats() {
+          return [...state.apiData.contrats, ...state.localContrats]
+            .map((c) => {
+              const ovF = state.contratOverrides[c.id];
+              const ovV = state.votesOverride[c.id];
+              const merged = ovF ? { ...c, ...ovF } : c;
+              return {
+                ...merged,
+                tarif: merged.tarif ?? '',
+                statut: normalizeStatut(merged.statut),
+                votes: ovV ? { ...merged.votes, ...ovV } : merged.votes || {},
+              };
+            })
+            .sort((a, b) => {
+              const da = parseDateTs(a.date);
+              const db = parseDateTs(b.date);
+              if (da !== db) return da - db;
+              const ha = String(a.heureRdv || '').localeCompare(String(b.heureRdv || ''), 'fr');
+              if (ha !== 0) return ha;
+              return String(a.numero || '').localeCompare(String(b.numero || ''), 'fr', { numeric: true });
+            });
+        }
+
+        function getRepertoire() {
+          return [...state.apiData.repertoire, ...state.localPieces].map((p) => {
+            const ov = state.pieceOverrides[p.id];
+            if (!ov) return p;
+            return {
+              ...p,
+              numero: ov.numero ?? p.numero,
+              titre: ov.titre ?? p.titre,
+              style: ov.style !== undefined ? ov.style : p.style,
+              partitions: ov.partitions ? { ...p.partitions, ...ov.partitions } : p.partitions,
+            };
+          });
+        }
+
+        function getActiveMember() {
+          return (
+            state.apiData.membres.find((m) => m.ID === state.prefs.activeMemberId) ||
+            state.apiData.membres[0] ||
+            null
+          );
+        }
+
+        function getPupitrePrincipal() {
+          const m = getActiveMember();
+          return state.prefs.overridePupitrePrincipal || (m && m.Pupitre_Principal) || 'Trompette 1';
+        }
+
+        function getPupitreSecondaire() {
+          const m = getActiveMember();
+          if (state.prefs.overridePupitreSecondaire !== undefined) return state.prefs.overridePupitreSecondaire;
+          return (m && m.Pupitre_Secondaire) || '';
+        }
+
+        function computeQuorum(votes) {
+          const byGroup = PUPITRE_GROUPS.map((g) => {
+            const members = state.apiData.membres.filter((m) => getPupitreGroupKey(m.Pupitre_Principal) === g.key);
+            const present = members.filter((m) => votes[m.ID] === 'present').length;
+            const incertain = members.filter((m) => votes[m.ID] === 'incertain').length;
+            const absent = members.filter((m) => votes[m.ID] === 'absent').length;
+            return { ...g, present, incertain, absent };
+          });
+          const totalPresent = byGroup.reduce((s, g) => s + g.present, 0);
+          const totalIncertain = byGroup.reduce((s, g) => s + g.incertain, 0);
+          const totalAbsent = byGroup.reduce((s, g) => s + g.absent, 0);
+          const allGroupsCovered = byGroup.every((g) => g.present >= 1);
+          const isSufficient = totalPresent >= TOTAL_QUORUM_TARGET || (totalPresent >= 6 && allGroupsCovered);
+          return { byGroup, totalPresent, totalIncertain, totalAbsent, allGroupsCovered, isSufficient };
+        }
+
+        function resolveItemTitle(item, rep) {
+          const p = rep.find((x) => x.id === item.pieceId) || rep.find((x) => x.numero === item.numero);
+          return p && p.titre.trim() ? p.titre : item.titre || `Morceau #${item.numero}`;
+        }
+
+        function applyThemeAndScale() {
+          const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          const isDark = state.prefs.theme === 'dark' || (state.prefs.theme === 'auto' && prefersDark);
+          document.documentElement.classList.toggle('dark', isDark);
+          const meta = document.getElementById('meta-theme-color');
+          if (meta) meta.setAttribute('content', isDark ? '#0A0A0B' : '#F6F6F2');
+          const scale = state.prefs.textSize === 'xlarge' ? '1.16' : state.prefs.textSize === 'large' ? '1.08' : '1';
+          document.documentElement.style.setProperty('--app-font-scale', scale);
+        }
+
+        function updatePrefs(patch) {
+          state.prefs = { ...state.prefs, ...patch };
+          writeJson(STORAGE_KEYS.prefs, state.prefs);
+          applyThemeAndScale();
+          render();
+        }
+
+        function enqueue(type, payload) {
+          state.pendingSync = [
+            ...state.pendingSync,
+            { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type, payload, createdAt: new Date().toISOString() },
+          ];
+          writeJson(STORAGE_KEYS.pendingSync, state.pendingSync);
+        }
+
+        async function flushQueue() {
+          if (!navigator.onLine || !state.pendingSync.length) return;
+          const remaining = [];
+          for (const act of state.pendingSync) {
+            const res = await postBandAction(act.type, act.payload);
+            if (!res.ok) remaining.push(act);
+          }
+          state.pendingSync = remaining;
+          writeJson(STORAGE_KEYS.pendingSync, remaining);
+        }
+
+        async function refreshData(silent = false) {
+          if (!navigator.onLine) {
+            if (!silent) showToast('Mode hors-ligne : données en cache affichées');
+            return;
+          }
+          state.isSyncing = true;
+          state.syncError = '';
+          render();
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 15000);
+            const res = await fetch(APPS_SCRIPT_URL, { method: 'GET', cache: 'no-store', signal: ctrl.signal });
+            clearTimeout(timer);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const json = await res.json();
+            const fresh = normalizePayload(json);
+            state.apiData = fresh;
+            writeJson(STORAGE_KEYS.apiCache, fresh);
+
+            if (fresh.setlists.length) {
+              for (const remote of fresh.setlists) {
+                const local = state.setlists[remote.contratId];
+                if (!local || new Date(remote.updatedAt) >= new Date(local.updatedAt)) {
+                  state.setlists[remote.contratId] = remote;
+                }
+              }
+              writeJson(STORAGE_KEYS.setlists, state.setlists);
+            }
+
+            if (fresh.membres.length && (!state.prefs.activeMemberId || !fresh.membres.some((m) => m.ID === state.prefs.activeMemberId))) {
+              const f = fresh.membres[0];
+              state.prefs = {
+                ...state.prefs,
+                activeMemberId: f.ID,
+                overridePupitrePrincipal: state.prefs.overridePupitrePrincipal || f.Pupitre_Principal,
+                overridePupitreSecondaire:
+                  state.prefs.overridePupitreSecondaire !== undefined ? state.prefs.overridePupitreSecondaire : f.Pupitre_Secondaire,
+              };
+              writeJson(STORAGE_KEYS.prefs, state.prefs);
+            }
+            await flushQueue();
+            if (!silent) showToast('Données synchronisées');
+          } catch {
+            state.syncError = 'Synchronisation impossible pour le moment. Cache local utilisé.';
+            if (!silent) showToast('API indisponible : cache local conservé', 'error');
+          } finally {
+            state.isSyncing = false;
+            render();
+          }
+        }
+
+        // -------------------------------------------------------------------
+        // MUTATIONS (ALL SEND REAL POST TO GOOGLE APPS SCRIPT)
+        // -------------------------------------------------------------------
+        async function doVote(contratId, memberId, status) {
+          state.votesOverride[contratId] = { ...(state.votesOverride[contratId] || {}), [memberId]: status };
+          writeJson(STORAGE_KEYS.votesOverride, state.votesOverride);
+          render();
+          const payload = { contratId, memberId, status };
+          const res = await postBandAction('vote', payload);
+          if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
+          else {
+            enqueue('vote', payload);
+            showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
+          }
+          render();
+        }
+
+        async function doCreateContrat(draft) {
+          const c = { ...draft, id: `local-${Date.now()}`, votes: {}, source: 'local' };
+          state.localContrats = [c, ...state.localContrats];
+          writeJson(STORAGE_KEYS.localContrats, state.localContrats);
+          state.selectedContratId = c.id;
+          state.statutFilter = c.statut;
+          state.contratModal = null;
+          render();
+          const payload = {
+            ID: c.id, Numero_Contrat: c.numero, Titre: c.titre, Date: c.date,
+            Heure_RDV: c.heureRdv, Plage_Horaire_Signee: c.plageHoraire, Lieu: c.lieu,
+            Tenue: c.tenue, Tarif: c.tarif, Notes: c.notes || '', Statut: c.statut,
+          };
+          const res = await postBandAction('contrat', payload);
+          if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
+          else {
+            enqueue('contrat', payload);
+            showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
+          }
+          render();
+        }
+
+        async function doUpdateContrat(contratId, updates, customLabel) {
+          const existing = getContrats().find((x) => x.id === contratId);
+          if (!existing) return;
+          const updated = {
+            ...existing,
+            ...updates,
+            tarif: updates.tarif !== undefined ? updates.tarif : existing.tarif || '',
+            statut: normalizeStatut(updates.statut || existing.statut),
+          };
+          if (existing.source === 'local') {
+            state.localContrats = state.localContrats.map((x) => (x.id === contratId ? updated : x));
+            writeJson(STORAGE_KEYS.localContrats, state.localContrats);
+          } else {
+            state.contratOverrides[contratId] = { ...(state.contratOverrides[contratId] || {}), ...updates };
+            writeJson(STORAGE_KEYS.contratOverrides, state.contratOverrides);
+          }
+          state.contratModal = null;
+          render();
+          const payload = {
+            ID: updated.id, Numero_Contrat: updated.numero, Titre: updated.titre, Date: updated.date,
+            Heure_RDV: updated.heureRdv, Plage_Horaire_Signee: updated.plageHoraire, Lieu: updated.lieu,
+            Tenue: updated.tenue, Tarif: updated.tarif, Notes: updated.notes || '', Statut: updated.statut,
+          };
+          const res = await postBandAction('updateContrat', payload);
+          if (res.ok) showToast(customLabel ? `${customLabel} · Enregistré sur Google Sheet` : 'Enregistré sur Google Sheet', 'success');
+          else {
+            enqueue('updateContrat', payload);
+            showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
+          }
+          render();
+        }
+
+        async function doSaveMorceau(input) {
+          const { existingId, Numero, Titre_Morceau, Style, pupitre, lienPdf } = input;
+          const existing = existingId ? getRepertoire().find((p) => p.id === existingId) : null;
+          const partitions = existing ? { ...existing.partitions } : {};
+          if (pupitre) {
+            if (lienPdf) partitions[pupitre] = lienPdf;
+            else if (existing && lienPdf === '') delete partitions[pupitre];
+          }
+          if (existing) {
+            if (existing.source === 'local') {
+              state.localPieces = state.localPieces.map((p) =>
+                p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, partitions } : p
+              );
+              writeJson(STORAGE_KEYS.localPieces, state.localPieces);
+            } else {
+              state.pieceOverrides[existing.id] = { numero: Numero, titre: Titre_Morceau, style: Style, partitions };
+              writeJson(STORAGE_KEYS.pieceOverrides, state.pieceOverrides);
+            }
+          } else {
+            state.localPieces = [
+              ...state.localPieces,
+              { id: `local-piece-${Date.now()}`, numero: Numero, titre: Titre_Morceau, style: Style, partitions, source: 'local' },
+            ];
+            writeJson(STORAGE_KEYS.localPieces, state.localPieces);
+          }
+          state.pieceModal = null;
+          render();
+          const payload = { Numero, Titre_Morceau, Style, pupitre, lienPdf };
+          const res = await postBandAction('saveMorceau', payload);
+          if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
+          else {
+            enqueue('saveMorceau', payload);
+            showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
+          }
+          render();
+        }
+
+        function saveSetlist(contratId, sets) {
+          const updated = { contratId, sets: sets.slice(0, MAX_SETS), updatedAt: new Date().toISOString() };
+          state.setlists[contratId] = updated;
+          writeJson(STORAGE_KEYS.setlists, state.setlists);
+          render();
+          postBandAction('setlist', { ...updated }).then((res) => {
+            if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
+            else {
+              enqueue('setlist', { ...updated });
+              showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
+            }
+          });
+        }
+
+        // -------------------------------------------------------------------
+        // VIEW BUILDERS
+        // -------------------------------------------------------------------
+        function renderAgenda() {
+          const contrats = getContrats();
+          const counts = {};
+          CONTRAT_STATUTS.forEach((s) => (counts[s.value] = 0));
+          contrats.forEach((c) => (counts[c.statut] = (counts[c.statut] || 0) + 1));
+
+          const filtered = state.statutFilter === 'Tous' ? contrats : contrats.filter((c) => c.statut === state.statutFilter);
+          const active = filtered.find((c) => c.id === state.selectedContratId) || filtered[0] || null;
+          const activeMember = getActiveMember();
+          const quorum = computeQuorum(active ? active.votes : {});
+          const myVote = active && activeMember ? active.votes[activeMember.ID] : undefined;
+          const qLabel =
+            quorum.totalPresent >= TOTAL_QUORUM_TARGET
+              ? 'Complet (10/10)'
+              : quorum.isSufficient
+              ? 'Jouable (pupitres couverts)'
+              : quorum.totalPresent === 0
+              ? 'En attente des votes'
+              : 'Effectif incomplet';
+
+          const filterTabs = [
+            `<button data-action="filter-statut" data-val="Tous" class="min-h-[40px] px-3.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 ${
+              state.statutFilter === 'Tous'
+                ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
+                : 'bg-white dark:bg-[#121215] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800'
+            }">Tous (${contrats.length})</button>`,
+            ...CONTRAT_STATUTS.map(
+              (s) => `<button data-action="filter-statut" data-val="${esc(s.value)}" class="min-h-[40px] px-3 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 ${
+                state.statutFilter === s.value
+                  ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
+                  : s.cls
+              }">${esc(s.label)} (${counts[s.value] || 0})</button>`
+            ),
+          ].join('');
+
+          let listHtml = '';
+          if (contrats.length === 0) {
+            listHtml = `<div class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6">
+              <h2 class="font-display text-xl font-bold">Aucun contrat synchronisé</h2>
+              <p class="mt-2 text-sm text-neutral-600 dark:text-neutral-400">La feuille <strong>contrats</strong> de votre Google Sheet est actuellement vide. Créez un contrat ici pour l’envoyer immédiatement vers votre Google Sheet.</p>
+              <button data-action="open-create-contrat" class="mt-4 w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">+ Créer un contrat</button>
+            </div>`;
+          } else if (filtered.length === 0) {
+            listHtml = `<div class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 text-center">
+              <p class="text-sm font-semibold">Aucun contrat au statut « ${esc(state.statutFilter)} »</p>
+              <button data-action="filter-statut" data-val="Tous" class="mt-3 min-h-[40px] px-4 rounded-xl bg-neutral-100 dark:bg-[#1b1b1f] text-xs font-bold text-neutral-900 dark:text-[#facc15]">Afficher tous les contrats</button>
+            </div>`;
+          } else {
+            listHtml = filtered
+              .map((c) => {
+                const isSel = active && active.id === c.id;
+                const cq = computeQuorum(c.votes);
+                const st = getStatutCfg(c.statut);
+                const uv = activeMember ? c.votes[activeMember.ID] : undefined;
+                const uvTxt = uv === 'present' ? 'Présent' : uv === 'absent' ? 'Absent' : uv === 'incertain' ? 'Incertain' : 'Non voté';
+                return `<button data-action="select-contrat" data-id="${esc(c.id)}" class="w-full text-left rounded-2xl p-4 border transition ${
+                  isSel
+                    ? 'bg-[#0a0a0b] text-white border-[#facc15] dark:bg-[#1b1b1f]'
+                    : 'bg-white dark:bg-[#121215] text-neutral-950 dark:text-white border-neutral-200 dark:border-neutral-800'
+                }">
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="px-2 py-0.5 rounded-md border text-[11px] font-bold ${isSel ? st.clsDark : st.cls}">${esc(st.label)}</span>
+                        <span class="text-xs font-mono-num ${isSel ? 'text-[#facc15]' : 'text-neutral-500 dark:text-neutral-400'}"><b>#${esc(c.numero)}</b> · ${esc(formatFrDate(c.date))}</span>
+                      </div>
+                      <h3 class="mt-1.5 font-display text-xl font-bold truncate">${esc(c.titre)}</h3>
+                      <p class="mt-0.5 text-xs truncate ${isSel ? 'text-neutral-300' : 'text-neutral-600 dark:text-neutral-400'}">${esc(c.lieu || 'Lieu à confirmer')}${c.tarif ? ' · ' + esc(formatTarif(c.tarif)) : ''}</p>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <div class="font-mono-num text-xl font-bold ${isSel ? 'text-[#facc15]' : ''}">${cq.totalPresent}<span class="text-sm font-medium opacity-60">/10</span></div>
+                      <div class="mt-1 text-[11px] font-semibold opacity-80">${esc(uvTxt)}</div>
+                    </div>
+                  </div>
+                </button>`;
+              })
+              .join('');
+          }
+
+          let detailHtml = '';
+          if (active) {
+            const st = getStatutCfg(active.statut);
+            const decisionBox =
+              active.statut === 'Proposition' && quorum.isSufficient
+                ? `<div class="rounded-xl border border-emerald-300 dark:border-emerald-700/80 bg-emerald-50 dark:bg-emerald-950/40 p-4 space-y-3">
+                    <div>
+                      <h3 class="font-display text-xl font-bold text-emerald-950 dark:text-emerald-100">Décision du groupe</h3>
+                      <p class="mt-0.5 text-xs text-emerald-900 dark:text-emerald-200">Effectif suffisant atteint (<b class="font-mono-num">${quorum.totalPresent}/10 présents</b>${quorum.allGroupsCovered ? ', tous les pupitres représentés' : ''}).</p>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button data-action="quick-decision" data-id="${esc(active.id)}" data-statut="En attente" class="min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">Valider (passer en attente)</button>
+                      <button data-action="quick-decision" data-id="${esc(active.id)}" data-statut="Refusé" class="min-h-[46px] px-4 rounded-xl border border-rose-300 dark:border-rose-700 bg-white dark:bg-[#1b1b1f] text-rose-700 dark:text-rose-300 text-sm font-bold">Refuser</button>
+                    </div>
+                  </div>`
+                : '';
+
+            const voteBtns = activeMember
+              ? `<div class="grid grid-cols-3 gap-2">
+                  ${[
+                    { id: 'present', label: 'Présent' },
+                    { id: 'incertain', label: 'Incertain' },
+                    { id: 'absent', label: 'Absent' },
+                  ]
+                    .map(({ id, label }) => {
+                      const act = myVote === id;
+                      let cls = 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] text-neutral-700 dark:text-neutral-300';
+                      if (act && id === 'present') cls = 'bg-[#facc15] border-[#facc15] text-[#0a0a0b] font-bold';
+                      if (act && id === 'incertain') cls = 'bg-amber-600 border-amber-600 text-white font-bold';
+                      if (act && id === 'absent') cls = 'bg-neutral-900 dark:bg-red-600 border-neutral-900 dark:border-red-600 text-white font-bold';
+                      return `<button data-action="vote" data-contrat="${esc(active.id)}" data-member="${esc(activeMember.ID)}" data-status="${id}" class="min-h-[48px] px-2 rounded-xl border text-sm font-semibold ${cls}">${label}</button>`;
+                    })
+                    .join('')}
+                </div>`
+              : `<p class="text-sm text-neutral-500">Choisissez votre nom dans l’onglet <strong>Profil</strong> pour voter.</p>`;
+
+            detailHtml = `<div class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6 space-y-5">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-md border text-xs font-bold ${st.cls}">${esc(st.label)}</span>
+                    <span class="text-xs font-mono-num text-neutral-500 dark:text-neutral-400"><b class="text-[#ca8a04] dark:text-[#facc15]">Contrat #${esc(active.numero)}</b> · ${esc(formatFrDate(active.date))}</span>
+                  </div>
+                  <h2 class="mt-2 font-display text-3xl font-extrabold leading-tight">${esc(active.titre)}</h2>
+                  <p class="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">${esc(st.desc)}</p>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button data-action="open-edit-contrat" data-id="${esc(active.id)}" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-bold">Modifier</button>
+                  ${active.source === 'local' ? `<button data-action="delete-contrat" data-id="${esc(active.id)}" class="min-h-[44px] min-w-[44px] rounded-xl text-neutral-500 hover:text-red-500" title="Supprimer">✕</button>` : ''}
+                </div>
+              </div>
+              ${decisionBox}
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 py-4 border-y border-neutral-200 dark:border-neutral-800 text-sm">
+                <div><div class="text-xs text-neutral-500">Heure de RDV</div><div class="font-mono-num font-semibold">${esc(active.heureRdv || 'À confirmer')}</div></div>
+                <div><div class="text-xs text-neutral-500">Plage horaire signée</div><div class="font-mono-num font-semibold">${esc(active.plageHoraire || 'À confirmer')}</div></div>
+                <div><div class="text-xs text-neutral-500">Tarif</div><div class="font-mono-num font-bold">${esc(formatTarif(active.tarif))}</div></div>
+                <div><div class="text-xs text-neutral-500">Tenue</div><div class="font-semibold">${esc(active.tenue || 'Jaune & Noir')}</div></div>
+                <div class="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                  <div><div class="text-xs text-neutral-500">Lieu</div><div class="font-semibold">${esc(active.lieu || 'À confirmer')}</div></div>
+                  ${active.lieu ? `<a href="${esc(getMapsUrl(active.lieu, active.gpsUrl))}" target="_blank" rel="noopener noreferrer" class="text-xs font-bold text-[#ca8a04] dark:text-[#facc15] hover:underline">Ouvrir dans le GPS →</a>` : ''}
+                </div>
+              </div>
+              ${active.notes ? `<p class="text-sm text-neutral-700 dark:text-neutral-300">${esc(active.notes)}</p>` : ''}
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <h3 class="text-sm font-bold">Ma disponibilité</h3>
+                  <span class="text-xs text-neutral-500">${esc(activeMember ? activeMember.Nom : 'Aucun musicien')}</span>
+                </div>
+                ${voteBtns}
+                <div class="mt-3 flex justify-end">
+                  <button data-action="go-setlist" data-id="${esc(active.id)}" class="min-h-[44px] text-sm font-bold text-[#ca8a04] dark:text-[#facc15] hover:underline">Préparer la setlist de ce contrat →</button>
+                </div>
+              </div>
+            </div>`;
+          }
+
+          const quorumHtml = `<div class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6">
+            <div class="flex items-baseline justify-between gap-2">
+              <div>
+                <h3 class="font-display text-2xl font-bold">Quorum par pupitre</h3>
+                <p class="text-xs text-neutral-500 dark:text-neutral-400">${active ? `${qLabel} · ${quorum.totalIncertain} incertain(s) · ${quorum.totalAbsent} absent(s)` : 'Effectif complet du brass band : 10 musiciens'}</p>
+              </div>
+              <div class="font-mono-num text-3xl font-bold">${quorum.totalPresent}<span class="text-lg font-medium text-neutral-400">/10</span></div>
+            </div>
+            <div class="mt-4 h-2.5 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden flex">
+              <div class="h-full bg-[#eab308] dark:bg-[#facc15]" style="width:${(quorum.totalPresent / 10) * 100}%"></div>
+              <div class="h-full bg-neutral-400/70" style="width:${(quorum.totalIncertain / 10) * 100}%"></div>
+            </div>
+            <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
+              ${quorum.byGroup
+                .map(
+                  (g) => `<div>
+                    <div class="flex items-baseline justify-between text-sm">
+                      <span class="font-semibold">${esc(g.label)}</span>
+                      <span class="font-mono-num text-xs font-bold">${g.present}/${g.target}${g.incertain ? ` (+${g.incertain}?)` : ''}</span>
+                    </div>
+                    <div class="mt-1.5 flex gap-1.5">
+                      ${Array.from({ length: g.target })
+                        .map((_, i) => `<div class="h-3 flex-1 rounded-sm ${i < g.present ? 'bg-[#eab308] dark:bg-[#facc15]' : i < g.present + g.incertain ? 'bg-neutral-400 dark:bg-neutral-500' : 'bg-neutral-200 dark:bg-neutral-800'}"></div>`)
+                        .join('')}
+                    </div>
+                  </div>`
+                )
+                .join('')}
+            </div>
+            ${
+              active && state.apiData.membres.length
+                ? `<div class="mt-5 pt-4 border-t border-neutral-200 dark:border-neutral-800">
+                    <button data-action="toggle-roster" class="w-full min-h-[44px] flex items-center justify-between text-sm font-semibold">
+                      <span>Détail des réponses (${state.apiData.membres.length} musiciens)</span>
+                      <span class="text-xs font-bold">${state.showRosterVotes ? 'Masquer' : 'Afficher'}</span>
+                    </button>
+                    ${
+                      state.showRosterVotes
+                        ? `<ul class="mt-2 divide-y divide-neutral-200 dark:divide-neutral-800">
+                            ${state.apiData.membres
+                              .map((m) => {
+                                const v = active.votes[m.ID];
+                                const lbl = v === 'present' ? 'Présent' : v === 'absent' ? 'Absent' : v === 'incertain' ? 'Incertain' : 'En attente';
+                                const col = v === 'present' ? 'text-[#ca8a04] dark:text-[#facc15]' : v === 'absent' ? 'text-red-500' : 'text-neutral-500';
+                                return `<li class="py-2 flex items-center justify-between text-sm"><div><div class="font-medium">${esc(m.Nom)}</div><div class="text-xs text-neutral-500">${esc(m.Pupitre_Principal)}</div></div><span class="text-xs font-bold ${col}">${lbl}</span></li>`;
+                              })
+                              .join('')}
+                          </ul>`
+                        : ''
+                    }
+                  </div>`
+                : ''
+            }
+          </div>`;
+
+          return `<div class="space-y-5">
+            <div class="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h1 class="font-display text-3xl sm:text-4xl font-extrabold leading-none">Agenda &amp; Sondages</h1>
+                <p class="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">${contrats.length} contrat(s) · Quorum sur 10 par pupitre</p>
+              </div>
+              <div class="flex gap-2">
+                <button data-action="refresh" class="min-h-[44px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-medium">Actualiser</button>
+                <button data-action="open-create-contrat" class="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">+ Contrat</button>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">${filterTabs}</div>
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <section class="xl:col-span-5 space-y-3">${listHtml}</section>
+              <section class="xl:col-span-7 space-y-5">${detailHtml}${quorumHtml}</section>
+            </div>
+          </div>`;
+        }
+
+        function renderPartitions() {
+          const rep = getRepertoire();
+          const pp = getPupitrePrincipal();
+          const ps = getPupitreSecondaire();
+          const targetPup = state.partFilter === 'secondaire' && ps ? ps : pp;
+          const q = normalizeText(state.partSearch);
+          const list = rep
+            .filter((p) => !q || String(p.numero).includes(q) || normalizeText(p.titre).includes(q) || normalizeText(p.style || '').includes(q))
+            .sort((a, b) => (state.prefs.repertoireSort === 'titre' ? a.titre.localeCompare(b.titre, 'fr') : a.numero - b.numero));
+
+          const cards = list.length
+            ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${list
+                .map((p) => {
+                  const entries = Object.entries(p.partitions || {}).filter(([, u]) => Boolean(u));
+                  const m = state.partFilter === 'tous' ? (entries[0] ? { url: entries[0][1], label: entries[0][0] } : null) : findPartitionForPupitre(p.partitions, targetPup, state.partFilter === 'principal' ? ps : '');
+                  const direct = m ? formatPdfUrl(m.url).directUrl : '';
+                  const cached = m && (state.cachedUrls.has(direct) || state.cachedUrls.has(m.url));
+                  return `<article class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 flex flex-col gap-3">
+                    <div class="flex items-start gap-3">
+                      <div class="font-mono-num text-base font-bold bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] min-w-[44px] h-[44px] px-2 rounded-xl flex items-center justify-center shrink-0">${String(p.numero).padStart(2, '0')}</div>
+                      <div class="min-w-0 flex-1">
+                        <h3 class="font-display text-xl font-bold leading-tight truncate">${esc(p.titre)}</h3>
+                        <div class="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">${[p.style, p.annee, p.source === 'local' ? 'Local' : ''].filter(Boolean).map(esc).join(' · ') || 'Répertoire'}</div>
+                      </div>
+                      <button data-action="open-edit-piece" data-id="${esc(p.id)}" class="min-h-[40px] min-w-[40px] rounded-lg text-neutral-500 hover:text-[#ca8a04] dark:hover:text-[#facc15]" title="Modifier">✎</button>
+                    </div>
+                    ${
+                      state.partFilter === 'tous' && entries.length
+                        ? `<div class="flex flex-wrap gap-1.5">${entries
+                            .map(([lbl, u]) => `<button data-action="open-pdf" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(lbl)}" data-url="${esc(u)}" class="min-h-[36px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-semibold">${esc(lbl)}</button>`)
+                            .join('')}</div>`
+                        : ''
+                    }
+                    <div class="flex items-center gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
+                      ${
+                        m
+                          ? `<button data-action="open-pdf" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(m.label)}" data-url="${esc(m.url)}" class="flex-1 min-h-[44px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold truncate">Ouvrir · ${esc(m.label)}</button>
+                             <button data-action="toggle-cache" data-url="${esc(direct || m.url)}" data-cached="${cached ? '1' : '0'}" class="min-h-[44px] px-3 rounded-xl border text-xs font-bold ${cached ? 'border-[#eab308] text-[#ca8a04] dark:text-[#facc15]' : 'border-neutral-300 dark:border-neutral-700'}">${cached ? '✓' : '↓'}</button>`
+                          : `<span class="text-xs text-neutral-500 py-2">Aucun PDF renseigné pour ${esc(targetPup)}</span>`
+                      }
+                    </div>
+                  </article>`;
+                })
+                .join('')}</div>`
+            : `<div class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6"><p class="text-sm text-neutral-500">Aucun morceau trouvé.</p></div>`;
+
+          return `<div class="space-y-5">
+            <div class="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h1 class="font-display text-3xl sm:text-4xl font-extrabold leading-none">Partitions</h1>
+                <p class="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">Pupitre actif : <b>${esc(pp)}</b> · ${list.length} morceau(x)</p>
+              </div>
+              <button data-action="open-create-piece" class="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">+ Partition</button>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-3">
+              <div class="inline-flex p-1 rounded-xl bg-neutral-200/80 dark:bg-[#1b1b1f] gap-1 shrink-0">
+                <button data-action="part-filter" data-val="principal" class="min-h-[40px] px-3 rounded-lg text-xs font-bold ${state.partFilter === 'principal' ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : ''}">${esc(pp)}</button>
+                ${ps && ps !== pp ? `<button data-action="part-filter" data-val="secondaire" class="min-h-[40px] px-3 rounded-lg text-xs font-bold ${state.partFilter === 'secondaire' ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : ''}">${esc(ps)}</button>` : ''}
+                <button data-action="part-filter" data-val="tous" class="min-h-[40px] px-3 rounded-lg text-xs font-bold ${state.partFilter === 'tous' ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : ''}">Tous</button>
+              </div>
+              <input id="part-search" type="search" value="${esc(state.partSearch)}" placeholder="Rechercher par numéro ou titre..." class="flex-1 min-h-[48px] px-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] text-sm focus:outline-none focus:border-[#eab308]" />
+            </div>
+            ${cards}
+          </div>`;
+        }
+
+        function renderSetlists() {
+          const contrats = getContrats();
+          const rep = getRepertoire();
+          const effCid =
+            state.setlistContratId && (state.setlistContratId === FREE_SESSION_ID || contrats.some((c) => c.id === state.setlistContratId))
+              ? state.setlistContratId
+              : (contrats[0] && contrats[0].id) || FREE_SESSION_ID;
+          const sets = (state.setlists[effCid] && state.setlists[effCid].sets && state.setlists[effCid].sets.length)
+            ? state.setlists[effCid].sets.slice(0, MAX_SETS)
+            : [{ id: 'set-1', name: 'Partie 1', items: [] }];
+          const idx = Math.min(state.activeSetIdx, sets.length - 1);
+          const activeSet = sets[idx];
+          const pp = getPupitrePrincipal();
+          const ps = getPupitreSecondaire();
+          const rq = normalizeText(state.repSearch);
+          const sortedRep = rep
+            .filter((p) => !rq || String(p.numero).includes(rq) || normalizeText(p.titre).includes(rq))
+            .sort((a, b) => (state.prefs.repertoireSort === 'titre' ? a.titre.localeCompare(b.titre, 'fr') : a.numero - b.numero));
+
+          if (state.stageMode) {
+            const played = activeSet.items.filter((i) => i.played).length;
+            return `<div class="fixed inset-0 z-50 bg-[#0a0a0b] text-white flex flex-col">
+              <div class="flex items-center justify-between gap-3 px-4 min-h-[60px] border-b border-neutral-800 pt-safe">
+                <div>
+                  <div class="text-xs font-mono-num font-bold text-[#facc15]">MODE SCÈNE · ${played}/${activeSet.items.length} joués</div>
+                  <h2 class="font-display text-2xl font-extrabold leading-none">${esc(activeSet.name)}</h2>
+                </div>
+                <div class="flex gap-2">
+                  ${played ? `<button data-action="reset-played" data-cid="${esc(effCid)}" class="min-h-[44px] px-3 rounded-xl border border-neutral-700 text-xs font-bold">↺</button>` : ''}
+                  <button data-action="toggle-stage" class="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">Quitter</button>
+                </div>
+              </div>
+              <div class="h-2 bg-neutral-900"><div class="h-full bg-[#facc15]" style="width:${activeSet.items.length ? (played / activeSet.items.length) * 100 : 0}%"></div></div>
+              ${sets.length > 1 ? `<div class="flex gap-2 px-4 py-2 border-b border-neutral-800 overflow-x-auto">${sets.map((s, si) => `<button data-action="select-set" data-idx="${si}" class="min-h-[44px] px-4 rounded-xl text-sm font-bold shrink-0 ${si === idx ? 'bg-[#facc15] text-[#0a0a0b]' : 'bg-neutral-900 text-neutral-300 border border-neutral-700'}">${esc(s.name)}</button>`).join('')}</div>` : ''}
+              <div class="flex-1 overflow-y-auto p-4 space-y-2.5 max-w-4xl w-full mx-auto">
+                ${activeSet.items.length === 0 ? `<p class="text-center text-neutral-400 py-16">Set vide</p>` : activeSet.items
+                  .map((it) => {
+                    const title = resolveItemTitle(it, rep);
+                    const piece = rep.find((p) => p.id === it.pieceId) || rep.find((p) => p.numero === it.numero);
+                    const pdf = piece ? findPartitionForPupitre(piece.partitions, pp, ps) : null;
+                    return `<div class="flex items-stretch rounded-2xl border ${it.played ? 'bg-neutral-900/60 border-neutral-800 opacity-55' : 'bg-[#151518] border-neutral-700'}">
+                      <button data-action="toggle-played" data-cid="${esc(effCid)}" data-iid="${esc(it.instanceId)}" class="flex-1 min-h-[72px] px-4 flex items-center gap-4 text-left">
+                        <span class="min-w-[48px] h-[48px] rounded-xl font-mono-num text-xl font-extrabold flex items-center justify-center ${it.played ? 'bg-neutral-800 text-neutral-400' : 'bg-[#facc15] text-[#0a0a0b]'}">${it.played ? '✓' : it.numero}</span>
+                        <span class="font-display text-2xl sm:text-3xl font-extrabold truncate ${it.played ? 'line-through text-neutral-400' : 'text-white'}">${esc(title)}</span>
+                      </button>
+                      ${pdf ? `<button data-action="open-pdf" data-title="${esc(title)}" data-num="${it.numero}" data-label="${esc(pdf.label)}" data-url="${esc(pdf.url)}" class="min-w-[64px] border-l border-neutral-800 text-[#facc15] font-bold text-xs">PDF</button>` : ''}
+                    </div>`;
+                  })
+                  .join('')}
+              </div>
+            </div>`;
+          }
+
+          return `<div class="space-y-5">
+            <div class="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h1 class="font-display text-3xl sm:text-4xl font-extrabold leading-none">Setlists &amp; Live</h1>
+                <p class="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">1 à 5 parties maximum · Modification rapide avant de jouer</p>
+              </div>
+              <button data-action="toggle-stage" class="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">▶ Mode scène</button>
+            </div>
+            <select id="setlist-contrat-select" class="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-semibold">
+              ${contrats.map((c) => `<option value="${esc(c.id)}" ${c.id === effCid ? 'selected' : ''}>Contrat #${esc(c.numero)} — ${esc(c.titre)}</option>`).join('')}
+              <option value="${FREE_SESSION_ID}" ${effCid === FREE_SESSION_ID ? 'selected' : ''}>Répétition / Session libre</option>
+            </select>
+            <div class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              ${sets
+                .map((s, si) => `<div class="inline-flex items-center shrink-0">
+                  <button data-action="select-set" data-idx="${si}" class="min-h-[44px] px-4 rounded-xl text-sm font-bold ${si === idx ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : 'bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800'}">${esc(s.name)} (${s.items.length})</button>
+                  ${si === idx && sets.length > 1 ? `<button data-action="delete-set" data-cid="${esc(effCid)}" data-idx="${si}" class="ml-1 min-h-[40px] min-w-[40px] text-neutral-500 hover:text-red-500">✕</button>` : ''}
+                </div>`)
+                .join('')}
+              ${sets.length < MAX_SETS ? `<button data-action="add-set" data-cid="${esc(effCid)}" class="min-h-[44px] px-3.5 rounded-xl border border-dashed border-neutral-400 text-xs font-bold shrink-0">+ Partie (${sets.length}/5)</button>` : ''}
+            </div>
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <section class="xl:col-span-7 rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 space-y-4">
+                <form id="quick-add-form" data-cid="${esc(effCid)}" class="flex gap-2">
+                  <input id="quick-num-input" type="number" inputmode="numeric" min="1" placeholder="N° du morceau (ex. 12)" class="flex-1 min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num font-bold focus:outline-none focus:border-[#eab308]" />
+                  <button type="submit" class="min-h-[48px] px-5 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">+ Ajouter</button>
+                </form>
+                <div class="flex items-center justify-between">
+                  <h2 class="font-display text-2xl font-bold">${esc(activeSet.name)}</h2>
+                  <span class="font-mono-num text-xs text-neutral-500">${activeSet.items.length} morceau(x)</span>
+                </div>
+                ${
+                  activeSet.items.length === 0
+                    ? `<p class="py-8 text-center text-sm text-neutral-500 border border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl">Aucun morceau dans ${esc(activeSet.name)}</p>`
+                    : `<ul class="space-y-2">${activeSet.items
+                        .map((it, i) => {
+                          const title = resolveItemTitle(it, rep);
+                          const piece = rep.find((p) => p.id === it.pieceId) || rep.find((p) => p.numero === it.numero);
+                          const pdf = piece ? findPartitionForPupitre(piece.partitions, pp, ps) : null;
+                          return `<li draggable="true" data-drag-idx="${i}" data-cid="${esc(effCid)}" class="flex items-center gap-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] p-2">
+                            <button data-action="toggle-played" data-cid="${esc(effCid)}" data-iid="${esc(it.instanceId)}" class="min-w-[44px] h-[44px] rounded-lg font-mono-num text-sm font-bold ${it.played ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : 'bg-white dark:bg-[#121215] border border-neutral-300 dark:border-neutral-700'}">${it.played ? '✓' : it.numero}</button>
+                            <div class="min-w-0 flex-1"><div class="text-sm font-bold truncate ${it.played ? 'line-through text-neutral-500' : ''}">${esc(title)}</div><div class="text-[11px] font-mono-num text-neutral-500">Pos. ${i + 1} · N° ${it.numero}</div></div>
+                            <div class="flex items-center gap-0.5 shrink-0">
+                              ${pdf ? `<button data-action="open-pdf" data-title="${esc(title)}" data-num="${it.numero}" data-label="${esc(pdf.label)}" data-url="${esc(pdf.url)}" class="min-h-[40px] min-w-[40px] text-[#ca8a04] dark:text-[#facc15] font-bold text-xs">PDF</button>` : ''}
+                              <button data-action="move-item" data-cid="${esc(effCid)}" data-from="${i}" data-to="${i - 1}" ${i === 0 ? 'disabled' : ''} class="min-h-[40px] min-w-[40px] disabled:opacity-30">↑</button>
+                              <button data-action="move-item" data-cid="${esc(effCid)}" data-from="${i}" data-to="${i + 1}" ${i === activeSet.items.length - 1 ? 'disabled' : ''} class="min-h-[40px] min-w-[40px] disabled:opacity-30">↓</button>
+                              <button data-action="remove-item" data-cid="${esc(effCid)}" data-iid="${esc(it.instanceId)}" class="min-h-[40px] min-w-[40px] text-neutral-400 hover:text-red-500">✕</button>
+                            </div>
+                          </li>`;
+                        })
+                        .join('')}</ul>`
+                }
+              </section>
+              <section class="xl:col-span-5 rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 space-y-3">
+                <div class="flex items-baseline justify-between"><h2 class="font-display text-2xl font-bold">Répertoire annuel</h2><span class="text-xs text-neutral-500">${sortedRep.length} titres</span></div>
+                <input id="rep-search" type="search" value="${esc(state.repSearch)}" placeholder="Filtrer le répertoire..." class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                <ul class="divide-y divide-neutral-200 dark:divide-neutral-800 max-h-[420px] overflow-y-auto">
+                  ${sortedRep
+                    .map((p) => `<li class="py-2 flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-3 min-w-0"><span class="font-mono-num text-xs font-bold text-[#ca8a04] dark:text-[#facc15] min-w-[28px]">#${p.numero}</span><span class="text-sm font-semibold truncate">${esc(p.titre)}</span></div>
+                      <button data-action="add-rep-item" data-cid="${esc(effCid)}" data-pid="${esc(p.id)}" data-num="${p.numero}" data-title="${esc(p.titre)}" class="min-h-[40px] min-w-[40px] rounded-xl bg-neutral-100 dark:bg-[#1b1b1f] hover:bg-[#facc15] hover:text-[#0a0a0b] font-bold">+</button>
+                    </li>`)
+                    .join('')}
+                </ul>
+              </section>
+            </div>
+          </div>`;
+        }
+
+        function renderProfil() {
+          const m = getActiveMember();
+          const pp = getPupitrePrincipal();
+          const ps = getPupitreSecondaire();
+          const grouped = PUPITRE_GROUPS.map((g) => ({
+            ...g,
+            members: state.apiData.membres.filter((x) => getPupitreGroupKey(x.Pupitre_Principal) === g.key),
+          }));
+
+          const installHtml = state.isInstalled
+            ? `<p class="text-sm text-neutral-500">✓ Application déjà installée sur cet appareil</p>`
+            : state.deferredPrompt
+            ? `<button data-action="pwa-install" class="w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">Installer l’application</button>`
+            : /iphone|ipad|ipod/i.test(navigator.userAgent)
+            ? `<button data-action="open-ios-guide" class="w-full min-h-[48px] rounded-xl border border-neutral-300 dark:border-neutral-700 text-sm font-semibold">Installer sur iPhone / iPad</button>`
+            : '';
+
+          return `<div class="space-y-6">
+            <div>
+              <h1 class="font-display text-3xl sm:text-4xl font-extrabold leading-none">Profil &amp; Personnalisation</h1>
+              <p class="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">Réglages sauvegardés en localStorage · Aucune donnée personnelle</p>
+            </div>
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div class="xl:col-span-7 space-y-6">
+                <section class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
+                  <h2 class="font-display text-2xl font-bold">Mon profil musicien</h2>
+                  <select id="prof-member" class="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-semibold">
+                    ${state.apiData.membres.map((x) => `<option value="${esc(x.ID)}" ${m && m.ID === x.ID ? 'selected' : ''}>${esc(x.Nom)} — ${esc(x.Pupitre_Principal)}</option>`).join('')}
+                  </select>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label class="block"><span class="text-xs font-semibold text-neutral-500">Pupitre principal</span>
+                      <select id="prof-pp" class="mt-1 w-full min-h-[48px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm">
+                        ${ALL_PUPITRES.map((p) => `<option value="${esc(p)}" ${p === pp ? 'selected' : ''}>${esc(p)}</option>`).join('')}
+                      </select>
+                    </label>
+                    <label class="block"><span class="text-xs font-semibold text-neutral-500">Pupitre secondaire</span>
+                      <select id="prof-ps" class="mt-1 w-full min-h-[48px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm">
+                        <option value="">Aucun</option>
+                        ${ALL_PUPITRES.map((p) => `<option value="${esc(p)}" ${p === ps ? 'selected' : ''}>${esc(p)}</option>`).join('')}
+                      </select>
+                    </label>
+                  </div>
+                </section>
+                <section class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 space-y-5">
+                  <h2 class="font-display text-2xl font-bold">Affichage &amp; Préférences</h2>
+                  <div class="grid grid-cols-3 gap-2">
+                    ${['light', 'dark', 'auto'].map((t) => `<button data-action="set-theme" data-val="${t}" class="min-h-[48px] rounded-xl border text-sm font-bold ${state.prefs.theme === t ? 'bg-[#facc15] border-[#facc15] text-[#0a0a0b]' : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f]'}">${t === 'light' ? 'Clair' : t === 'dark' ? 'Sombre' : 'Auto'}</button>`).join('')}
+                  </div>
+                  <div class="grid grid-cols-3 gap-2">
+                    ${[['normal', 'Normal'], ['large', 'Grand'], ['xlarge', 'Très grand']].map(([id, lbl]) => `<button data-action="set-text" data-val="${id}" class="min-h-[48px] rounded-xl border text-sm font-bold ${state.prefs.textSize === id ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f]'}">${lbl}</button>`).join('')}
+                  </div>
+                  <div>
+                    <div class="flex justify-between text-xs font-semibold mb-1"><span>Zoom PDF par défaut</span><span class="font-mono-num">${state.prefs.pdfZoom}%</span></div>
+                    <input id="prof-zoom" type="range" min="75" max="200" step="5" value="${state.prefs.pdfZoom}" class="w-full accent-[#eab308]" />
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label class="block"><span class="text-xs font-semibold text-neutral-500">Onglet par défaut</span>
+                      <select id="prof-tab" class="mt-1 w-full min-h-[48px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm">
+                        <option value="agenda" ${state.prefs.defaultTab === 'agenda' ? 'selected' : ''}>Agenda &amp; Sondages</option>
+                        <option value="partitions" ${state.prefs.defaultTab === 'partitions' ? 'selected' : ''}>Partitions</option>
+                        <option value="setlists" ${state.prefs.defaultTab === 'setlists' ? 'selected' : ''}>Setlists &amp; Live</option>
+                        <option value="profil" ${state.prefs.defaultTab === 'profil' ? 'selected' : ''}>Profil</option>
+                      </select>
+                    </label>
+                    <label class="block"><span class="text-xs font-semibold text-neutral-500">Tri du répertoire</span>
+                      <select id="prof-sort" class="mt-1 w-full min-h-[48px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm">
+                        <option value="numero" ${state.prefs.repertoireSort === 'numero' ? 'selected' : ''}>Par numéro</option>
+                        <option value="titre" ${state.prefs.repertoireSort === 'titre' ? 'selected' : ''}>Par titre (A–Z)</option>
+                      </select>
+                    </label>
+                  </div>
+                </section>
+              </div>
+              <div class="xl:col-span-5 space-y-6">
+                <section class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
+                  <h2 class="font-display text-2xl font-bold">Hors-ligne &amp; Installation</h2>
+                  <div class="text-xs font-mono-num text-neutral-500 space-y-1">
+                    <div>Dernière synchro API : ${esc(formatSyncTime(state.apiData.syncedAt))}</div>
+                    <div>PDF en cache : ${state.cachedUrls.size}</div>
+                    ${state.pendingSync.length ? `<div class="text-[#ca8a04] dark:text-[#facc15] font-bold">En attente d’envoi : ${state.pendingSync.length}</div>` : ''}
+                  </div>
+                  ${state.preloadProgress ? `<div class="text-xs font-mono-num">${state.preloadProgress.done}/${state.preloadProgress.total} PDF traités…</div>` : ''}
+                  <button data-action="preload-offline" ${state.isPreloading ? 'disabled' : ''} class="w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">${state.isPreloading ? 'Préchargement…' : 'Tout précharger pour le hors-ligne'}</button>
+                  <div class="flex gap-2">
+                    <button data-action="refresh" class="flex-1 min-h-[44px] rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold">Synchroniser</button>
+                    ${state.cachedUrls.size ? `<button data-action="clear-pdfs" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold text-rose-500">Vider PDF</button>` : ''}
+                  </div>
+                  ${installHtml}
+                </section>
+                <section class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5">
+                  <h2 class="font-display text-2xl font-bold">Pupitres du groupe</h2>
+                  <div class="mt-3 divide-y divide-neutral-200 dark:divide-neutral-800">
+                    ${grouped.map((g) => `<div class="py-2.5"><div class="flex justify-between text-sm font-bold"><span>${esc(g.label)}</span><span class="font-mono-num text-xs text-[#ca8a04] dark:text-[#facc15]">${g.members.length}/${g.target}</span></div><ul class="mt-1 text-sm text-neutral-600 dark:text-neutral-300">${g.members.map((x) => `<li>${esc(x.Nom)}</li>`).join('')}</ul></div>`).join('')}
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>`;
+        }
+
+        function renderModals() {
+          const root = document.getElementById('modal-root');
+          if (state.pdfModal) {
+            const pm = state.pdfModal;
+            const { embedUrl, directUrl, isDrive } = formatPdfUrl(pm.url);
+            const src = isDrive ? embedUrl : `${embedUrl}#zoom=${pm.zoom}&toolbar=0&navpanes=0`;
+            const cached = state.cachedUrls.has(directUrl) || state.cachedUrls.has(pm.url);
+            root.innerHTML = `<div id="pdf-fs-root" class="fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden">
+              ${!pm.fs ? `<div class="flex items-center justify-between gap-2 px-3 min-h-[56px] border-b border-neutral-800 pt-safe">
+                <div class="min-w-0 flex-1"><div class="text-xs text-neutral-400"><b class="text-[#facc15] font-mono-num">#${pm.numero}</b> · ${esc(pm.label)}</div><div class="font-display text-xl font-bold truncate">${esc(pm.title)}</div></div>
+                <div class="flex items-center gap-1">
+                  <button data-action="pdf-zoom" data-d="-15" class="min-h-[44px] min-w-[44px] rounded-xl hover:bg-neutral-800">−</button>
+                  <span class="font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
+                  <button data-action="pdf-zoom" data-d="15" class="min-h-[44px] min-w-[44px] rounded-xl hover:bg-neutral-800">+</button>
+                  <button data-action="toggle-cache" data-url="${esc(directUrl || pm.url)}" data-cached="${cached ? '1' : '0'}" class="min-h-[44px] min-w-[44px] rounded-xl ${cached ? 'text-[#facc15]' : ''}">${cached ? '✓' : '↓'}</button>
+                  <button data-action="pdf-fs" class="min-h-[44px] min-w-[44px] rounded-xl text-[#facc15] font-bold" title="Plein écran">⛶</button>
+                  <button data-action="close-modal" class="min-h-[44px] min-w-[44px] rounded-xl bg-neutral-800">✕</button>
+                </div>
+              </div>` : `<button data-action="pdf-fs" class="fixed top-3 right-3 z-[70] min-h-[44px] px-3.5 rounded-xl bg-[#0a0a0b]/90 text-[#facc15] border border-[#facc15]/60 text-xs font-bold">Quitter</button>`}
+              <iframe src="${esc(src)}" class="flex-1 w-full border-0 bg-white" allow="autoplay; fullscreen" allowfullscreen></iframe>
+            </div>`;
+            return;
+          }
+          if (state.contratModal) {
+            const cm = state.contratModal;
+            const c = cm.contrat || { numero: '', titre: '', date: '', heureRdv: '', plageHoraire: '', lieu: '', tenue: 'Jaune & Noir', tarif: '', statut: 'Proposition', notes: '' };
+            root.innerHTML = `<div data-action="close-modal" class="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
+              <form id="contrat-form" data-mode="${cm.mode}" data-id="${esc(c.id || '')}" onclick="event.stopPropagation()" class="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 space-y-3">
+                <div class="flex justify-between items-center"><h2 class="font-display text-2xl font-bold">${cm.mode === 'edit' ? 'Modifier le contrat' : 'Nouveau contrat'}</h2><button type="button" data-action="close-modal" class="min-h-[44px] min-w-[44px]">✕</button></div>
+                <div class="grid grid-cols-2 gap-3">
+                  <input name="numero" value="${esc(c.numero)}" placeholder="N° contrat *" required class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                  <select name="statut" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-semibold">
+                    ${CONTRAT_STATUTS.map((s) => `<option value="${esc(s.value)}" ${c.statut === s.value ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+                  </select>
+                </div>
+                <input name="titre" value="${esc(c.titre)}" placeholder="Titre / Événement" class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                <div class="grid grid-cols-2 gap-3">
+                  <input type="date" name="date" value="${esc(c.date)}" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                  <input name="tarif" value="${esc(c.tarif)}" inputmode="decimal" placeholder="Tarif (€)" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <input name="heureRdv" value="${esc(c.heureRdv)}" placeholder="Heure de RDV" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                  <input name="plageHoraire" value="${esc(c.plageHoraire)}" placeholder="Plage horaire signée" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                </div>
+                <input name="lieu" value="${esc(c.lieu)}" placeholder="Lieu (GPS) *" required class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                <input name="tenue" value="${esc(c.tenue)}" placeholder="Tenue" class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                <textarea name="notes" rows="2" placeholder="Notes" class="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm">${esc(c.notes || '')}</textarea>
+                <div class="flex gap-2 pt-2">
+                  <button type="button" data-action="close-modal" class="flex-1 min-h-[48px] rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold">Annuler</button>
+                  <button type="submit" class="flex-1 min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] font-bold">${cm.mode === 'edit' ? 'Mettre à jour' : 'Enregistrer'}</button>
+                </div>
+              </form>
+            </div>`;
+            return;
+          }
+          if (state.pieceModal) {
+            const pm = state.pieceModal;
+            const p = pm.piece || { id: '', numero: '', titre: '', style: '', partitions: {} };
+            root.innerHTML = `<div data-action="close-modal" class="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
+              <form id="piece-form" data-id="${esc(p.id || '')}" onclick="event.stopPropagation()" class="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 space-y-3">
+                <div class="flex justify-between items-center"><h2 class="font-display text-2xl font-bold">${pm.mode === 'edit' ? 'Modifier le morceau' : 'Ajouter un morceau'}</h2><button type="button" data-action="close-modal" class="min-h-[44px] min-w-[44px]">✕</button></div>
+                <div class="grid grid-cols-3 gap-3">
+                  <input type="number" name="Numero" min="1" value="${esc(p.numero)}" placeholder="N° *" required class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                  <input name="Style" value="${esc(p.style || '')}" placeholder="Style" class="col-span-2 min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                </div>
+                <input name="Titre_Morceau" value="${esc(p.titre)}" placeholder="Titre du morceau *" required class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                <select id="piece-pupitre-select" name="pupitre" class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm">
+                  ${ALL_PUPITRES.map((pup) => `<option value="${esc(pup)}" ${pm.pupitre === pup ? 'selected' : ''}>${esc(pup)}${pm.mode === 'edit' && p.partitions[pup] ? ' (PDF enregistré)' : ''}</option>`).join('')}
+                </select>
+                <input id="piece-url-input" type="url" name="lienPdf" value="${esc(pm.url || '')}" placeholder="https://drive.google.com/file/d/..." class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                <div class="flex gap-2 pt-2">
+                  <button type="button" data-action="close-modal" class="flex-1 min-h-[48px] rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold">Annuler</button>
+                  <button type="submit" class="flex-1 min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] font-bold">Enregistrer</button>
+                </div>
+              </form>
+            </div>`;
+            return;
+          }
+          if (state.iosGuide) {
+            root.innerHTML = `<div data-action="close-modal" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+              <div onclick="event.stopPropagation()" class="w-full max-w-sm rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 space-y-3">
+                <h3 class="font-display text-2xl font-bold">Installer sur iPhone / iPad</h3>
+                <p class="text-sm text-neutral-600 dark:text-neutral-300">1. Appuyez sur <b>Partager</b> dans Safari.<br>2. Choisissez <b>Sur l’écran d’accueil</b>.<br>3. Confirmez avec <b>Ajouter</b>.</p>
+                <button data-action="close-modal" class="w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] font-bold">Compris</button>
+              </div>
+            </div>`;
+            return;
+          }
+          root.innerHTML = '';
+        }
+
+        function render() {
+          const navItems = [
+            { id: 'agenda', label: 'Agenda' },
+            { id: 'partitions', label: 'Partitions' },
+            { id: 'setlists', label: 'Setlists' },
+            { id: 'profil', label: 'Profil' },
+          ];
+          const mainContent =
+            state.activeTab === 'agenda'
+              ? renderAgenda()
+              : state.activeTab === 'partitions'
+              ? renderPartitions()
+              : state.activeTab === 'setlists'
+              ? renderSetlists()
+              : renderProfil();
+
+          document.getElementById('app').innerHTML = `
+            <header class="sticky top-0 z-30 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 bg-white/95 dark:bg-[#0a0a0b]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 pt-safe">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <img src="./logo.png" alt="Logo Les Ziiics" class="w-8 h-8 rounded-full object-contain shrink-0" />
+                <span class="font-display text-2xl font-extrabold tracking-tight whitespace-nowrap">Les Ziiics</span>
+              </div>
+              <button data-action="refresh" aria-label="Synchroniser" class="min-h-[40px] min-w-[40px] rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800 ${state.isSyncing ? 'spin-anim text-[#facc15]' : ''}">↻</button>
+            </header>
+            ${!state.isOnline ? `<div class="bg-[#facc15] text-[#0a0a0b] px-4 py-2 text-xs font-bold text-center">Mode hors-ligne — Données en cache utilisées</div>` : ''}
+            <div class="flex-1 flex min-w-0">
+              <nav class="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0e0e10] p-4 gap-1.5">
+                ${navItems.map((n) => `<button data-action="tab" data-val="${n.id}" class="flex items-center justify-between w-full min-h-[46px] px-3.5 rounded-xl text-sm ${state.activeTab === n.id ? 'bg-[#facc15] text-[#0a0a0b] font-bold' : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 font-medium'}">${n.label}${n.id === 'profil' && state.pendingSync.length ? `<span class="font-mono-num text-[11px] font-bold px-1.5 rounded bg-[#0a0a0b] text-[#facc15]">${state.pendingSync.length}</span>` : ''}</button>`).join('')}
+              </nav>
+              <main class="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-5 pb-24 lg:pb-10 max-w-6xl mx-auto w-full">
+                ${state.syncError && state.isOnline ? `<div class="mb-4 rounded-xl border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 px-4 py-2.5 text-xs font-medium">${esc(state.syncError)}</div>` : ''}
+                ${mainContent}
+              </main>
+            </div>
+            <nav class="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0a0a0b]/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 pb-safe">
+              <div class="grid grid-cols-4 h-16">
+                ${navItems.map((n) => `<button data-action="tab" data-val="${n.id}" class="relative flex flex-col items-center justify-center text-xs ${state.activeTab === n.id ? 'font-bold text-[#0a0a0b] dark:text-[#facc15]' : 'text-neutral-500 font-medium'}">${state.activeTab === n.id ? '<span class="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-[3px] rounded-b-full bg-[#eab308] dark:bg-[#facc15]"></span>' : ''}<span>${n.label}</span></button>`).join('')}
+              </div>
+            </nav>
+          `;
+          renderModals();
+        }
+
+        // -------------------------------------------------------------------
+        // EVENTS (DELEGATED)
+        // -------------------------------------------------------------------
+        document.addEventListener('click', async (e) => {
+          const btn = e.target.closest('[data-action]');
+          if (!btn) return;
+          const act = btn.dataset.action;
+
+          if (act === 'tab') { state.activeTab = btn.dataset.val; state.stageMode = false; render(); }
+          else if (act === 'refresh') refreshData(false);
+          else if (act === 'filter-statut') { state.statutFilter = btn.dataset.val; render(); }
+          else if (act === 'select-contrat') { state.selectedContratId = btn.dataset.id; render(); }
+          else if (act === 'toggle-roster') { state.showRosterVotes = !state.showRosterVotes; render(); }
+          else if (act === 'vote') doVote(btn.dataset.contrat, btn.dataset.member, btn.dataset.status);
+          else if (act === 'quick-decision') doUpdateContrat(btn.dataset.id, { statut: btn.dataset.statut }, btn.dataset.statut);
+          else if (act === 'open-create-contrat') { state.contratModal = { mode: 'create' }; renderModals(); }
+          else if (act === 'open-edit-contrat') {
+            const c = getContrats().find((x) => x.id === btn.dataset.id);
+            if (c) { state.contratModal = { mode: 'edit', contrat: c }; renderModals(); }
+          } else if (act === 'delete-contrat') {
+            state.localContrats = state.localContrats.filter((x) => x.id !== btn.dataset.id);
+            writeJson(STORAGE_KEYS.localContrats, state.localContrats);
+            showToast('Contrat local supprimé');
+            render();
+          } else if (act === 'go-setlist') { state.setlistContratId = btn.dataset.id; state.activeTab = 'setlists'; render(); }
+          else if (act === 'part-filter') { state.partFilter = btn.dataset.val; render(); }
+          else if (act === 'open-create-piece') {
+            state.pieceModal = { mode: 'create', pupitre: getPupitrePrincipal(), url: '' };
+            renderModals();
+          } else if (act === 'open-edit-piece') {
+            const p = getRepertoire().find((x) => x.id === btn.dataset.id);
+            if (p) {
+              const pp = getPupitrePrincipal();
+              const pup = p.partitions[pp] !== undefined ? pp : Object.keys(p.partitions)[0] || pp;
+              state.pieceModal = { mode: 'edit', piece: p, pupitre: pup, url: p.partitions[pup] || '' };
+              renderModals();
+            }
+          } else if (act === 'open-pdf') {
+            state.pdfModal = { title: btn.dataset.title, numero: +btn.dataset.num, label: btn.dataset.label, url: btn.dataset.url, zoom: state.prefs.pdfZoom || 100, fs: false };
+            renderModals();
+          } else if (act === 'pdf-zoom' && state.pdfModal) {
+            state.pdfModal.zoom = Math.max(60, Math.min(200, state.pdfModal.zoom + Number(btn.dataset.d)));
+            renderModals();
+          } else if (act === 'pdf-fs' && state.pdfModal) {
+            const next = !state.pdfModal.fs;
+            state.pdfModal.fs = next;
+            renderModals();
+            try {
+              const el = document.getElementById('pdf-fs-root');
+              if (next && el && el.requestFullscreen) await el.requestFullscreen();
+              else if (!next && document.fullscreenElement && document.exitFullscreen) await document.exitFullscreen();
+            } catch {}
+          } else if (act === 'toggle-cache') {
+            const url = btn.dataset.url;
+            const cached = btn.dataset.cached === '1';
+            if (cached) { await uncachePdf(url); showToast('Partition retirée du hors-ligne'); }
+            else {
+              const ok = await cachePdf(url);
+              showToast(ok ? 'Partition enregistrée hors-ligne' : 'Mise en cache bloquée', ok ? 'success' : 'error');
+            }
+            state.cachedUrls = await getCachedPdfSet();
+            render();
+          } else if (act === 'select-set') { state.activeSetIdx = +btn.dataset.idx; render(); }
+          else if (act === 'toggle-stage') { state.stageMode = !state.stageMode; render(); }
+          else if (act === 'add-set') {
+            const cid = btn.dataset.cid;
+            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [{ id: 'set-1', name: 'Partie 1', items: [] }];
+            if (cur.length >= MAX_SETS) return;
+            const next = [...cur, { id: `set-${Date.now()}`, name: `Partie ${cur.length + 1}`, items: [] }];
+            state.activeSetIdx = next.length - 1;
+            saveSetlist(cid, next);
+          } else if (act === 'delete-set') {
+            const cid = btn.dataset.cid;
+            const si = +btn.dataset.idx;
+            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [];
+            if (cur.length <= 1) return;
+            const next = cur.filter((_, i) => i !== si);
+            state.activeSetIdx = Math.max(0, Math.min(state.activeSetIdx, next.length - 1));
+            saveSetlist(cid, next);
+          } else if (act === 'add-rep-item') {
+            const cid = btn.dataset.cid;
+            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [{ id: 'set-1', name: 'Partie 1', items: [] }];
+            const si = Math.min(state.activeSetIdx, cur.length - 1);
+            const item = { instanceId: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, pieceId: btn.dataset.pid, numero: +btn.dataset.num, titre: btn.dataset.title, played: false };
+            saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items: [...s.items, item] } : s)));
+          } else if (act === 'toggle-played') {
+            const cid = btn.dataset.cid;
+            const iid = btn.dataset.iid;
+            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [];
+            const si = Math.min(state.activeSetIdx, cur.length - 1);
+            saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items: s.items.map((it) => (it.instanceId === iid ? { ...it, played: !it.played } : it)) } : s)));
+          } else if (act === 'reset-played') {
+            const cid = btn.dataset.cid;
+            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [];
+            const si = Math.min(state.activeSetIdx, cur.length - 1);
+            saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items: s.items.map((it) => ({ ...it, played: false })) } : s)));
+          } else if (act === 'move-item') {
+            const cid = btn.dataset.cid;
+            const from = +btn.dataset.from;
+            const to = +btn.dataset.to;
+            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [];
+            const si = Math.min(state.activeSetIdx, cur.length - 1);
+            const items = [...cur[si].items];
+            if (to < 0 || to >= items.length) return;
+            const [m] = items.splice(from, 1);
+            items.splice(to, 0, m);
+            saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items } : s)));
+          } else if (act === 'remove-item') {
+            const cid = btn.dataset.cid;
+            const iid = btn.dataset.iid;
+            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [];
+            const si = Math.min(state.activeSetIdx, cur.length - 1);
+            saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items: s.items.filter((it) => it.instanceId !== iid) } : s)));
+          } else if (act === 'set-theme') updatePrefs({ theme: btn.dataset.val });
+          else if (act === 'set-text') updatePrefs({ textSize: btn.dataset.val });
+          else if (act === 'preload-offline') {
+            state.isPreloading = true;
+            render();
+            await refreshData(true);
+            const urls = new Set();
+            getRepertoire().forEach((p) => Object.values(p.partitions || {}).forEach((u) => { const d = formatPdfUrl(u).directUrl; if (d) urls.add(d); }));
+            const list = Array.from(urls);
+            let ok = 0;
+            state.preloadProgress = { done: 0, total: list.length };
+            render();
+            for (let i = 0; i < list.length; i++) {
+              if (await cachePdf(list[i])) ok++;
+              state.preloadProgress = { done: i + 1, total: list.length };
+              render();
+            }
+            state.cachedUrls = await getCachedPdfSet();
+            state.isPreloading = false;
+            state.preloadProgress = null;
+            showToast(list.length ? `Préchargement : ${ok}/${list.length} PDF` : 'Données hors-ligne actualisées', 'success');
+            render();
+          } else if (act === 'clear-pdfs') {
+            if ('caches' in window) await caches.delete(PARTITIONS_CACHE_NAME);
+            state.cachedUrls = new Set();
+            showToast('Cache PDF vidé');
+            render();
+          } else if (act === 'pwa-install' && state.deferredPrompt) {
+            await state.deferredPrompt.prompt();
+            state.deferredPrompt = null;
+            render();
+          } else if (act === 'open-ios-guide') { state.iosGuide = true; renderModals(); }
+          else if (act === 'close-modal') {
+            if (document.fullscreenElement && document.exitFullscreen) {
+              try { await document.exitFullscreen(); } catch {}
+            }
+            state.contratModal = null;
+            state.pieceModal = null;
+            state.pdfModal = null;
+            state.iosGuide = false;
+            renderModals();
+          }
+        });
+
+        document.addEventListener('submit', (e) => {
+          if (e.target.id === 'contrat-form') {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const draft = {
+              numero: String(fd.get('numero') || '').trim(),
+              titre: String(fd.get('titre') || '').trim() || `Prestation ${fd.get('numero')}`,
+              date: String(fd.get('date') || '').trim(),
+              heureRdv: String(fd.get('heureRdv') || '').trim() || 'À confirmer',
+              plageHoraire: String(fd.get('plageHoraire') || '').trim() || 'À confirmer',
+              lieu: String(fd.get('lieu') || '').trim(),
+              tenue: String(fd.get('tenue') || '').trim() || 'Jaune & Noir',
+              tarif: String(fd.get('tarif') || '').trim(),
+              statut: normalizeStatut(fd.get('statut')),
+              notes: String(fd.get('notes') || '').trim(),
+            };
+            if (e.target.dataset.mode === 'edit' && e.target.dataset.id) doUpdateContrat(e.target.dataset.id, draft);
+            else doCreateContrat(draft);
+          } else if (e.target.id === 'piece-form') {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            doSaveMorceau({
+              existingId: e.target.dataset.id || undefined,
+              Numero: parseInt(String(fd.get('Numero') || ''), 10),
+              Titre_Morceau: String(fd.get('Titre_Morceau') || '').trim(),
+              Style: String(fd.get('Style') || '').trim(),
+              pupitre: String(fd.get('pupitre') || '').trim(),
+              lienPdf: String(fd.get('lienPdf') || '').trim(),
+            });
+          } else if (e.target.id === 'quick-add-form') {
+            e.preventDefault();
+            const inp = document.getElementById('quick-num-input');
+            const n = parseInt(inp.value, 10);
+            if (!isFinite(n) || n <= 0) return;
+            const cid = e.target.dataset.cid;
+            const rep = getRepertoire();
+            const m = rep.find((p) => p.numero === n);
+            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [{ id: 'set-1', name: 'Partie 1', items: [] }];
+            const si = Math.min(state.activeSetIdx, cur.length - 1);
+            const item = { instanceId: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, pieceId: m ? m.id : `num-${n}`, numero: n, titre: m ? m.titre : `Morceau #${n}`, played: false };
+            saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items: [...s.items, item] } : s)));
+          }
+        });
+
+        document.addEventListener('change', (e) => {
+          const id = e.target.id;
+          if (id === 'setlist-contrat-select') { state.setlistContratId = e.target.value; state.activeSetIdx = 0; render(); }
+          else if (id === 'prof-member') {
+            const m = state.apiData.membres.find((x) => x.ID === e.target.value);
+            updatePrefs({ activeMemberId: e.target.value, overridePupitrePrincipal: m ? m.Pupitre_Principal : '', overridePupitreSecondaire: m ? m.Pupitre_Secondaire : '' });
+          } else if (id === 'prof-pp') updatePrefs({ overridePupitrePrincipal: e.target.value });
+          else if (id === 'prof-ps') updatePrefs({ overridePupitreSecondaire: e.target.value });
+          else if (id === 'prof-tab') updatePrefs({ defaultTab: e.target.value });
+          else if (id === 'prof-sort') updatePrefs({ repertoireSort: e.target.value });
+          else if (id === 'piece-pupitre-select' && state.pieceModal && state.pieceModal.mode === 'edit') {
+            const pup = e.target.value;
+            const urlInput = document.getElementById('piece-url-input');
+            if (urlInput) urlInput.value = (state.pieceModal.piece.partitions || {})[pup] || '';
+          }
+        });
+
+        document.addEventListener('input', (e) => {
+          if (e.target.id === 'part-search') { state.partSearch = e.target.value; render(); document.getElementById('part-search')?.focus(); }
+          else if (e.target.id === 'rep-search') { state.repSearch = e.target.value; render(); document.getElementById('rep-search')?.focus(); }
+          else if (e.target.id === 'prof-zoom') { updatePrefs({ pdfZoom: Number(e.target.value) }); }
+        });
+
+        // Drag & drop reordering for setlists
+        document.addEventListener('dragstart', (e) => {
+          const li = e.target.closest('li[data-drag-idx]');
+          if (li) state.dragIdx = +li.dataset.dragIdx;
+        });
+        document.addEventListener('dragover', (e) => {
+          if (e.target.closest('li[data-drag-idx]')) e.preventDefault();
+        });
+        document.addEventListener('drop', (e) => {
+          const li = e.target.closest('li[data-drag-idx]');
+          if (!li || state.dragIdx === null) return;
+          e.preventDefault();
+          const to = +li.dataset.dragIdx;
+          const from = state.dragIdx;
+          state.dragIdx = null;
+          if (from === to) return;
+          const cid = li.dataset.cid;
+          const cur = (state.setlists[cid] && state.setlists[cid].sets) || [];
+          const si = Math.min(state.activeSetIdx, cur.length - 1);
+          const items = [...cur[si].items];
+          const [m] = items.splice(from, 1);
+          items.splice(to, 0, m);
+          saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items } : s)));
+        });
+
+        // Connectivity & PWA install events
+        window.addEventListener('online', () => { state.isOnline = true; flushQueue(); render(); });
+        window.addEventListener('offline', () => { state.isOnline = false; render(); });
+        window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.deferredPrompt = e; render(); });
+        window.addEventListener('appinstalled', () => { state.isInstalled = true; state.deferredPrompt = null; render(); });
+        document.addEventListener('fullscreenchange', () => {
+          if (state.pdfModal && !document.fullscreenElement) { state.pdfModal.fs = false; renderModals(); }
+        });
+
+        // Boot
+        applyThemeAndScale();
+        if ('serviceWorker' in navigator) {
+          window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(() => {}));
+        }
+        getCachedPdfSet().then((set) => { state.cachedUrls = set; render(); });
+        render();
+        refreshData(true);
+      })();
+    </script>
+  </body>
+</html>

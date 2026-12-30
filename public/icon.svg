@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="108" fill="#0A0A0B"/>
+  <rect x="26" y="26" width="460" height="460" rx="86" fill="none" stroke="#FACC15" stroke-width="14"/>
+  <!-- Stylized L + Z Geometric Monogram -->
+  <path d="M126 108h42v92h54v36h-96V108z" fill="#FACC15"/>
+  <path d="M244 108h142v32l-84 60h86v36H242v-32l84-60h-82v-36z" fill="#FACC15"/>
+  <!-- Bold Geometric Brass Horn Bell -->
+  <path d="M104 344h112c56 0 100-24 148-68l30-28v152l-30-28c-48-44-92-68-148-68H104z" fill="#FACC15"/>
+  <rect x="104" y="294" width="90" height="36" rx="8" fill="none" stroke="#FACC15" stroke-width="12"/>
+  <rect x="132" y="268" width="12" height="26" rx="5" fill="#FACC15"/>
+  <rect x="160" y="268" width="12" height="26" rx="5" fill="#FACC15"/>
+  <path d="M406 270c14 14 22 36 22 54s-8 40-22 54" fill="none" stroke="#FACC15" stroke-width="14" stroke-linecap="round"/>
+</svg>

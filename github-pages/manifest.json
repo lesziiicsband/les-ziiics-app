@@ -1,0 +1,28 @@
+{
+  "id": "./",
+  "name": "Les Ziiics — Brass Band",
+  "short_name": "Les Ziiics",
+  "description": "Agenda et sondages par pupitre, partitions PDF hors-ligne, setlists live et mode scène pour les 10 musiciens du brass band Les Ziiics.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0A0A0B",
+  "background_color": "#0A0A0B",
+  "categories": ["music", "productivity"],
+  "icons": [
+    {
+      "src": "./logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

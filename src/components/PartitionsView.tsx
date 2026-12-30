@@ -1,0 +1,598 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  FileMusic,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  ALL_PUPITRES,
+  findPartitionUrlForPupitre,
+  formatPdfEmbedUrl,
+  normalizeText,
+} from '../lib/constants';
+import { PdfViewerModal } from './PdfViewerModal';
+import type { RepertoirePiece, RepertoireSort } from '../types';
+
+export interface SaveMorceauInput {
+  existingPieceId?: string;
+  Numero: number;
+  Titre_Morceau: string;
+  Style: string;
+  pupitre: string;
+  lienPdf: string;
+}
+
+interface PartitionsViewProps {
+  repertoire: RepertoirePiece[];
+  pupitrePrincipal: string;
+  pupitreSecondaire: string;
+  pdfZoom: number;
+  sortMode: RepertoireSort;
+  cachedUrls: Set<string>;
+  onCacheToggle: (url: string, currentlyCached: boolean) => Promise<void>;
+  onSaveMorceau: (input: SaveMorceauInput) => void;
+  onDeleteLocalPiece: (pieceId: string) => void;
+}
+
+type FilterMode = 'principal' | 'secondaire' | 'tous';
+
+export const PartitionsView: React.FC<PartitionsViewProps> = ({
+  repertoire,
+  pupitrePrincipal,
+  pupitreSecondaire,
+  pdfZoom,
+  sortMode,
+  cachedUrls,
+  onCacheToggle,
+  onSaveMorceau,
+  onDeleteLocalPiece,
+}) => {
+  const [filterMode, setFilterMode] = useState<FilterMode>('principal');
+  const [search, setSearch] = useState('');
+  const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
+  const [editingPiece, setEditingPiece] = useState<RepertoirePiece | null>(null);
+  const [busyUrl, setBusyUrl] = useState<string | null>(null);
+  const [activePdf, setActivePdf] = useState<{
+    title: string;
+    numero: number;
+    pupitreLabel: string;
+    url: string;
+  } | null>(null);
+
+  // Add / Edit piece form state
+  const [newNum, setNewNum] = useState('');
+  const [newTitle, setNewTitle] = useState('');
+  const [newStyle, setNewStyle] = useState('');
+  const [newPupitre, setNewPupitre] = useState(pupitrePrincipal || ALL_PUPITRES[0]);
+  const [newPdfUrl, setNewPdfUrl] = useState('');
+  const [formError, setFormError] = useState('');
+
+  const targetPupitre =
+    filterMode === 'secondaire' && pupitreSecondaire
+      ? pupitreSecondaire
+      : pupitrePrincipal;
+
+  const sortedPieces = useMemo(() => {
+    const q = normalizeText(search);
+    const list = repertoire.filter((p) => {
+      if (!q) return true;
+      return (
+        String(p.numero).includes(q) ||
+        normalizeText(p.titre).includes(q) ||
+        normalizeText(p.style || '').includes(q)
+      );
+    });
+
+    return [...list].sort((a, b) =>
+      sortMode === 'titre'
+        ? a.titre.localeCompare(b.titre, 'fr')
+        : a.numero - b.numero
+    );
+  }, [repertoire, search, sortMode]);
+
+  const handleQuickCache = async (url: string, currentlyCached: boolean) => {
+    setBusyUrl(url);
+    try {
+      await onCacheToggle(url, currentlyCached);
+    } finally {
+      setBusyUrl(null);
+    }
+  };
+
+  const openCreateModal = () => {
+    setModalMode('create');
+    setEditingPiece(null);
+    setNewNum('');
+    setNewTitle('');
+    setNewStyle('');
+    const defaultPup = pupitrePrincipal || ALL_PUPITRES[0];
+    setNewPupitre(defaultPup);
+    setNewPdfUrl('');
+    setFormError('');
+  };
+
+  const openEditModal = (piece: RepertoirePiece) => {
+    setModalMode('edit');
+    setEditingPiece(piece);
+    setNewNum(String(piece.numero));
+    setNewTitle(piece.titre);
+    setNewStyle(piece.style || '');
+    const preferredPupitre =
+      piece.partitions[pupitrePrincipal] !== undefined
+        ? pupitrePrincipal
+        : Object.keys(piece.partitions)[0] || pupitrePrincipal || ALL_PUPITRES[0];
+    setNewPupitre(preferredPupitre);
+    setNewPdfUrl(piece.partitions[preferredPupitre] || '');
+    setFormError('');
+  };
+
+  const closeModal = () => {
+    setModalMode(null);
+    setEditingPiece(null);
+    setFormError('');
+  };
+
+  const handlePupitreChangeInModal = (pupitreValue: string) => {
+    setNewPupitre(pupitreValue);
+    if (modalMode === 'edit' && editingPiece) {
+      setNewPdfUrl(editingPiece.partitions[pupitreValue] || '');
+    }
+  };
+
+  const handleSubmitMorceau = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedNum = parseInt(newNum.trim(), 10);
+    if (!Number.isFinite(parsedNum) || parsedNum <= 0 || !newTitle.trim()) {
+      setFormError('Indiquez un numéro valide et un titre.');
+      return;
+    }
+    setFormError('');
+
+    onSaveMorceau({
+      existingPieceId: modalMode === 'edit' ? editingPiece?.id : undefined,
+      Numero: parsedNum,
+      Titre_Morceau: newTitle.trim(),
+      Style: newStyle.trim(),
+      pupitre: newPupitre,
+      lienPdf: newPdfUrl.trim(),
+    });
+    closeModal();
+  };
+
+  const cachedCountForView = useMemo(() => {
+    return sortedPieces.filter((p) => {
+      const m = findPartitionUrlForPupitre(
+        p.partitions,
+        targetPupitre,
+        filterMode === 'principal' ? pupitreSecondaire : undefined
+      );
+      if (!m) return false;
+      const { directUrl } = formatPdfEmbedUrl(m.url);
+      return cachedUrls.has(directUrl) || cachedUrls.has(m.url);
+    }).length;
+  }, [sortedPieces, targetPupitre, filterMode, pupitreSecondaire, cachedUrls]);
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-none">
+            Partitions
+          </h1>
+          <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">
+            Pupitre actif : <strong className="text-neutral-900 dark:text-white">{pupitrePrincipal}</strong>
+            {repertoire.length > 0 && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span className="font-mono-num">{sortedPieces.length} morceaux · {cachedCountForView} hors-ligne</span>
+              </>
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={openCreateModal}
+          className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>Partition</span>
+        </button>
+      </div>
+
+      {/* Filter Segmented Control + Search */}
+      <div className="flex flex-col sm:flex-row gap-3">
+        <div className="inline-flex p-1 rounded-xl bg-neutral-200/80 dark:bg-[#1b1b1f] gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setFilterMode('principal')}
+            className={`min-h-[40px] px-3 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+              filterMode === 'principal'
+                ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+            }`}
+          >
+            {pupitrePrincipal}
+          </button>
+          {pupitreSecondaire && pupitreSecondaire !== pupitrePrincipal && (
+            <button
+              type="button"
+              onClick={() => setFilterMode('secondaire')}
+              className={`min-h-[40px] px-3 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+                filterMode === 'secondaire'
+                  ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                  : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+              }`}
+            >
+              {pupitreSecondaire}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setFilterMode('tous')}
+            className={`min-h-[40px] px-3 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+              filterMode === 'tous'
+                ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+            }`}
+          >
+            Tous
+          </button>
+        </div>
+
+        <label className="relative flex-1 min-w-0">
+          <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Rechercher par numéro ou titre..."
+            className="w-full min-h-[48px] pl-10 pr-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] text-sm text-neutral-950 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:border-[#eab308]"
+          />
+        </label>
+      </div>
+
+      {/* Repertoire / Partitions List */}
+      {sortedPieces.length === 0 ? (
+        <div className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8">
+          <div className="flex items-center gap-3 text-neutral-900 dark:text-white">
+            <FileMusic className="w-5 h-5 text-[#ca8a04] dark:text-[#facc15] shrink-0" />
+            <h2 className="font-display text-xl font-bold tracking-tight">
+              {repertoire.length === 0
+                ? 'Aucune partition dans le répertoire'
+                : 'Aucun résultat pour cette recherche'}
+            </h2>
+          </div>
+          <p className="mt-2.5 text-sm text-neutral-600 dark:text-neutral-400 max-w-xl">
+            {repertoire.length === 0
+              ? 'La feuille repertoire de votre Google Sheet est actuellement vide. Ajoutez vos morceaux et leurs liens PDF (ou Google Drive) dans le Sheet, ou ajoutez une fiche pour tester le lecteur intégré et le mode hors-ligne.'
+              : 'Essayez un autre mot-clé ou numéro de morceau.'}
+          </p>
+          {repertoire.length === 0 && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="mt-5 min-h-[48px] px-5 inline-flex items-center gap-2 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] transition"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>Ajouter un morceau / PDF</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {sortedPieces.map((piece) => {
+            const matched =
+              filterMode === 'tous'
+                ? (() => {
+                    const first = Object.entries(piece.partitions).find(([, u]) => Boolean(u));
+                    return first ? { url: first[1], matchedLabel: first[0] } : null;
+                  })()
+                : findPartitionUrlForPupitre(
+                    piece.partitions,
+                    targetPupitre,
+                    filterMode === 'principal' ? pupitreSecondaire : undefined
+                  );
+
+            const { directUrl } = matched ? formatPdfEmbedUrl(matched.url) : { directUrl: '' };
+            const isCached = Boolean(
+              matched && (cachedUrls.has(directUrl) || cachedUrls.has(matched.url))
+            );
+            const allEntries = Object.entries(piece.partitions).filter(([, u]) => Boolean(u));
+
+            return (
+              <article
+                key={piece.id}
+                className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 flex flex-col justify-between gap-3"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="font-mono-num text-base font-bold bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] min-w-[44px] h-[44px] px-2 rounded-xl flex items-center justify-center shrink-0">
+                    {String(piece.numero).padStart(2, '0')}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-display text-xl font-bold tracking-tight text-neutral-950 dark:text-white leading-tight truncate">
+                      {piece.titre}
+                    </h3>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                      {piece.style && <span>{piece.style}</span>}
+                      {piece.annee && (
+                        <>
+                          {piece.style && <span aria-hidden="true">·</span>}
+                          <span className="font-mono-num">{piece.annee}</span>
+                        </>
+                      )}
+                      {piece.tonalite && (
+                        <>
+                          {(piece.style || piece.annee) && <span aria-hidden="true">·</span>}
+                          <span>Ton : {piece.tonalite}</span>
+                        </>
+                      )}
+                      {piece.duree && (
+                        <>
+                          {(piece.style || piece.annee || piece.tonalite) && (
+                            <span aria-hidden="true">·</span>
+                          )}
+                          <span className="font-mono-num">{piece.duree}</span>
+                        </>
+                      )}
+                      {piece.source === 'local' && (
+                        <>
+                          {(piece.style || piece.annee || piece.tonalite || piece.duree) && (
+                            <span aria-hidden="true">·</span>
+                          )}
+                          <span>Local</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(piece)}
+                      aria-label={`Modifier ${piece.titre}`}
+                      title="Modifier"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    {piece.source === 'local' && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteLocalPiece(piece.id)}
+                        aria-label="Supprimer ce morceau local"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600 dark:hover:text-red-400 transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* All Pupitres quick selector when filterMode === 'tous' */}
+                {filterMode === 'tous' && allEntries.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {allEntries.map(([label, url]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() =>
+                          setActivePdf({
+                            title: piece.titre,
+                            numero: piece.numero,
+                            pupitreLabel: label,
+                            url,
+                          })
+                        }
+                        className="min-h-[36px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] transition"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Primary Actions */}
+                <div className="flex items-center gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800/80">
+                  {matched ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActivePdf({
+                            title: piece.titre,
+                            numero: piece.numero,
+                            pupitreLabel: matched.matchedLabel,
+                            url: matched.url,
+                          })
+                        }
+                        className="flex-1 min-h-[44px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold hover:opacity-90 active:scale-[0.98] transition truncate"
+                      >
+                        Ouvrir · {matched.matchedLabel}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickCache(directUrl || matched.url, isCached)}
+                        disabled={busyUrl === (directUrl || matched.url)}
+                        aria-label={
+                          isCached ? 'Retirer du hors-ligne' : 'Télécharger hors-ligne'
+                        }
+                        className={`min-h-[44px] min-w-[44px] px-3 rounded-xl border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition shrink-0 ${
+                          isCached
+                            ? 'border-[#eab308] text-[#ca8a04] dark:text-[#facc15] bg-[#facc15]/10'
+                            : 'border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:border-[#eab308]'
+                        }`}
+                      >
+                        {isCached ? (
+                          <CheckCircle2 className="w-4 h-4" />
+                        ) : (
+                          <Download className="w-4 h-4" />
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-xs text-neutral-500 dark:text-neutral-400 py-2">
+                      Aucun PDF renseigné pour {targetPupitre}
+                    </span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add / Edit Piece Modal */}
+      {modalMode !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
+          onClick={closeModal}
+        >
+          <form
+            onSubmit={handleSubmitMorceau}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 pb-8 sm:pb-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="font-display text-2xl font-bold tracking-tight text-neutral-950 dark:text-white">
+                  {modalMode === 'edit' ? 'Modifier le morceau' : 'Ajouter un morceau'}
+                </h2>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  Synchronisé avec votre Google Sheet via « saveMorceau »
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeModal}
+                aria-label="Fermer"
+                className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 flex items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {formError && (
+              <p className="text-sm font-medium text-red-600 dark:text-red-400">{formError}</p>
+            )}
+
+            <div className="grid grid-cols-3 gap-3">
+              <label className="block col-span-1">
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  N° *
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  value={newNum}
+                  onChange={(e) => setNewNum(e.target.value)}
+                  placeholder="1"
+                  required
+                  className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-mono-num text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                />
+              </label>
+              <label className="block col-span-2">
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Style
+                </span>
+                <input
+                  type="text"
+                  value={newStyle}
+                  onChange={(e) => setNewStyle(e.target.value)}
+                  placeholder="Funk, New Orleans..."
+                  className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                />
+              </label>
+            </div>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Titre du morceau *
+              </span>
+              <input
+                type="text"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="Ex. Abba Gold"
+                required
+                className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Pupitre du PDF
+              </span>
+              <select
+                value={newPupitre}
+                onChange={(e) => handlePupitreChangeInModal(e.target.value)}
+                className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+              >
+                {ALL_PUPITRES.map((pup) => {
+                  const hasExisting =
+                    modalMode === 'edit' && Boolean(editingPiece?.partitions[pup]);
+                  return (
+                    <option key={pup} value={pup}>
+                      {pup}
+                      {hasExisting ? ' (PDF enregistré)' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Lien PDF ou Google Drive (optionnel)
+              </span>
+              <input
+                type="url"
+                value={newPdfUrl}
+                onChange={(e) => setNewPdfUrl(e.target.value)}
+                placeholder="https://drive.google.com/file/d/..."
+                className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+              />
+            </label>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="flex-1 min-h-[48px] rounded-xl border border-neutral-300 dark:border-neutral-700 text-sm font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                className="flex-1 min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] transition"
+              >
+                {modalMode === 'edit' ? 'Mettre à jour' : 'Enregistrer'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Fullscreen PDF Reader Modal */}
+      {activePdf && (
+        <PdfViewerModal
+          title={activePdf.title}
+          numero={activePdf.numero}
+          pupitreLabel={activePdf.pupitreLabel}
+          url={activePdf.url}
+          initialZoom={pdfZoom}
+          isCached={
+            cachedUrls.has(formatPdfEmbedUrl(activePdf.url).directUrl) ||
+            cachedUrls.has(activePdf.url)
+          }
+          onCacheToggle={onCacheToggle}
+          onClose={() => setActivePdf(null)}
+        />
+      )}
+    </div>
+  );
+};
