@@ -164,6 +164,11 @@
             .replace(/[\u0300-\u036f]/g, '')
             .trim();
 
+        const displayFirstName = (raw) => {
+          const t = String(raw ?? '').trim();
+          return t ? t.split(/\s*[-–—]\s*/)[0].trim() : '';
+        };
+
         const readJson = (key, fb) => {
           try {
             const raw = localStorage.getItem(key);
@@ -1621,7 +1626,7 @@
                 <section class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
                   <h2 class="font-display text-2xl font-bold">Mon profil musicien</h2>
                   <select id="prof-member" class="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-semibold">
-                    ${state.apiData.membres.map((x) => `<option value="${esc(x.ID)}" ${m && m.ID === x.ID ? 'selected' : ''}>${esc(x.Nom)} — ${esc(x.Pupitre_Principal)}</option>`).join('')}
+                    ${state.apiData.membres.map((x) => `<option value="${esc(x.ID)}" ${m && m.ID === x.ID ? 'selected' : ''}>${esc(displayFirstName(x.Nom))}</option>`).join('')}
                   </select>
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label class="block"><span class="text-xs font-semibold text-neutral-500">Pupitre principal</span>
@@ -1646,8 +1651,9 @@
                     ${[['normal', 'Normal'], ['large', 'Grand'], ['xlarge', 'Très grand']].map(([id, lbl]) => `<button data-action="set-text" data-val="${id}" class="min-h-[48px] rounded-xl border text-sm font-bold ${state.prefs.textSize === id ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f]'}">${lbl}</button>`).join('')}
                   </div>
                   <div>
-                    <div class="flex justify-between text-xs font-semibold mb-1"><span>Zoom PDF par défaut</span><span class="font-mono-num">${state.prefs.pdfZoom}%</span></div>
-                    <input id="prof-zoom" type="range" min="75" max="200" step="5" value="${state.prefs.pdfZoom}" class="w-full accent-[#eab308]" />
+                    <div class="flex justify-between text-xs font-semibold mb-1"><span>Zoom PDF par défaut</span><span id="prof-zoom-value" class="font-mono-num text-neutral-950 dark:text-[#facc15] font-bold">${Math.max(75, Math.min(200, Number(state.prefs.pdfZoom) || 100))}%</span></div>
+                    <input id="prof-zoom" type="range" min="75" max="200" step="5" value="${Math.max(75, Math.min(200, Number(state.prefs.pdfZoom) || 100))}" aria-label="Zoom PDF par défaut" class="w-full accent-[#eab308] h-2 cursor-pointer" />
+                    <div class="flex justify-between text-[11px] font-mono-num text-neutral-400 mt-1"><span>75%</span><span>100%</span><span>150%</span><span>200%</span></div>
                   </div>
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label class="block"><span class="text-xs font-semibold text-neutral-500">Onglet par défaut</span>
@@ -1686,7 +1692,7 @@
                 <section class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5">
                   <h2 class="font-display text-2xl font-bold">Pupitres du groupe</h2>
                   <div class="mt-3 divide-y divide-neutral-200 dark:divide-neutral-800">
-                    ${grouped.map((g) => `<div class="py-2.5"><div class="flex justify-between text-sm font-bold"><span>${esc(g.label)}</span><span class="font-mono-num text-xs text-[#ca8a04] dark:text-[#facc15]">${g.members.length}/${g.target}</span></div><ul class="mt-1 text-sm text-neutral-600 dark:text-neutral-300">${g.members.map((x) => `<li>${esc(x.Nom)}</li>`).join('')}</ul></div>`).join('')}
+                    ${grouped.map((g) => `<div class="py-2.5"><div class="flex justify-between text-sm font-bold"><span>${esc(g.label)}</span><span class="font-mono-num text-xs text-[#ca8a04] dark:text-[#facc15]">${g.members.length}/${g.target}</span></div><ul class="mt-1 space-y-0.5 text-sm text-neutral-600 dark:text-neutral-300">${g.members.map((x) => `<li>${esc(displayFirstName(x.Nom))}</li>`).join('')}</ul></div>`).join('')}
                   </div>
                 </section>
               </div>
@@ -1702,7 +1708,7 @@
             const { embedUrl, directUrl, isDrive } = formatPdfUrl(safeUrl);
             const iframeSrc = isDrive
               ? embedUrl
-              : `${embedUrl}#page=${pm.page || 1}&view=Fit&toolbar=0&navpanes=0${!pm.fs ? `&zoom=${pm.zoom}` : ''}`;
+              : `${embedUrl}#page=${pm.page || 1}&view=Fit&toolbar=0&navpanes=0`;
             const cached = state.cachedUrls.has(directUrl) || state.cachedUrls.has(safeUrl);
             const pageLabel = pm.numPages > 0 ? `${pm.page} / ${pm.numPages}` : `Page ${pm.page}`;
             root.innerHTML = `<div id="pdf-fs-root" class="fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none" role="dialog" aria-modal="true" aria-label="Lecteur PDF : ${esc(pm.title)}">
@@ -1718,21 +1724,23 @@
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                   <button data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="hidden sm:flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl hover:bg-neutral-800">−</button>
-                  <span class="hidden sm:inline-block font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
+                  <span data-pdf-zoom-label class="hidden sm:inline-block font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
                   <button data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="hidden sm:flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl hover:bg-neutral-800">+</button>
                   <button data-action="toggle-cache" data-url="${esc(directUrl || safeUrl)}" data-cached="${cached ? '1' : '0'}" aria-label="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" class="min-h-[44px] min-w-[44px] rounded-xl ${cached ? 'text-[#facc15]' : ''} hover:bg-neutral-800">${cached ? '✓' : '↓'}</button>
                   <button data-action="pdf-fs" aria-label="Mettre le PDF en plein écran" class="min-h-[44px] min-w-[44px] rounded-xl text-[#facc15] font-bold hover:bg-neutral-800" title="Plein écran">⛶</button>
                   <button data-action="close-modal" aria-label="Fermer la partition" class="min-h-[44px] min-w-[44px] rounded-xl bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] ml-1">✕</button>
                 </div>
               </div>` : ''}
-              <div id="pdf-stage" class="relative flex-1 w-full bg-[#0a0a0b] flex items-center justify-center ${pm.fs ? 'overflow-hidden p-0 m-0' : 'overflow-auto bg-neutral-900'}">
+              <div id="pdf-stage" class="relative flex-1 w-full min-h-0 flex ${pm.fs ? 'bg-[#0a0a0b] items-center justify-center overflow-hidden p-0 m-0' : 'bg-neutral-900 overflow-auto p-0 m-0'}">
                 ${!safeUrl
-                  ? `<div class="p-6 text-center"><p class="font-display text-2xl font-bold">URL de partition invalide</p><p class="mt-2 text-sm text-neutral-400">Vérifiez le lien PDF (https://) dans votre Google Sheet.</p></div>`
+                  ? `<div class="m-auto p-6 text-center"><p class="font-display text-2xl font-bold">URL de partition invalide</p><p class="mt-2 text-sm text-neutral-400">Vérifiez le lien PDF (https://) dans votre Google Sheet.</p></div>`
                   : pm.renderMode === 'loading'
-                  ? `<div class="flex flex-col items-center gap-3 text-neutral-300"><div class="w-8 h-8 rounded-full border-2 border-[#facc15] border-t-transparent spin-anim"></div><span class="text-xs font-medium">Chargement de la partition…</span></div>`
+                  ? `<div class="m-auto flex flex-col items-center gap-3 text-neutral-300"><div class="w-8 h-8 rounded-full border-2 border-[#facc15] border-t-transparent spin-anim"></div><span class="text-xs font-medium">Chargement de la partition…</span></div>`
                   : pm.renderMode === 'canvas'
-                  ? `<canvas id="pdf-canvas" class="block max-w-full max-h-full bg-white"></canvas>`
-                  : `<iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="w-full h-full border-0 bg-white block" allow="autoplay; fullscreen" allowfullscreen></iframe>`}
+                  ? `<canvas id="pdf-canvas" class="block bg-white shrink-0 ${pm.fs ? 'max-w-full max-h-full' : 'm-auto shadow-lg'}"></canvas>`
+                  : pm.fs
+                  ? `<iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="w-full h-full border-0 bg-white block" allow="autoplay; fullscreen" allowfullscreen></iframe>`
+                  : `<div id="pdf-iframe-spacer" class="m-auto relative shrink-0 w-full h-full"><iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="absolute top-0 left-0 w-full h-full border-0 bg-white block" allow="autoplay; fullscreen" allowfullscreen></iframe></div>`}
                 ${pm.fs && safeUrl ? `
                   <div class="absolute inset-0 z-20 flex" style="touch-action: manipulation;">
                     <button type="button" data-action="pdf-prev" aria-label="Page précédente" class="w-[35%] h-full bg-transparent border-0 outline-none active:bg-white/5"></button>
@@ -1747,25 +1755,27 @@
                   <button type="button" id="pdf-fs-min-btn" data-action="pdf-fs" aria-label="Réduire l'affichage" class="fixed top-3 left-3 z-40 min-h-[44px] min-w-[44px] rounded-full bg-[#0a0a0b]/80 text-neutral-200 border border-white/20 backdrop-blur-md flex items-center justify-center hover:text-[#facc15] ${pm.controlsVisible ? '' : 'hidden'}">⤡</button>
                 ` : ''}
               </div>
-              ${!pm.fs ? `<div class="sm:hidden flex items-center justify-between gap-2 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0">
+              ${!pm.fs ? `<div class="sm:hidden flex items-center justify-between gap-1.5 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0">
+                <div class="flex items-center gap-1">
+                  <button type="button" data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">−</button>
+                  <span data-pdf-zoom-label class="font-mono-num text-xs font-bold text-[#facc15] w-11 text-center">${pm.zoom}%</span>
+                  <button type="button" data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">+</button>
+                </div>
                 ${pm.renderMode === 'canvas' && pm.numPages > 1 ? `
                   <div class="flex items-center gap-1">
-                    <button type="button" data-action="pdf-prev" ${pm.page <= 1 ? 'disabled' : ''} aria-label="Page précédente" class="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35">‹</button>
-                    <span data-pdf-page-label class="font-mono-num text-xs font-bold text-[#facc15] px-2">${esc(pageLabel)}</span>
-                    <button type="button" data-action="pdf-next" ${pm.numPages > 0 && pm.page >= pm.numPages ? 'disabled' : ''} aria-label="Page suivante" class="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35">›</button>
+                    <button type="button" data-action="pdf-prev" ${pm.page <= 1 ? 'disabled' : ''} aria-label="Page précédente" class="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35">‹</button>
+                    <span data-pdf-page-label class="font-mono-num text-xs font-bold text-neutral-200 px-1">${esc(pageLabel)}</span>
+                    <button type="button" data-action="pdf-next" ${pm.numPages > 0 && pm.page >= pm.numPages ? 'disabled' : ''} aria-label="Page suivante" class="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35">›</button>
                   </div>
                 ` : `
-                  <div class="flex items-center gap-1">
-                    <button type="button" data-action="pdf-zoom" data-d="-15" class="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">−</button>
-                    <span class="font-mono-num text-xs font-bold text-neutral-300 w-12 text-center">${pm.zoom}%</span>
-                    <button type="button" data-action="pdf-zoom" data-d="15" class="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">+</button>
-                  </div>
+                  <button type="button" data-action="toggle-cache" data-url="${esc(directUrl || safeUrl)}" data-cached="${cached ? '1' : '0'}" class="min-h-[42px] px-3.5 rounded-xl text-xs font-bold ${cached ? 'bg-neutral-800 text-rose-400 border border-neutral-700' : 'bg-[#facc15] text-[#0a0a0b]'}">${cached ? 'Retirer' : 'Hors-ligne'}</button>
                 `}
-                <button type="button" data-action="toggle-cache" data-url="${esc(directUrl || safeUrl)}" data-cached="${cached ? '1' : '0'}" class="min-h-[44px] px-4 rounded-xl text-xs font-bold ${cached ? 'bg-neutral-800 text-rose-400 border border-neutral-700' : 'bg-[#facc15] text-[#0a0a0b]'}">${cached ? 'Retirer cache' : 'Hors-ligne'}</button>
               </div>` : ''}
             </div>`;
             if (pm.renderMode === 'canvas') {
               requestAnimationFrame(() => renderPdfCanvas());
+            } else if (pm.renderMode === 'iframe' && !pm.fs) {
+              requestAnimationFrame(() => applyPdfIframeScale());
             }
             return;
           }
@@ -1992,7 +2002,11 @@
             loadPdfDocumentForModal(btn.dataset.url);
           } else if (act === 'pdf-zoom' && state.pdfModal) {
             state.pdfModal.zoom = Math.max(60, Math.min(200, state.pdfModal.zoom + Number(btn.dataset.d)));
-            renderModals();
+            document.querySelectorAll('[data-pdf-zoom-label]').forEach((el) => {
+              el.textContent = `${state.pdfModal.zoom}%`;
+            });
+            if (state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
+            else if (state.pdfModal.renderMode === 'iframe') applyPdfIframeScale();
           } else if (act === 'pdf-prev' && state.pdfModal) {
             goPdfPage(-1);
           } else if (act === 'pdf-next' && state.pdfModal) {
@@ -2191,7 +2205,13 @@
         document.addEventListener('input', (e) => {
           if (e.target.id === 'part-search') { state.partSearch = e.target.value; render(); document.getElementById('part-search')?.focus(); }
           else if (e.target.id === 'rep-search') { state.repSearch = e.target.value; render(); document.getElementById('rep-search')?.focus(); }
-          else if (e.target.id === 'prof-zoom') { updatePrefs({ pdfZoom: Number(e.target.value) }); }
+          else if (e.target.id === 'prof-zoom') {
+            const z = Math.max(75, Math.min(200, Number(e.target.value) || 100));
+            state.prefs = { ...state.prefs, pdfZoom: z };
+            writeJson(STORAGE_KEYS.prefs, state.prefs);
+            const readout = document.getElementById('prof-zoom-value');
+            if (readout) readout.textContent = `${z}%`;
+          }
         });
 
         // Drag & drop reordering for setlists
@@ -2236,13 +2256,35 @@
         };
         document.addEventListener('fullscreenchange', handlePdfFsSync);
         document.addEventListener('webkitfullscreenchange', handlePdfFsSync);
+        function applyPdfIframeScale() {
+          const pm = state.pdfModal;
+          if (!pm || pm.fs || pm.renderMode !== 'iframe') return;
+          const stage = document.getElementById('pdf-stage');
+          const spacer = document.getElementById('pdf-iframe-spacer');
+          const iframe = document.getElementById('pdf-iframe');
+          if (!stage || !spacer || !iframe) return;
+          const w = stage.clientWidth;
+          const h = stage.clientHeight;
+          if (w <= 0 || h <= 0) return;
+          const scale = Math.max(0.6, Math.min(2, (Number(pm.zoom) || 100) / 100));
+          spacer.style.width = `${Math.round(w * scale)}px`;
+          spacer.style.height = `${Math.round(h * scale)}px`;
+          iframe.style.width = `${w}px`;
+          iframe.style.height = `${h}px`;
+          iframe.style.transform = `scale(${scale})`;
+          iframe.style.transformOrigin = 'top left';
+        }
         window.addEventListener('resize', () => {
-          if (state.pdfModal && state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
+          if (!state.pdfModal) return;
+          if (state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
+          else if (state.pdfModal.renderMode === 'iframe' && !state.pdfModal.fs) applyPdfIframeScale();
         });
         window.addEventListener('orientationchange', () => {
-          if (state.pdfModal && state.pdfModal.renderMode === 'canvas') {
-            setTimeout(renderPdfCanvas, 120);
-          }
+          setTimeout(() => {
+            if (!state.pdfModal) return;
+            if (state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
+            else if (state.pdfModal.renderMode === 'iframe' && !state.pdfModal.fs) applyPdfIframeScale();
+          }, 120);
         });
         window.addEventListener('keydown', (e) => {
           if (!state.pdfModal) return;

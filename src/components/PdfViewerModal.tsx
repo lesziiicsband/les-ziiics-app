@@ -150,9 +150,18 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const controlsTimerRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
 
-  const [zoom, setZoom] = useState(initialZoom);
+  const safeInitialZoom = Math.max(60, Math.min(200, Number(initialZoom) || 100));
+  const [zoom, setZoom] = useState(safeInitialZoom);
   const [fullscreen, setFullscreen] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  // Sync default zoom from Profil whenever opening a partition or changing the setting
+  useEffect(() => {
+    setZoom(Math.max(60, Math.min(200, Number(initialZoom) || 100)));
+  }, [initialZoom, url]);
+
+  // Two-finger pinch-to-zoom gesture ref (normal mode)
+  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
 
   // pdf.js state
   const [renderMode, setRenderMode] = useState<'loading' | 'canvas' | 'iframe'>('loading');
@@ -467,9 +476,34 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
   const iframeSrc = isDrive
     ? embedUrl
-    : `${embedUrl}#page=${currentPage}&view=Fit&toolbar=0&navpanes=0${
-        !fullscreen ? `&zoom=${zoom}` : ''
-      }`;
+    : `${embedUrl}#page=${currentPage}&view=Fit&toolbar=0&navpanes=0`;
+
+  const iframeScale = fullscreen ? 1 : zoom / 100;
+  const hasStageSize = containerSize.width > 0 && containerSize.height > 0;
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (fullscreen || e.touches.length !== 2) return;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    pinchStartRef.current = { dist: Math.hypot(dx, dy), zoom };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (fullscreen || e.touches.length !== 2 || !pinchStartRef.current) return;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const dist = Math.hypot(dx, dy);
+    if (pinchStartRef.current.dist > 0) {
+      const nextZoom = Math.round(
+        Math.max(60, Math.min(200, pinchStartRef.current.zoom * (dist / pinchStartRef.current.dist)))
+      );
+      setZoom(nextZoom);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    pinchStartRef.current = null;
+  };
 
   return (
     <div
@@ -576,15 +610,20 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         </div>
       )}
 
-      {/* Adaptive PDF Stage (100vw x 100dvh in fullscreen, zero margins/borders) */}
+      {/* Adaptive PDF Stage (fills all space between bars in normal mode; true 100vw x 100dvh in fullscreen) */}
       <div
         ref={stageRef}
-        className={`relative flex-1 w-full bg-[#0a0a0b] flex items-center justify-center ${
-          fullscreen ? 'overflow-hidden p-0 m-0' : 'overflow-auto bg-neutral-900'
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        className={`relative flex-1 w-full min-h-0 flex ${
+          fullscreen
+            ? 'bg-[#0a0a0b] items-center justify-center overflow-hidden p-0 m-0'
+            : 'bg-neutral-900 overflow-auto p-0 m-0'
         }`}
       >
         {!safeUrl ? (
-          <div className="p-6 text-center">
+          <div className="m-auto p-6 text-center">
             <p className="font-display text-2xl font-bold text-white">
               URL de partition invalide
             </p>
@@ -593,18 +632,52 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             </p>
           </div>
         ) : renderMode === 'loading' ? (
-          <div className="flex flex-col items-center gap-3 text-neutral-300">
+          <div className="m-auto flex flex-col items-center gap-3 text-neutral-300">
             <div className="w-8 h-8 rounded-full border-2 border-[#facc15] border-t-transparent animate-spin" />
             <span className="text-xs font-medium">Chargement de la partition…</span>
           </div>
         ) : renderMode === 'canvas' ? (
           <canvas
             ref={canvasRef}
-            className="block max-w-full max-h-full bg-white shadow-none"
+            className={`block bg-white shrink-0 ${
+              fullscreen ? 'max-w-full max-h-full shadow-none' : 'm-auto shadow-lg'
+            }`}
           />
+        ) : fullscreen ? (
+          <iframe
+            key={`${iframeSrc}-fs`}
+            src={iframeSrc}
+            title={`Partition ${title} - ${pupitreLabel}`}
+            className="w-full h-full border-0 bg-white block"
+            allow="autoplay; fullscreen"
+            allowFullScreen
+          />
+        ) : hasStageSize ? (
+          <div
+            className="m-auto relative shrink-0"
+            style={{
+              width: `${Math.round(containerSize.width * iframeScale)}px`,
+              height: `${Math.round(containerSize.height * iframeScale)}px`,
+            }}
+          >
+            <iframe
+              key={`${iframeSrc}-normal`}
+              src={iframeSrc}
+              title={`Partition ${title} - ${pupitreLabel}`}
+              className="absolute top-0 left-0 border-0 bg-white block"
+              style={{
+                width: `${containerSize.width}px`,
+                height: `${containerSize.height}px`,
+                transform: `scale(${iframeScale})`,
+                transformOrigin: 'top left',
+              }}
+              allow="autoplay; fullscreen"
+              allowFullScreen
+            />
+          </div>
         ) : (
           <iframe
-            key={iframeSrc}
+            key={`${iframeSrc}-init`}
             src={iframeSrc}
             title={`Partition ${title} - ${pupitreLabel}`}
             className="w-full h-full border-0 bg-white block"
@@ -693,7 +766,29 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
       {/* Compact Mobile Zoom & Page Bar (hidden in fullscreen mode) */}
       {!fullscreen && (
-        <div className="sm:hidden flex items-center justify-between gap-2 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0">
+        <div className="sm:hidden flex items-center justify-between gap-1.5 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(60, z - 15))}
+              aria-label="Réduire le zoom"
+              className="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-800 text-white"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+            <span className="font-mono-num text-xs font-bold text-[#facc15] w-11 text-center">
+              {zoom}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(200, z + 15))}
+              aria-label="Augmenter le zoom"
+              className="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-800 text-white"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+
           {renderMode === 'canvas' && numPages > 1 ? (
             <div className="flex items-center gap-1">
               <button
@@ -701,67 +796,47 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 onClick={goToPrevPage}
                 disabled={currentPage <= 1}
                 aria-label="Page précédente"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35"
+                className="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35"
               >
-                <ChevronLeft className="w-5 h-5" />
+                <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="font-mono-num text-xs font-bold text-[#facc15] px-2">
-                {currentPage} / {numPages}
+              <span className="font-mono-num text-xs font-bold text-neutral-200 px-1">
+                {currentPage}/{numPages}
               </span>
               <button
                 type="button"
                 onClick={goToNextPage}
                 disabled={currentPage >= numPages}
                 aria-label="Page suivante"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35"
+                className="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35"
               >
-                <ChevronRight className="w-5 h-5" />
+                <ChevronRight className="w-4 h-4" />
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(60, z - 15))}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white"
-              >
-                <Minus className="w-4 h-4" />
-              </button>
-              <span className="font-mono-num text-xs font-bold text-neutral-300 w-12 text-center">
-                {zoom}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(200, z + 15))}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleToggleOffline}
+              disabled={busy || !directUrl}
+              className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                isCached
+                  ? 'bg-neutral-800 text-red-400 border border-neutral-700'
+                  : 'bg-[#facc15] text-[#0a0a0b]'
+              }`}
+            >
+              {isCached ? (
+                <>
+                  <Trash2 className="w-4 h-4" />
+                  <span>Retirer</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4" />
+                  <span>Hors-ligne</span>
+                </>
+              )}
+            </button>
           )}
-
-          <button
-            type="button"
-            onClick={handleToggleOffline}
-            disabled={busy || !directUrl}
-            className={`min-h-[44px] px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
-              isCached
-                ? 'bg-neutral-800 text-red-400 border border-neutral-700'
-                : 'bg-[#facc15] text-[#0a0a0b]'
-            }`}
-          >
-            {isCached ? (
-              <>
-                <Trash2 className="w-4 h-4" />
-                <span>Retirer cache</span>
-              </>
-            ) : (
-              <>
-                <Download className="w-4 h-4" />
-                <span>Hors-ligne</span>
-              </>
-            )}
-          </button>
         </div>
       )}
     </div>

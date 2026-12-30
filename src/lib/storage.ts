@@ -30,7 +30,12 @@ function writeJson<T>(key: string, value: T): void {
 
 export function loadPreferences(): UserPreferences {
   const saved = readJson<Partial<UserPreferences>>(STORAGE_KEYS.prefs, {});
-  return { ...DEFAULT_PREFERENCES, ...saved };
+  const rawZoom = Number(saved.pdfZoom);
+  const safeZoom =
+    Number.isFinite(rawZoom) && rawZoom >= 75 && rawZoom <= 200
+      ? Math.round(rawZoom)
+      : DEFAULT_PREFERENCES.pdfZoom;
+  return { ...DEFAULT_PREFERENCES, ...saved, pdfZoom: safeZoom };
 }
 
 export function savePreferences(prefs: UserPreferences): void {

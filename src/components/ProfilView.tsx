@@ -42,6 +42,12 @@ interface ProfilViewProps {
   isSyncing: boolean;
 }
 
+function displayFirstName(rawName: string): string {
+  const trimmed = (rawName || '').trim();
+  if (!trimmed) return '';
+  return trimmed.split(/\s*[-–—]\s*/)[0].trim();
+}
+
 export const ProfilView: React.FC<ProfilViewProps> = ({
   membres,
   prefs,
@@ -112,7 +118,7 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                 )}
                 {membres.map((m) => (
                   <option key={m.ID} value={m.ID}>
-                    {m.Nom} — {m.Pupitre_Principal}
+                    {displayFirstName(m.Nom)}
                   </option>
                 ))}
               </select>
@@ -240,9 +246,10 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                 min={75}
                 max={200}
                 step={5}
-                value={prefs.pdfZoom}
+                value={Number.isFinite(prefs.pdfZoom) ? Math.max(75, Math.min(200, prefs.pdfZoom)) : 100}
                 onChange={(e) => onUpdatePrefs({ pdfZoom: Number(e.target.value) })}
-                className="w-full accent-[#eab308] h-2 cursor-pointer"
+                aria-label="Zoom PDF par défaut"
+                className="w-full accent-[#eab308] h-2 cursor-pointer touch-pan-y"
               />
               <div className="flex justify-between text-[11px] font-mono-num text-neutral-400 mt-1">
                 <span>75%</span>
@@ -396,15 +403,9 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                       {group.members.map((m) => (
                         <li
                           key={m.ID}
-                          className="text-sm text-neutral-700 dark:text-neutral-300 flex items-baseline justify-between gap-2"
+                          className="text-sm text-neutral-700 dark:text-neutral-300"
                         >
-                          <span className="truncate">{m.Nom}</span>
-                          {m.Pupitre_Secondaire &&
-                            m.Pupitre_Secondaire !== m.Pupitre_Principal && (
-                              <span className="text-[11px] text-neutral-500 shrink-0">
-                                {m.Pupitre_Secondaire}
-                              </span>
-                            )}
+                          <span className="truncate block">{displayFirstName(m.Nom)}</span>
                         </li>
                       ))}
                     </ul>
