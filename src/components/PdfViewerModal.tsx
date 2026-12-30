@@ -117,7 +117,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const pdfDocRef = useRef<PdfDocumentProxy | null>(null);
   const renderTaskRef = useRef<PdfRenderTask | null>(null);
   const flashTimerRef = useRef<number | null>(null);
-  const pageBadgeTimerRef = useRef<number | null>(null);
   const resizeTimerRef = useRef<number | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
@@ -135,7 +134,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     height: 0,
   });
   const [tapFeedback, setTapFeedback] = useState<'prev' | 'next' | null>(null);
-  const [pageBadgeVisible, setPageBadgeVisible] = useState(false);
 
   const safeUrl = isSafeHttpUrl(url) ? url : '';
   const { embedUrl, directUrl, isDrive } = formatPdfEmbedUrl(safeUrl);
@@ -168,11 +166,18 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     measureStage();
     const raf = window.requestAnimationFrame(measureStage);
     if (zoom <= 100 && stageRef.current) {
-      stageRef.current.scrollTop = 0;
       stageRef.current.scrollLeft = 0;
     }
     return () => window.cancelAnimationFrame(raf);
   }, [measureStage, barsHidden, zoom]);
+
+  // Reset scroll to top on new PDF open or page turn
+  useLayoutEffect(() => {
+    if (stageRef.current) {
+      stageRef.current.scrollTop = 0;
+      stageRef.current.scrollLeft = 0;
+    }
+  }, [url, currentPage]);
 
   // Debounced window resize & orientation change listener only
   useEffect(() => {
@@ -195,12 +200,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     flashTimerRef.current = window.setTimeout(() => {
       setTapFeedback(null);
     }, 240);
-
-    if (pageBadgeTimerRef.current) window.clearTimeout(pageBadgeTimerRef.current);
-    setPageBadgeVisible(true);
-    pageBadgeTimerRef.current = window.setTimeout(() => {
-      setPageBadgeVisible(false);
-    }, 1500);
   }, []);
 
   const canGoPrev = currentPage > 1;
@@ -302,7 +301,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   useEffect(() => {
     return () => {
       if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
-      if (pageBadgeTimerRef.current) window.clearTimeout(pageBadgeTimerRef.current);
       if (resizeTimerRef.current) window.clearTimeout(resizeTimerRef.current);
       if (pdfDocRef.current) {
         try {
@@ -339,11 +337,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         if (cancelled || !canvasRef.current) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
-        // Leave 2px safety margin so 100% never spawns a scrollbar oscillation
-        const fitScale = Math.min(
-          Math.max(10, stageSize.width - 2) / baseViewport.width,
-          Math.max(10, stageSize.height - 2) / baseViewport.height
-        );
+        // Fit-to-width edge-to-edge (0–2px side margin) on smartphone, tablet, and PC
+        const fitScale = Math.max(10, stageSize.width - 2) / baseViewport.width;
         const appliedScale = fitScale * (zoom / 100);
         const dpr = Math.min(window.devicePixelRatio || 1, 3);
 
@@ -451,7 +446,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
   const iframeSrc = isDrive
     ? embedUrl
-    : `${embedUrl}#page=${currentPage}&view=Fit&toolbar=0&navpanes=0`;
+    : `${embedUrl}#page=${currentPage}&view=FitH&toolbar=0&navpanes=0&scrollbar=1`;
 
   const scale = zoom / 100;
   const isScaledIframe = zoom !== 100 && stageSize.width > 0 && stageSize.height > 0;
@@ -533,7 +528,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setZoom((z) => clampZoom(z - 15))}
@@ -559,7 +554,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               onClick={handleToggleOffline}
               disabled={busy || !directUrl}
               aria-label={isCached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}
-              className={`min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl ${
+              title={isCached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}
+              className={`min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl ${
                 isCached
                   ? 'text-[#facc15] hover:bg-neutral-800'
                   : 'text-neutral-300 hover:bg-neutral-800'
@@ -568,34 +564,35 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               {isCached ? <CheckCircle2 className="w-5 h-5" /> : <Download className="w-5 h-5" />}
             </button>
 
-            {/* Replace diagonal fullscreen button with Hide/Show Bars button */}
-            <button
-              type="button"
-              onClick={() => setBarsHidden(true)}
-              aria-label="Masquer les barres"
-              title="Masquer les barres"
-              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-[#facc15] hover:bg-neutral-800"
-            >
-              <EyeOff className="w-5 h-5" />
-            </button>
-
             {safeUrl && (
               <a
                 href={safeUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Ouvrir le PDF dans un nouvel onglet"
-                className="hidden sm:flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800"
+                title="Ouvrir dans un nouvel onglet"
+                className="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800 hover:text-[#facc15]"
               >
-                <ExternalLink className="w-5 h-5" />
+                <ExternalLink className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
               </a>
             )}
+
+            {/* Replace diagonal fullscreen button with Hide/Show Bars button */}
+            <button
+              type="button"
+              onClick={() => setBarsHidden(true)}
+              aria-label="Masquer les barres"
+              title="Masquer les barres"
+              className="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-[#facc15] hover:bg-neutral-800"
+            >
+              <EyeOff className="w-5 h-5" />
+            </button>
 
             <button
               type="button"
               onClick={onClose}
               aria-label="Fermer la partition"
-              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-neutral-800 text-white hover:bg-[#facc15] hover:text-[#0a0a0b] ml-0.5"
+              className="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl bg-neutral-800 text-white hover:bg-[#facc15] hover:text-[#0a0a0b] ml-0.5"
             >
               <X className="w-5 h-5" />
             </button>
@@ -603,7 +600,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         </div>
       )}
 
-      {/* Stable Centered PDF Stage (fits 100% height+width at zoom=100, always centered, smooth scroll >100%) */}
+      {/* Edge-to-edge Width PDF Stage (0–2px side margin, smooth vertical scroll, always centered when shorter than viewport) */}
       <div
         key="pdf-stage"
         ref={stageRef}
@@ -611,14 +608,14 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         className={`relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${
-          zoom <= 100 ? 'overflow-hidden flex items-center justify-center' : 'overflow-auto'
+          zoom <= 100 ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'
         }`}
       >
         <div
           className={
-            zoom <= 100
-              ? 'w-full h-full flex items-center justify-center p-1 box-border'
-              : 'min-w-full min-h-full flex p-1 box-border'
+            renderMode === 'iframe' && zoom <= 100
+              ? 'w-full h-full flex p-0 m-0'
+              : 'min-w-full min-h-full flex p-0 m-0'
           }
         >
           {!safeUrl ? (
@@ -638,8 +635,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           ) : renderMode === 'canvas' ? (
             <canvas
               ref={canvasRef}
-              className={`block m-auto bg-white shrink-0 shadow-lg ${
-                zoom <= 100 ? 'max-w-full max-h-full' : ''
+              className={`block m-auto bg-white shrink-0 ${
+                zoom <= 100 ? 'max-w-full' : ''
               }`}
             />
           ) : (
@@ -723,13 +720,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             ) : (
               <ChevronRight className="w-7 h-7" />
             )}
-          </div>
-        )}
-
-        {/* Transient page badge shown briefly ONLY on page change when multiple pages exist */}
-        {isMultiPage && pageBadgeVisible && (
-          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-[#0a0a0b]/85 text-[#facc15] border border-[#facc15]/35 font-mono-num text-xs font-bold shadow-lg pointer-events-none pb-safe">
-            Page {currentPage} / {numPages}
           </div>
         )}
       </div>
