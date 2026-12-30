@@ -765,7 +765,7 @@ export default function App() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="relative z-10 flex items-center gap-1.5 sm:gap-2 shrink-0">
           <PWAInstallButton variant="compact" />
           <NotificationsBell
             notifications={notifications}
@@ -778,9 +778,9 @@ export default function App() {
             onClick={() => refreshData(false)}
             disabled={isSyncing}
             aria-label="Synchroniser avec Google Sheets"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+            className="relative z-10 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition cursor-pointer"
           >
-            <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin text-[#ca8a04] dark:text-[#facc15]' : ''}`} />
+            <RefreshCw className={`w-4 h-4 pointer-events-none ${isSyncing ? 'animate-spin text-[#ca8a04] dark:text-[#facc15]' : ''}`} />
           </button>
         </div>
       </header>
