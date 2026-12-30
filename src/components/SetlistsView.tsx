@@ -342,7 +342,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         )}
 
         {/* Stage Track List */}
-        <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-2.5 max-w-4xl w-full mx-auto">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 pb-8 space-y-2.5 max-w-4xl w-full mx-auto box-border">
           {activeSet.items.length === 0 ? (
             <div className="py-16 text-center text-neutral-400">
               <p className="font-display text-2xl font-bold text-white">
@@ -355,10 +355,11 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           ) : (
             activeSet.items.map((item, idx) => {
               const hasPdf = hasPartitionForItem(item);
+              const title = resolveItemTitle(item);
               return (
                 <div
                   key={item.instanceId}
-                  className={`flex items-stretch gap-2 rounded-2xl border transition ${
+                  className={`flex items-stretch justify-between w-full max-w-full min-w-0 box-border overflow-hidden rounded-2xl border transition ${
                     item.played
                       ? 'bg-neutral-900/60 border-neutral-800 opacity-55'
                       : 'bg-[#151518] border-neutral-700'
@@ -367,10 +368,10 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => togglePlayed(item.instanceId)}
-                    className="flex-1 min-h-[72px] px-4 py-3 flex items-center gap-4 text-left"
+                    className="flex-1 min-w-0 min-h-[72px] px-3.5 sm:px-4 py-3 flex items-center gap-3 sm:gap-4 text-left overflow-hidden"
                   >
                     <span
-                      className={`min-w-[48px] h-[48px] rounded-xl font-mono-num text-xl font-extrabold flex items-center justify-center shrink-0 transition ${
+                      className={`w-[48px] h-[48px] rounded-xl font-mono-num text-xl font-extrabold flex items-center justify-center shrink-0 transition ${
                         item.played
                           ? 'bg-neutral-800 text-neutral-400'
                           : 'bg-[#facc15] text-[#0a0a0b]'
@@ -379,15 +380,15 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                       {item.played ? <Check className="w-6 h-6 stroke-[3]" /> : item.numero}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-mono-num text-neutral-400">
+                      <div className="text-xs font-mono-num text-neutral-400 truncate">
                         #{idx + 1} · N° {item.numero}
                       </div>
                       <div
-                        className={`font-display text-2xl sm:text-3xl font-extrabold leading-tight truncate ${
+                        className={`font-display text-lg sm:text-xl font-extrabold leading-tight line-clamp-2 break-words ${
                           item.played ? 'line-through text-neutral-400' : 'text-white'
                         }`}
                       >
-                        {resolveItemTitle(item)}
+                        {title}
                       </div>
                     </div>
                   </button>
@@ -396,10 +397,10 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openPartitionForItem(item)}
-                      aria-label={`Ouvrir la partition ${resolveItemTitle(item)}`}
-                      className="min-w-[64px] px-3 rounded-r-2xl border-l border-neutral-800 flex flex-col items-center justify-center text-[#facc15] hover:bg-neutral-800 transition shrink-0"
+                      aria-label={`Ouvrir la partition ${title}`}
+                      className="w-16 sm:w-20 shrink-0 rounded-r-2xl border-l border-neutral-800 flex flex-col items-center justify-center text-[#facc15] hover:bg-neutral-800 transition"
                     >
-                      <FileMusic className="w-6 h-6" />
+                      <FileMusic className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
                       <span className="text-[10px] font-bold mt-1">PDF</span>
                     </button>
                   )}
