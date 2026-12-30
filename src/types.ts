@@ -107,7 +107,15 @@ export interface UserPreferences {
 
 export interface PendingSyncAction {
   id: string;
-  type: 'vote' | 'setlist' | 'contrat' | 'updateContrat' | 'saveMorceau' | 'piece';
+  type:
+    | 'vote'
+    | 'setlist'
+    | 'saveSetlist'
+    | 'validateSetlist'
+    | 'contrat'
+    | 'updateContrat'
+    | 'saveMorceau'
+    | 'piece';
   payload: Record<string, unknown>;
   createdAt: string;
 }

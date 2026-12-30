@@ -602,6 +602,59 @@
           }
         }
 
+        async function postSetlistAction(action, payload) {
+          if (!navigator.onLine) {
+            return { ok: false, error: 'Hors-ligne — action mise en file d’attente' };
+          }
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 15000);
+          try {
+            const response = await fetch(APPS_SCRIPT_URL, {
+              method: 'POST',
+              redirect: 'follow',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({ action, ...payload }),
+              signal: controller.signal,
+            });
+            if (!response.ok) {
+              return { ok: false, error: `Erreur HTTP ${response.status}` };
+            }
+            const rawText = (await response.text()).trim();
+            if (!rawText) {
+              return { ok: false, error: 'Réponse vide du script Google' };
+            }
+            let parsed;
+            try {
+              parsed = JSON.parse(rawText);
+            } catch {
+              return { ok: false, error: `Réponse non-JSON du script Google : ${rawText.slice(0, 120)}` };
+            }
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              return { ok: false, error: 'Format de réponse JSON invalide' };
+            }
+            if (parsed.status === 'ok') {
+              return { ok: true };
+            }
+            const message =
+              (typeof parsed.message === 'string' && parsed.message.trim()) ||
+              (typeof parsed.error === 'string' && parsed.error.trim()) ||
+              `Statut inattendu (${String(parsed.status ?? 'inconnu')})`;
+            return { ok: false, error: message };
+          } catch (err) {
+            const isAbort = err && err.name === 'AbortError';
+            return {
+              ok: false,
+              error: isAbort
+                ? 'Délai dépassé (Google Sheet ne répond pas)'
+                : err && err.message
+                ? err.message
+                : 'Erreur réseau',
+            };
+          } finally {
+            clearTimeout(timeout);
+          }
+        }
+
         async function getCachedPdfSet() {
           const out = new Set();
           if (!('caches' in window)) return out;
@@ -1089,7 +1142,10 @@
           if (!navigator.onLine || !state.pendingSync.length) return;
           const remaining = [];
           for (const act of state.pendingSync) {
-            const res = await postBandAction(act.type, act.payload);
+            const res =
+              act.type === 'saveSetlist' || act.type === 'validateSetlist'
+                ? await postSetlistAction(act.type, act.payload)
+                : await postBandAction(act.type, act.payload);
             if (!res.ok) remaining.push(act);
           }
           state.pendingSync = remaining;
@@ -1372,20 +1428,25 @@
           render();
         }
 
-        function buildSetlistPayload(contratId, record) {
-          const c = getContrats().find((x) => x.id === contratId);
-          const numeroContrat = c ? c.numero : (contratId === FREE_SESSION_ID ? 'SESSION_LIBRE' : '');
+        function buildSetlistPayload(contratId, record, statut) {
+          const formatSetText = (part) => {
+            if (!part || !Array.isArray(part.items) || part.items.length === 0) return '';
+            return part.items
+              .map((it) => {
+                const label = (it.titre || '').trim();
+                return label ? `${it.numero} - ${label}` : `${it.numero}`;
+              })
+              .join('\n');
+          };
           return {
-            ID: contratId,
-            id: contratId,
-            contratId,
-            contractId: contratId,
-            Numero_Contrat: numeroContrat,
+            idContrat: contratId,
+            set1: formatSetText(record.sets[0]),
+            set2: formatSetText(record.sets[1]),
+            set3: formatSetText(record.sets[2]),
+            set4: formatSetText(record.sets[3]),
+            set5: formatSetText(record.sets[4]),
+            Statut: statut,
             sets: record.sets,
-            parties: record.sets,
-            validated: Boolean(record.validated),
-            validatedAt: record.validatedAt || '',
-            updatedAt: record.updatedAt,
           };
         }
 
@@ -1402,11 +1463,11 @@
           state.setlists[contratId] = updated;
           writeJson(STORAGE_KEYS.setlists, state.setlists);
           render();
-          const payload = buildSetlistPayload(contratId, updated);
-          postBandAction('setlist', payload).then((res) => {
+          const payload = buildSetlistPayload(contratId, updated, updated.validated ? 'Validée' : 'Brouillon');
+          postSetlistAction('saveSetlist', payload).then((res) => {
             if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
             else {
-              enqueue('setlist', payload);
+              enqueue('saveSetlist', payload);
               showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
             }
           });
@@ -1430,11 +1491,11 @@
           const target = c ? (c.titre || c.numero) : (contratId === FREE_SESSION_ID ? 'Session libre' : 'Setlist');
           pushNotification('setlist', `Setlist prête : ${target}`);
           render();
-          const payload = buildSetlistPayload(contratId, updated);
-          postBandAction('setlist', payload).then((res) => {
+          const payload = buildSetlistPayload(contratId, updated, 'Validée');
+          postSetlistAction('validateSetlist', payload).then((res) => {
             if (res.ok) showToast('Setlist validée · Enregistrée sur Google Sheet', 'success');
             else {
-              enqueue('setlist', payload);
+              enqueue('validateSetlist', payload);
               showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
             }
           });

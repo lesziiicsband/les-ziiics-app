@@ -356,3 +356,66 @@ export async function postBandAction(
     clearTimeout(timeout);
   }
 }
+
+export async function postSetlistAction(
+  action: 'saveSetlist' | 'validateSetlist',
+  payload: Record<string, unknown>
+): Promise<PostActionResult> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, error: 'Hors-ligne — action mise en file d’attente' };
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(APPS_SCRIPT_URL, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, ...payload }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      return { ok: false, error: `Erreur HTTP ${response.status}` };
+    }
+
+    const rawText = (await response.text()).trim();
+    if (!rawText) {
+      return { ok: false, error: 'Réponse vide du script Google' };
+    }
+
+    let parsed: Record<string, unknown>;
+    try {
+      const json: unknown = JSON.parse(rawText);
+      if (!json || typeof json !== 'object' || Array.isArray(json)) {
+        return { ok: false, error: 'Format de réponse JSON invalide' };
+      }
+      parsed = json as Record<string, unknown>;
+    } catch {
+      return {
+        ok: false,
+        error: `Réponse non-JSON du script Google : ${rawText.slice(0, 120)}`,
+      };
+    }
+
+    if (parsed.status === 'ok') {
+      return { ok: true };
+    }
+
+    const message =
+      (typeof parsed.message === 'string' && parsed.message.trim()) ||
+      (typeof parsed.error === 'string' && parsed.error.trim()) ||
+      `Statut inattendu (${String(parsed.status ?? 'inconnu')})`;
+    return { ok: false, error: message };
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    const message = isAbort
+      ? 'Délai dépassé (Google Sheet ne répond pas)'
+      : err instanceof Error
+      ? err.message
+      : 'Erreur réseau';
+    return { ok: false, error: message };
+  } finally {
+    clearTimeout(timeout);
+  }
+}

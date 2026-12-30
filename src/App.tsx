@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
-import { fetchBandData, postBandAction } from './lib/api';
+import { fetchBandData, postBandAction, postSetlistAction } from './lib/api';
 import { APP_LAST_UPDATED, formatPdfEmbedUrl, normalizeContratStatut } from './lib/constants';
 import {
   getNotificationPermissionState,
@@ -247,7 +247,10 @@ export default function App() {
     if (queue.length === 0 || !navigator.onLine) return;
     const remaining: PendingSyncAction[] = [];
     for (const action of queue) {
-      const res = await postBandAction(action.type, action.payload);
+      const res =
+        action.type === 'saveSetlist' || action.type === 'validateSetlist'
+          ? await postSetlistAction(action.type, action.payload)
+          : await postBandAction(action.type, action.payload);
       if (!res.ok) remaining.push(action);
     }
     savePendingSync(remaining);
@@ -706,24 +709,26 @@ export default function App() {
   );
 
   const buildSetlistApiPayload = useCallback(
-    (contratId: string, record: ContractSetlist) => {
-      const matchedContrat = contratsRef.current.find((c) => c.id === contratId);
-      const numeroContrat = matchedContrat
-        ? matchedContrat.numero
-        : contratId === '__session_libre__'
-        ? 'SESSION_LIBRE'
-        : '';
+    (contratId: string, record: ContractSetlist, statut: 'Brouillon' | 'Validée') => {
+      const formatSetText = (part?: SetPart): string => {
+        if (!part || !Array.isArray(part.items) || part.items.length === 0) return '';
+        return part.items
+          .map((it) => {
+            const label = (it.titre || '').trim();
+            return label ? `${it.numero} - ${label}` : `${it.numero}`;
+          })
+          .join('\n');
+      };
+
       return {
-        ID: contratId,
-        id: contratId,
-        contratId,
-        contractId: contratId,
-        Numero_Contrat: numeroContrat,
+        idContrat: contratId,
+        set1: formatSetText(record.sets[0]),
+        set2: formatSetText(record.sets[1]),
+        set3: formatSetText(record.sets[2]),
+        set4: formatSetText(record.sets[3]),
+        set5: formatSetText(record.sets[4]),
+        Statut: statut,
         sets: record.sets,
-        parties: record.sets,
-        validated: Boolean(record.validated),
-        validatedAt: record.validatedAt ?? '',
-        updatedAt: record.updatedAt,
       };
     },
     []
@@ -752,12 +757,16 @@ export default function App() {
         return next;
       });
 
-      const payload = buildSetlistApiPayload(contratId, updated);
-      postBandAction('setlist', payload).then((res) => {
+      const payload = buildSetlistApiPayload(
+        contratId,
+        updated,
+        updated.validated ? 'Validée' : 'Brouillon'
+      );
+      postSetlistAction('saveSetlist', payload).then((res) => {
         if (res.ok) {
           showToast('Enregistré sur Google Sheet', 'success');
         } else {
-          setPendingSync(enqueuePendingSync({ type: 'setlist', payload }));
+          setPendingSync(enqueuePendingSync({ type: 'saveSetlist', payload }));
           showToast(
             `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
             'error'
@@ -796,12 +805,12 @@ export default function App() {
 
       pushNotification('setlist', `Setlist prête : ${targetLabel}`);
 
-      const payload = buildSetlistApiPayload(contratId, updated);
-      postBandAction('setlist', payload).then((res) => {
+      const payload = buildSetlistApiPayload(contratId, updated, 'Validée');
+      postSetlistAction('validateSetlist', payload).then((res) => {
         if (res.ok) {
           showToast('Setlist validée · Enregistrée sur Google Sheet', 'success');
         } else {
-          setPendingSync(enqueuePendingSync({ type: 'setlist', payload }));
+          setPendingSync(enqueuePendingSync({ type: 'validateSetlist', payload }));
           showToast(
             `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
             'error'
