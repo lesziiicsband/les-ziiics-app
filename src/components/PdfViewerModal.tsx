@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { PARTITIONS_CACHE_NAME, formatPdfEmbedUrl, isSafeHttpUrl } from '../lib/constants';
+import { useWakeLock } from '../lib/useWakeLock';
 
 interface PdfViewerModalProps {
   title: string;
@@ -112,6 +113,9 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   onCacheToggle,
   onClose,
 }) => {
+  // Keep device screen awake while viewing a partition PDF
+  useWakeLock(true);
+
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<PdfDocumentProxy | null>(null);

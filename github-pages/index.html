@@ -689,6 +689,37 @@
           } catch {}
         }
 
+        let pdfWakeLockSentinel = null;
+        let pdfWakeLockInFlight = false;
+        async function requestPdfWakeLock() {
+          if (!state.pdfModal || pdfWakeLockInFlight) return;
+          if (document.visibilityState !== 'visible') return;
+          if (pdfWakeLockSentinel && !pdfWakeLockSentinel.released) return;
+          if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+          pdfWakeLockInFlight = true;
+          try {
+            const sentinel = await navigator.wakeLock.request('screen');
+            if (!state.pdfModal) {
+              try { await sentinel.release(); } catch {}
+              return;
+            }
+            pdfWakeLockSentinel = sentinel;
+            sentinel.addEventListener('release', () => {
+              if (pdfWakeLockSentinel === sentinel) pdfWakeLockSentinel = null;
+            });
+          } catch {
+            pdfWakeLockSentinel = null;
+          } finally {
+            pdfWakeLockInFlight = false;
+          }
+        }
+        async function releasePdfWakeLock() {
+          const s = pdfWakeLockSentinel;
+          pdfWakeLockSentinel = null;
+          if (!s || s.released) return;
+          try { await s.release(); } catch {}
+        }
+
         function cleanupPdfRuntime() {
           pdfLoadToken++;
           if (pdfControlsTimer) { clearTimeout(pdfControlsTimer); pdfControlsTimer = null; }
@@ -701,6 +732,7 @@
             try { pdfDocInstance.destroy(); } catch {}
             pdfDocInstance = null;
           }
+          releasePdfWakeLock();
         }
 
         function updatePdfOverlayDom() {
@@ -2099,6 +2131,7 @@
               controlsVisible: true,
             };
             renderModals();
+            requestPdfWakeLock();
             loadPdfDocumentForModal(btn.dataset.url);
           } else if (act === 'pdf-zoom' && state.pdfModal) {
             const nextZoom = Math.max(60, Math.min(200, state.pdfModal.zoom + Number(btn.dataset.d)));
@@ -2443,6 +2476,11 @@
             if (state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
             else if (state.pdfModal.renderMode === 'iframe') applyPdfIframeScale();
           }, 160);
+        });
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && state.pdfModal) {
+            requestPdfWakeLock();
+          }
         });
         window.addEventListener('keydown', (e) => {
           if (!state.pdfModal) return;
