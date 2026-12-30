@@ -117,6 +117,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const pdfDocRef = useRef<PdfDocumentProxy | null>(null);
   const renderTaskRef = useRef<PdfRenderTask | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+  const pageBadgeTimerRef = useRef<number | null>(null);
   const resizeTimerRef = useRef<number | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
@@ -134,6 +135,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     height: 0,
   });
   const [tapFeedback, setTapFeedback] = useState<'prev' | 'next' | null>(null);
+  const [pageBadgeVisible, setPageBadgeVisible] = useState(false);
 
   const safeUrl = isSafeHttpUrl(url) ? url : '';
   const { embedUrl, directUrl, isDrive } = formatPdfEmbedUrl(safeUrl);
@@ -161,10 +163,16 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     });
   }, []);
 
-  // Measure synchronously on mount and whenever bars are shown/hidden (no ResizeObserver feedback loop)
+  // Measure synchronously on mount and whenever bars are shown/hidden (plus one rAF for settled flex layout)
   useLayoutEffect(() => {
     measureStage();
-  }, [measureStage, barsHidden]);
+    const raf = window.requestAnimationFrame(measureStage);
+    if (zoom <= 100 && stageRef.current) {
+      stageRef.current.scrollTop = 0;
+      stageRef.current.scrollLeft = 0;
+    }
+    return () => window.cancelAnimationFrame(raf);
+  }, [measureStage, barsHidden, zoom]);
 
   // Debounced window resize & orientation change listener only
   useEffect(() => {
@@ -187,6 +195,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     flashTimerRef.current = window.setTimeout(() => {
       setTapFeedback(null);
     }, 240);
+
+    if (pageBadgeTimerRef.current) window.clearTimeout(pageBadgeTimerRef.current);
+    setPageBadgeVisible(true);
+    pageBadgeTimerRef.current = window.setTimeout(() => {
+      setPageBadgeVisible(false);
+    }, 1500);
   }, []);
 
   const canGoPrev = currentPage > 1;
@@ -288,6 +302,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   useEffect(() => {
     return () => {
       if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+      if (pageBadgeTimerRef.current) window.clearTimeout(pageBadgeTimerRef.current);
       if (resizeTimerRef.current) window.clearTimeout(resizeTimerRef.current);
       if (pdfDocRef.current) {
         try {
@@ -440,7 +455,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
   const scale = zoom / 100;
   const isScaledIframe = zoom !== 100 && stageSize.width > 0 && stageSize.height > 0;
-  const showPageIndicator = numPages > 1;
+  const isMultiPage = numPages > 1;
   const showEdgeZones = safeUrl && renderMode !== 'loading' && (numPages > 1 || (!isDrive && renderMode === 'iframe'));
 
   return (
@@ -450,6 +465,42 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       aria-modal="true"
       aria-label={`Lecteur PDF : ${title}`}
     >
+      {/* Thin outer marginal strip when bars are hidden (NEVER overlaps sheet music staves) */}
+      {barsHidden && (
+        <div
+          key="pdf-mini-bar"
+          className="h-9 px-3 bg-[#0a0a0b] border-b border-white/10 flex items-center justify-between gap-2 shrink-0 pt-safe z-30"
+        >
+          <button
+            type="button"
+            onClick={() => setBarsHidden(false)}
+            aria-label="Afficher les barres"
+            title="Afficher les barres"
+            className="h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-[11px] font-semibold text-neutral-300 opacity-65 hover:opacity-100 hover:text-[#facc15]"
+          >
+            <Eye className="w-3.5 h-3.5 shrink-0" />
+            <span>Barres</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            {isMultiPage && (
+              <span className="font-mono-num text-[11px] text-neutral-400 opacity-75 whitespace-nowrap">
+                Page {currentPage} / {numPages}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer la partition"
+              title="Fermer"
+              className="h-7 w-7 rounded-md inline-flex items-center justify-center text-neutral-300 opacity-65 hover:opacity-100 hover:text-[#facc15]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Toolbar (hidden cleanly when barsHidden is true) */}
       {!barsHidden && (
         <div
@@ -462,7 +513,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 <span className="font-mono-num font-bold text-[#facc15]">#{numero}</span>
               )}
               <span className="truncate">{pupitreLabel}</span>
-              {showPageIndicator && (
+              {isMultiPage && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-num text-neutral-200 font-semibold whitespace-nowrap">
@@ -552,16 +603,24 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         </div>
       )}
 
-      {/* Stable Centered PDF Stage (no animated width/height/transform transitions, no ResizeObserver loop) */}
+      {/* Stable Centered PDF Stage (fits 100% height+width at zoom=100, always centered, smooth scroll >100%) */}
       <div
         key="pdf-stage"
         ref={stageRef}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className="relative flex-1 w-full min-h-0 bg-neutral-900 overflow-auto p-0 m-0"
+        className={`relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${
+          zoom <= 100 ? 'overflow-hidden flex items-center justify-center' : 'overflow-auto'
+        }`}
       >
-        <div className="min-w-full min-h-full flex">
+        <div
+          className={
+            zoom <= 100
+              ? 'w-full h-full flex items-center justify-center p-1 box-border'
+              : 'min-w-full min-h-full flex p-1 box-border'
+          }
+        >
           {!safeUrl ? (
             <div className="m-auto p-6 text-center">
               <p className="font-display text-2xl font-bold text-white">
@@ -579,7 +638,9 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           ) : renderMode === 'canvas' ? (
             <canvas
               ref={canvasRef}
-              className="block m-auto bg-white shrink-0 shadow-lg"
+              className={`block m-auto bg-white shrink-0 shadow-lg ${
+                zoom <= 100 ? 'max-w-full max-h-full' : ''
+              }`}
             />
           ) : (
             <div
@@ -628,7 +689,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               aria-label="Page précédente"
               className="fixed left-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none focus:outline-none disabled:pointer-events-none active:bg-white/10"
               style={{
-                top: barsHidden ? 0 : '56px',
+                top: barsHidden ? '36px' : '56px',
                 bottom: barsHidden ? 0 : '58px',
                 touchAction: 'manipulation',
               }}
@@ -641,7 +702,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               aria-label="Page suivante"
               className="fixed right-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none focus:outline-none disabled:pointer-events-none active:bg-white/10"
               style={{
-                top: barsHidden ? 0 : '56px',
+                top: barsHidden ? '36px' : '56px',
                 bottom: barsHidden ? 0 : '58px',
                 touchAction: 'manipulation',
               }}
@@ -665,35 +726,10 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           </div>
         )}
 
-        {/* Discreet floating page indicator when multiple pages exist */}
-        {showPageIndicator && barsHidden && (
-          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-[#0a0a0b]/85 text-[#facc15] border border-[#facc15]/35 font-mono-num text-xs font-bold shadow-lg pointer-events-none pb-safe">
+        {/* Transient page badge shown briefly ONLY on page change when multiple pages exist */}
+        {isMultiPage && pageBadgeVisible && (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-[#0a0a0b]/85 text-[#facc15] border border-[#facc15]/35 font-mono-num text-xs font-bold shadow-lg pointer-events-none pb-safe">
             Page {currentPage} / {numPages}
-          </div>
-        )}
-
-        {/* Discreet floating controls when bars are hidden */}
-        {barsHidden && (
-          <div className="fixed top-3 right-3 z-40 flex items-center gap-1.5 pt-safe">
-            <button
-              type="button"
-              onClick={() => setBarsHidden(false)}
-              aria-label="Afficher les barres"
-              title="Afficher les barres"
-              className="min-h-[42px] px-3 rounded-full bg-[#0a0a0b]/85 text-[#facc15] border border-[#facc15]/40 shadow-xl inline-flex items-center gap-1.5 text-xs font-bold hover:bg-[#facc15] hover:text-[#0a0a0b]"
-            >
-              <Eye className="w-4 h-4 shrink-0" />
-              <span>Afficher</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fermer la partition"
-              title="Fermer"
-              className="min-h-[42px] min-w-[42px] rounded-full bg-[#0a0a0b]/85 text-white border border-white/25 shadow-xl flex items-center justify-center hover:bg-[#facc15] hover:text-[#0a0a0b]"
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
         )}
       </div>
@@ -726,7 +762,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             </button>
           </div>
 
-          {showPageIndicator ? (
+          {isMultiPage ? (
             <div className="flex items-center gap-1">
               <button
                 type="button"

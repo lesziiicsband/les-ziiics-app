@@ -724,7 +724,7 @@
             if (!ctx) return;
 
             const baseViewport = page.getViewport({ scale: 1 });
-            const fitScale = Math.min(Math.max(10, w - 2) / baseViewport.width, Math.max(10, h - 2) / baseViewport.height);
+            const fitScale = Math.min(Math.max(10, w - 6) / baseViewport.width, Math.max(10, h - 6) / baseViewport.height);
             const appliedScale = fitScale * ((Number(pm.zoom) || 100) / 100);
             const dpr = Math.min(window.devicePixelRatio || 1, 3);
             const cssViewport = page.getViewport({ scale: appliedScale });
@@ -1711,19 +1711,29 @@
               ? embedUrl
               : `${embedUrl}#page=${pm.page || 1}&view=Fit&toolbar=0&navpanes=0`;
             const cached = state.cachedUrls.has(directUrl) || state.cachedUrls.has(safeUrl);
-            const showMultiPage = pm.numPages > 1;
+            const isMultiPage = pm.numPages > 1;
             const pageLabel = pm.numPages > 0 ? `Page ${pm.page} / ${pm.numPages}` : `Page ${pm.page}`;
             const canPrev = pm.page > 1;
             const canNext = pm.numPages > 0 ? pm.page < pm.numPages : (!isDrive && pm.renderMode === 'iframe');
             const showEdgeZones = safeUrl && pm.renderMode !== 'loading' && (pm.numPages > 1 || (!isDrive && pm.renderMode === 'iframe'));
             const barsHidden = Boolean(pm.fs);
+            const fitZoom = (Number(pm.zoom) || 100) <= 100;
             root.innerHTML = `<div id="pdf-fs-root" class="fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none" role="dialog" aria-modal="true" aria-label="Lecteur PDF : ${esc(pm.title)}">
-              ${!barsHidden ? `<div class="flex items-center justify-between gap-2 px-3 sm:px-4 min-h-[56px] border-b border-neutral-800 bg-[#0a0a0b] shrink-0 pt-safe z-30">
+              ${barsHidden ? `<div class="h-9 px-3 bg-[#0a0a0b] border-b border-white/10 flex items-center justify-between gap-2 shrink-0 pt-safe z-30">
+                <button type="button" data-action="pdf-toggle-bars" aria-label="Afficher les barres" title="Afficher les barres" class="h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-[11px] font-semibold text-neutral-300 opacity-65 hover:opacity-100 hover:text-[#facc15]">
+                  <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+                  <span>Barres</span>
+                </button>
+                <div class="flex items-center gap-2">
+                  ${isMultiPage ? `<span data-pdf-page-label class="font-mono-num text-[11px] text-neutral-400 opacity-75 whitespace-nowrap">${esc(pageLabel)}</span>` : ''}
+                  <button type="button" data-action="close-modal" aria-label="Fermer la partition" title="Fermer" class="h-7 w-7 rounded-md inline-flex items-center justify-center text-neutral-300 opacity-65 hover:opacity-100 hover:text-[#facc15]">✕</button>
+                </div>
+              </div>` : `<div class="flex items-center justify-between gap-2 px-3 sm:px-4 min-h-[56px] border-b border-neutral-800 bg-[#0a0a0b] shrink-0 pt-safe z-30">
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-2 text-xs text-neutral-400">
                     <b class="text-[#facc15] font-mono-num">#${pm.numero}</b>
                     <span class="truncate">${esc(pm.label)}</span>
-                    ${showMultiPage ? `<span>·</span><span data-pdf-page-label class="font-mono-num text-neutral-200 font-semibold whitespace-nowrap">${esc(pageLabel)}</span>` : ''}
+                    ${isMultiPage ? `<span>·</span><span data-pdf-page-label class="font-mono-num text-neutral-200 font-semibold whitespace-nowrap">${esc(pageLabel)}</span>` : ''}
                     ${cached ? `<span>·</span><span class="text-[#facc15] font-semibold">Hors-ligne</span>` : ''}
                   </div>
                   <div class="font-display text-xl font-bold leading-tight truncate">${esc(pm.title)}</div>
@@ -1738,32 +1748,22 @@
                   </button>
                   <button data-action="close-modal" aria-label="Fermer la partition" class="min-h-[42px] min-w-[42px] rounded-xl bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] ml-0.5">✕</button>
                 </div>
-              </div>` : ''}
-              <div id="pdf-stage" class="relative flex-1 w-full min-h-0 bg-neutral-900 overflow-auto p-0 m-0">
-                <div class="min-w-full min-h-full flex">
+              </div>`}
+              <div id="pdf-stage" class="relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${fitZoom ? 'overflow-hidden flex items-center justify-center' : 'overflow-auto'}">
+                <div class="${fitZoom ? 'w-full h-full flex items-center justify-center p-1 box-border' : 'min-w-full min-h-full flex p-1 box-border'}">
                   ${!safeUrl
                     ? `<div class="m-auto p-6 text-center"><p class="font-display text-2xl font-bold">URL de partition invalide</p><p class="mt-2 text-sm text-neutral-400">Vérifiez le lien PDF (https://) dans votre Google Sheet.</p></div>`
                     : pm.renderMode === 'loading'
                     ? `<div class="m-auto flex flex-col items-center gap-3 text-neutral-300"><div class="w-8 h-8 rounded-full border-2 border-[#facc15] border-t-transparent spin-anim"></div><span class="text-xs font-medium">Chargement de la partition…</span></div>`
                     : pm.renderMode === 'canvas'
-                    ? `<canvas id="pdf-canvas" class="block m-auto bg-white shrink-0 shadow-lg"></canvas>`
+                    ? `<canvas id="pdf-canvas" class="block m-auto bg-white shrink-0 shadow-lg ${fitZoom ? 'max-w-full max-h-full' : ''}"></canvas>`
                     : `<div id="pdf-iframe-spacer" class="m-auto relative shrink-0 w-full h-full"><iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="w-full h-full border-0 bg-white block" allow="autoplay"></iframe></div>`}
                 </div>
                 ${showEdgeZones ? `
-                  <button type="button" data-pdf-edge="prev" ${canPrev ? '' : 'disabled'} aria-label="Page précédente" class="fixed left-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:${barsHidden ? '0' : '56px'};bottom:${barsHidden ? '0' : '58px'};touch-action:manipulation;"></button>
-                  <button type="button" data-pdf-edge="next" ${canNext ? '' : 'disabled'} aria-label="Page suivante" class="fixed right-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:${barsHidden ? '0' : '56px'};bottom:${barsHidden ? '0' : '58px'};touch-action:manipulation;"></button>
+                  <button type="button" data-pdf-edge="prev" ${canPrev ? '' : 'disabled'} aria-label="Page précédente" class="fixed left-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:${barsHidden ? '36px' : '56px'};bottom:${barsHidden ? '0' : '58px'};touch-action:manipulation;"></button>
+                  <button type="button" data-pdf-edge="next" ${canNext ? '' : 'disabled'} aria-label="Page suivante" class="fixed right-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:${barsHidden ? '36px' : '56px'};bottom:${barsHidden ? '0' : '58px'};touch-action:manipulation;"></button>
                 ` : ''}
                 <div id="pdf-tap-flash" aria-hidden="true" class="hidden"></div>
-                ${showMultiPage && barsHidden ? `<div data-pdf-page-label class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-[#0a0a0b]/85 text-[#facc15] border border-[#facc15]/35 font-mono-num text-xs font-bold shadow-lg pointer-events-none pb-safe">${esc(pageLabel)}</div>` : ''}
-                ${barsHidden ? `
-                  <div class="fixed top-3 right-3 z-40 flex items-center gap-1.5 pt-safe">
-                    <button type="button" data-action="pdf-toggle-bars" aria-label="Afficher les barres" title="Afficher les barres" class="min-h-[42px] px-3 rounded-full bg-[#0a0a0b]/85 text-[#facc15] border border-[#facc15]/40 shadow-xl inline-flex items-center gap-1.5 text-xs font-bold hover:bg-[#facc15] hover:text-[#0a0a0b]">
-                      <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
-                      <span>Afficher</span>
-                    </button>
-                    <button type="button" data-action="close-modal" aria-label="Fermer la partition" title="Fermer" class="min-h-[42px] min-w-[42px] rounded-full bg-[#0a0a0b]/85 text-white border border-white/25 shadow-xl flex items-center justify-center hover:bg-[#facc15] hover:text-[#0a0a0b]">✕</button>
-                  </div>
-                ` : ''}
               </div>
               ${!barsHidden ? `<div class="sm:hidden flex items-center justify-between gap-1.5 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0 z-30">
                 <div class="flex items-center gap-1">
@@ -1771,7 +1771,7 @@
                   <span data-pdf-zoom-label class="font-mono-num text-xs font-bold text-[#facc15] w-11 text-center">${pm.zoom}%</span>
                   <button type="button" data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">+</button>
                 </div>
-                ${showMultiPage ? `
+                ${isMultiPage ? `
                   <div class="flex items-center gap-1">
                     <button type="button" data-action="pdf-prev" ${canPrev ? '' : 'disabled'} aria-label="Page précédente" class="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35">‹</button>
                     <span data-pdf-page-label class="font-mono-num text-xs font-bold text-neutral-200 px-1 whitespace-nowrap">${pm.page}/${pm.numPages}</span>
@@ -2011,10 +2011,31 @@
             renderModals();
             loadPdfDocumentForModal(btn.dataset.url);
           } else if (act === 'pdf-zoom' && state.pdfModal) {
-            state.pdfModal.zoom = Math.max(60, Math.min(200, state.pdfModal.zoom + Number(btn.dataset.d)));
+            const nextZoom = Math.max(60, Math.min(200, state.pdfModal.zoom + Number(btn.dataset.d)));
+            const crossedThreshold =
+              (state.pdfModal.zoom <= 100 && nextZoom > 100) ||
+              (state.pdfModal.zoom > 100 && nextZoom <= 100);
+            state.pdfModal.zoom = nextZoom;
             document.querySelectorAll('[data-pdf-zoom-label]').forEach((el) => {
               el.textContent = `${state.pdfModal.zoom}%`;
             });
+            const stage = document.getElementById('pdf-stage');
+            if (stage && crossedThreshold) {
+              const fitZoom = nextZoom <= 100;
+              stage.className = `relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${fitZoom ? 'overflow-hidden flex items-center justify-center' : 'overflow-auto'}`;
+              const inner = stage.firstElementChild;
+              if (inner) {
+                inner.className = fitZoom
+                  ? 'w-full h-full flex items-center justify-center p-1 box-border'
+                  : 'min-w-full min-h-full flex p-1 box-border';
+              }
+              const canvas = document.getElementById('pdf-canvas');
+              if (canvas) {
+                canvas.classList.toggle('max-w-full', fitZoom);
+                canvas.classList.toggle('max-h-full', fitZoom);
+              }
+              if (fitZoom) { stage.scrollTop = 0; stage.scrollLeft = 0; }
+            }
             if (state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
             else if (state.pdfModal.renderMode === 'iframe') applyPdfIframeScale();
           } else if (act === 'pdf-prev' && state.pdfModal) {
