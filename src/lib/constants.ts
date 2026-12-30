@@ -8,6 +8,16 @@ import type {
 export const APPS_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbzJs3TzXzWoCrZG2Ys9r5Fn6qeGXblwgjGaYUvuoNoecDxxtTK9Yl4rbBt-g7QsQ2LI4w/exec';
 
+/**
+ * Date et heure de la dernière mise à jour du code (heure française).
+ * Injectée automatiquement à chaque build/déploiement (ex. Vercel) via vite.config.ts -> define.__APP_LAST_UPDATED__.
+ * IMPORTANT : si vous utilisez ce code sans passer par un build Vite, mettez à jour manuellement la date de secours ci-dessous à chaque modification.
+ */
+export const APP_LAST_UPDATED: string =
+  typeof __APP_LAST_UPDATED__ !== 'undefined'
+    ? __APP_LAST_UPDATED__
+    : '30/12/2026 à 21:22';
+
 export const STORAGE_KEYS = {
   prefs: 'les_ziiics_prefs_v1',
   apiCache: 'les_ziiics_api_cache_v1',
@@ -19,6 +29,8 @@ export const STORAGE_KEYS = {
   setlists: 'les_ziiics_setlists_v1',
   pendingSync: 'les_ziiics_pending_sync_v1',
   offlineMeta: 'les_ziiics_offline_meta_v1',
+  notifications: 'les_ziiics_notifications_v1',
+  readNotifications: 'les_ziiics_read_notifications_v1',
 } as const;
 
 export const PARTITIONS_CACHE_NAME = 'les-ziiics-partitions-v1';
@@ -262,6 +274,25 @@ export function formatSyncTime(iso?: string): string {
     hour: '2-digit',
     minute: '2-digit',
   }).format(parsed);
+}
+
+export function formatNotificationDate(iso?: string): string {
+  if (!iso) return '';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  const dateFr = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(parsed);
+  const timeFr = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(parsed);
+  return `${dateFr} à ${timeFr}`;
 }
 
 export function isSafeHttpUrl(url?: string): boolean {

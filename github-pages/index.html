@@ -81,6 +81,10 @@
         const APPS_SCRIPT_URL =
           'https://script.google.com/macros/s/AKfycbzJs3TzXzWoCrZG2Ys9r5Fn6qeGXblwgjGaYUvuoNoecDxxtTK9Yl4rbBt-g7QsQ2LI4w/exec';
 
+        // Date et heure de la dernière mise à jour du code (heure française).
+        // IMPORTANT : ce fichier autonome n'utilise pas de build Vite ; pensez à mettre à jour cette constante à chaque modification.
+        const APP_LAST_UPDATED = '30/12/2026 à 21:22';
+
         const STORAGE_KEYS = {
           prefs: 'les_ziiics_prefs_v1',
           apiCache: 'les_ziiics_api_cache_v1',
@@ -92,6 +96,8 @@
           setlists: 'les_ziiics_setlists_v1',
           pendingSync: 'les_ziiics_pending_sync_v1',
           offlineMeta: 'les_ziiics_offline_meta_v1',
+          notifications: 'les_ziiics_notifications_v1',
+          readNotifications: 'les_ziiics_read_notifications_v1',
         };
 
         const PARTITIONS_CACHE_NAME = 'les-ziiics-partitions-v1';
@@ -247,6 +253,25 @@
             hour: '2-digit',
             minute: '2-digit',
           }).format(d);
+        };
+
+        const formatNotifDate = (iso) => {
+          if (!iso) return '';
+          const d = new Date(iso);
+          if (isNaN(d.getTime())) return String(iso);
+          const dateFr = new Intl.DateTimeFormat('fr-FR', {
+            timeZone: 'Europe/Paris',
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+          }).format(d);
+          const timeFr = new Intl.DateTimeFormat('fr-FR', {
+            timeZone: 'Europe/Paris',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          }).format(d);
+          return `${dateFr} à ${timeFr}`;
         };
 
         const formatTarif = (tarif) => {
@@ -500,6 +525,9 @@
           pieceOverrides: readJson(STORAGE_KEYS.pieceOverrides, {}),
           votesOverride: readJson(STORAGE_KEYS.votesOverride, {}),
           setlists: readJson(STORAGE_KEYS.setlists, {}),
+          notifications: Array.isArray(readJson(STORAGE_KEYS.notifications, [])) ? readJson(STORAGE_KEYS.notifications, []).slice(0, 100) : [],
+          readNotificationIds: new Set(Array.isArray(readJson(STORAGE_KEYS.readNotifications, [])) ? readJson(STORAGE_KEYS.readNotifications, []) : []),
+          notifOpen: false,
           pendingSync: readJson(STORAGE_KEYS.pendingSync, []),
           offlineMeta: readJson(STORAGE_KEYS.offlineMeta, { cachedCount: 0, failedCount: 0 }),
           cachedUrls: new Set(),
@@ -946,6 +974,32 @@
               };
               writeJson(STORAGE_KEYS.prefs, state.prefs);
             }
+            if (Array.isArray(json.notifications) && json.notifications.length) {
+              const byId = new Map();
+              for (const row of json.notifications) {
+                const rawCat = normalizeText(row.category || row.type || row.categorie || '');
+                const category = rawCat.includes('contrat')
+                  ? 'contrat'
+                  : rawCat.includes('part') || rawCat.includes('morceau') || rawCat.includes('pdf')
+                  ? 'partition'
+                  : rawCat.includes('setlist') || rawCat.includes('set')
+                  ? 'setlist'
+                  : '';
+                const title = String(row.title || row.titre || row.message || '').trim();
+                if (!category || !title) continue;
+                const createdAt = String(row.createdAt || row.date || row.timestamp || new Date().toISOString());
+                const id = String(row.id || row.ID || `remote-notif-${createdAt}-${Math.random().toString(36).slice(2, 6)}`);
+                const author = String(row.author || row.auteur || row.musicien || row.nom || '').trim();
+                if (!byId.has(id)) byId.set(id, { id, category, title, ...(author ? { author } : {}), createdAt });
+              }
+              for (const item of state.notifications) {
+                if (!byId.has(item.id)) byId.set(item.id, item);
+              }
+              state.notifications = Array.from(byId.values())
+                .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+                .slice(0, 100);
+              writeJson(STORAGE_KEYS.notifications, state.notifications);
+            }
             await flushQueue();
             if (!silent) showToast('Données synchronisées');
           } catch {
@@ -955,6 +1009,37 @@
             state.isSyncing = false;
             render();
           }
+        }
+
+        // -------------------------------------------------------------------
+        // NOTIFICATIONS
+        // -------------------------------------------------------------------
+        function setlistStructureKey(sets) {
+          return JSON.stringify((sets || []).map((s) => ({
+            name: s.name,
+            items: (s.items || []).map((it) => `${it.instanceId}:${it.numero}`),
+          })));
+        }
+
+        function pushNotification(category, title) {
+          const member = getActiveMember();
+          const author = member && member.Nom ? member.Nom : '';
+          const item = {
+            id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            category,
+            title,
+            ...(author ? { author } : {}),
+            createdAt: new Date().toISOString(),
+          };
+          state.notifications = [item, ...state.notifications].slice(0, 100);
+          writeJson(STORAGE_KEYS.notifications, state.notifications);
+          if (navigator.onLine) {
+            postBandAction('saveNotification', { ...item }).catch(() => {});
+          }
+        }
+
+        function getUnreadNotifCount() {
+          return state.notifications.filter((n) => !state.readNotificationIds.has(n.id)).length;
         }
 
         // -------------------------------------------------------------------
@@ -987,6 +1072,7 @@
             Heure_RDV: c.heureRdv, Plage_Horaire_Signee: c.plageHoraire, Lieu: c.lieu,
             Tenue: c.tenue, Tarif: c.tarif, Notes: c.notes || '', Statut: c.statut,
           };
+          pushNotification('contrat', `Nouveau contrat : ${c.titre || c.numero}`);
           const res = await postBandAction('contrat', payload);
           if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
           else {
@@ -1019,6 +1105,7 @@
             Heure_RDV: updated.heureRdv, Plage_Horaire_Signee: updated.plageHoraire, Lieu: updated.lieu,
             Tenue: updated.tenue, Tarif: updated.tarif, Notes: updated.notes || '', Statut: updated.statut,
           };
+          pushNotification('contrat', `Contrat mis à jour : ${updated.titre || updated.numero} (${updated.statut})`);
           const res = await postBandAction('updateContrat', payload);
           if (res.ok) showToast(customLabel ? `${customLabel} · Enregistré sur Google Sheet` : 'Enregistré sur Google Sheet', 'success');
           else {
@@ -1056,6 +1143,7 @@
           state.pieceModal = null;
           render();
           const payload = { Numero, Titre_Morceau, Style, pupitre, lienPdf };
+          pushNotification('partition', `${existing ? 'Partition modifiée' : 'Nouvelle partition'} : #${Numero} ${Titre_Morceau}${pupitre ? ` (${pupitre})` : ''}`);
           const res = await postBandAction('saveMorceau', payload);
           if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
           else {
@@ -1066,9 +1154,16 @@
         }
 
         function saveSetlist(contratId, sets) {
+          const prev = state.setlists[contratId];
+          const structureChanged = !prev || setlistStructureKey(prev.sets) !== setlistStructureKey(sets);
           const updated = { contratId, sets: sets.slice(0, MAX_SETS), updatedAt: new Date().toISOString() };
           state.setlists[contratId] = updated;
           writeJson(STORAGE_KEYS.setlists, state.setlists);
+          if (structureChanged) {
+            const c = getContrats().find((x) => x.id === contratId);
+            const target = c ? (c.titre || c.numero) : (contratId === FREE_SESSION_ID ? 'Session libre' : 'Setlist');
+            pushNotification('setlist', `${prev ? 'Setlist modifiée' : 'Nouvelle setlist'} : ${target}`);
+          }
           render();
           postBandAction('setlist', { ...updated }).then((res) => {
             if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
@@ -1739,6 +1834,52 @@
             </div>`;
             return;
           }
+          if (state.notifOpen) {
+            const sorted = [...state.notifications].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+            const unread = getUnreadNotifCount();
+            const catMeta = {
+              contrat: { label: 'Contrat', cls: 'bg-emerald-100 text-emerald-900 border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-800/80' },
+              partition: { label: 'Partition', cls: 'bg-blue-100 text-blue-900 border-blue-200 dark:bg-blue-950/70 dark:text-blue-200 dark:border-blue-800/80' },
+              setlist: { label: 'Setlist', cls: 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800/80' },
+            };
+            root.innerHTML = `<div data-action="close-modal" class="fixed inset-0 z-[55] bg-black/45 sm:bg-transparent">
+              <div onclick="event.stopPropagation()" role="dialog" aria-label="Centre de notifications" class="fixed inset-x-3 bottom-20 top-16 sm:inset-auto sm:right-6 sm:top-16 sm:w-[24rem] sm:max-h-[30rem] flex flex-col rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 shadow-2xl overflow-hidden">
+                <div class="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2 shrink-0">
+                  <div class="min-w-0">
+                    <h2 class="font-display text-lg font-bold leading-tight">Notifications</h2>
+                    <p class="text-[11px] text-neutral-500 dark:text-neutral-400">${unread > 0 ? `${unread} non lue${unread > 1 ? 's' : ''}` : 'Tout est lu'}</p>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" data-action="mark-all-read" ${unread === 0 ? 'disabled' : ''} class="min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold bg-neutral-100 dark:bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] disabled:opacity-40">Tout marquer comme lu</button>
+                    <button type="button" data-action="close-modal" aria-label="Fermer" class="min-h-[34px] min-w-[34px] rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 sm:hidden">✕</button>
+                  </div>
+                </div>
+                <div class="flex-1 overflow-y-auto divide-y divide-neutral-200 dark:divide-neutral-800">
+                  ${sorted.length === 0 ? `<div class="px-4 py-10 text-center text-sm text-neutral-500 dark:text-neutral-400">Aucune notification pour le moment.</div>` : sorted.map((n) => {
+                    const isRead = state.readNotificationIds.has(n.id);
+                    const cm = catMeta[n.category] || catMeta.contrat;
+                    return `<div class="px-4 py-3 ${isRead ? 'opacity-80' : 'bg-amber-50/70 dark:bg-[#facc15]/[0.07]'}">
+                      <div class="flex items-start gap-2.5">
+                        <span class="mt-1.5 w-2.5 h-2.5 rounded-full shrink-0 ${isRead ? 'bg-neutral-300 dark:bg-neutral-700 scale-75' : 'bg-rose-500'}"></span>
+                        <div class="min-w-0 flex-1">
+                          <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                            <span class="inline-flex px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase ${cm.cls}">${cm.label}</span>
+                            <span class="text-[11px] font-mono-num text-neutral-500 dark:text-neutral-400">${esc(formatNotifDate(n.createdAt))}</span>
+                          </div>
+                          <p class="text-sm leading-snug break-words ${isRead ? 'font-normal text-neutral-700 dark:text-neutral-300' : 'font-semibold'}">${esc(n.title)}</p>
+                          <div class="mt-1.5 flex items-center justify-between gap-2">
+                            <span class="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">${n.author ? `Par ${esc(n.author)}` : ''}</span>
+                            <button type="button" data-action="toggle-notif-read" data-id="${esc(n.id)}" class="shrink-0 text-[11px] font-bold px-2 py-1 rounded-md border ${isRead ? 'border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300' : 'border-rose-300 dark:border-rose-800 bg-white dark:bg-[#1a1a1f] text-rose-700 dark:text-rose-300'}">${isRead ? 'Marquer non lue' : 'Marquer comme lue'}</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>`;
+                  }).join('')}
+                </div>
+              </div>
+            </div>`;
+            return;
+          }
           root.innerHTML = '';
         }
 
@@ -1759,12 +1900,24 @@
               : renderProfil();
 
           document.getElementById('app').innerHTML = `
-            <header class="sticky top-0 z-30 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 bg-white/95 dark:bg-[#0a0a0b]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 pt-safe">
+            <header class="sticky top-0 z-30 min-h-[56px] py-1.5 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white/95 dark:bg-[#0a0a0b]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 pt-safe">
               <div class="flex items-center gap-2.5 min-w-0">
                 <img src="./logo.png" alt="Logo Les Ziiics" class="w-8 h-8 rounded-full object-contain shrink-0" />
-                <span class="font-display text-2xl font-extrabold tracking-tight whitespace-nowrap">Les Ziiics</span>
+                <div class="min-w-0 flex flex-col justify-center">
+                  <span class="font-display text-2xl font-extrabold tracking-tight leading-none whitespace-nowrap">Les Ziiics</span>
+                  <span class="mt-0.5 text-[10px] font-medium font-mono-num leading-none text-neutral-500 dark:text-neutral-400 whitespace-nowrap truncate">MàJ : ${esc(APP_LAST_UPDATED)}</span>
+                </div>
               </div>
-              <button data-action="refresh" aria-label="Synchroniser" class="min-h-[40px] min-w-[40px] rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800 ${state.isSyncing ? 'spin-anim text-[#facc15]' : ''}">↻</button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${(() => {
+                  const unread = getUnreadNotifCount();
+                  return `<button data-action="toggle-notifs" aria-label="Notifications" class="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800">
+                    <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                    ${unread > 0 ? `<span class="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold font-mono-num leading-none flex items-center justify-center ring-2 ring-white dark:ring-[#0a0a0b]">${unread > 99 ? '99+' : unread}</span>` : ''}
+                  </button>`;
+                })()}
+                <button data-action="refresh" aria-label="Synchroniser" class="min-h-[40px] min-w-[40px] rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800 ${state.isSyncing ? 'spin-anim text-[#facc15]' : ''}">↻</button>
+              </div>
             </header>
             ${!state.isOnline ? `<div class="bg-[#facc15] text-[#0a0a0b] px-4 py-2 text-xs font-bold text-center">Mode hors-ligne — Données en cache utilisées</div>` : ''}
             <div class="flex-1 flex min-w-0">
@@ -1951,13 +2104,25 @@
             state.deferredPrompt = null;
             render();
           } else if (act === 'open-ios-guide') { state.iosGuide = true; renderModals(); }
-          else if (act === 'close-modal') {
+          else if (act === 'toggle-notifs') { state.notifOpen = !state.notifOpen; renderModals(); }
+          else if (act === 'toggle-notif-read') {
+            const id = btn.dataset.id;
+            if (state.readNotificationIds.has(id)) state.readNotificationIds.delete(id);
+            else state.readNotificationIds.add(id);
+            writeJson(STORAGE_KEYS.readNotifications, Array.from(state.readNotificationIds).slice(-300));
+            render();
+          } else if (act === 'mark-all-read') {
+            state.notifications.forEach((n) => state.readNotificationIds.add(n.id));
+            writeJson(STORAGE_KEYS.readNotifications, Array.from(state.readNotificationIds).slice(-300));
+            render();
+          } else if (act === 'close-modal') {
             await exitNativeFullscreen();
             if (state.pdfModal) cleanupPdfRuntime();
             state.contratModal = null;
             state.pieceModal = null;
             state.pdfModal = null;
             state.iosGuide = false;
+            state.notifOpen = false;
             renderModals();
           }
         });

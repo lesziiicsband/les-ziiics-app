@@ -1,9 +1,11 @@
 import { APPS_SCRIPT_URL, normalizeContratStatut, normalizeText } from './constants';
 import type {
   ApiPayload,
+  AppNotification,
   Contrat,
   ContractSetlist,
   Membre,
+  NotificationCategory,
   RepertoirePiece,
   SetPart,
   VoteStatus,
@@ -194,6 +196,34 @@ function normalizeSetlist(row: RawRow, index: number): ContractSetlist | null {
   };
 }
 
+function normalizeNotification(row: RawRow, index: number): AppNotification | null {
+  const rawCat = normalizeText(pickString(row, ['category', 'type', 'categorie', 'Category', 'Type'], ''));
+  let category: NotificationCategory | null = null;
+  if (rawCat.includes('contrat')) category = 'contrat';
+  else if (rawCat.includes('part') || rawCat.includes('morceau') || rawCat.includes('pdf')) category = 'partition';
+  else if (rawCat.includes('setlist') || rawCat.includes('set')) category = 'setlist';
+  if (!category) return null;
+
+  const title = pickString(row, ['title', 'titre', 'message', 'Title', 'Titre'], '');
+  if (!title) return null;
+
+  const createdAt = pickString(
+    row,
+    ['createdAt', 'date', 'timestamp', 'Date', 'CreatedAt'],
+    new Date().toISOString()
+  );
+  const id = pickString(row, ['id', 'ID'], `remote-notif-${createdAt}-${index}`);
+  const author = pickString(row, ['author', 'auteur', 'musicien', 'nom', 'Author', 'Musicien'], '');
+
+  return {
+    id,
+    category,
+    title,
+    ...(author ? { author } : {}),
+    createdAt,
+  };
+}
+
 export async function fetchBandData(): Promise<ApiPayload> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
@@ -213,6 +243,9 @@ export async function fetchBandData(): Promise<ApiPayload> {
     const rawContrats = Array.isArray(json.contrats) ? (json.contrats as RawRow[]) : [];
     const rawRepertoire = Array.isArray(json.repertoire) ? (json.repertoire as RawRow[]) : [];
     const rawSetlists = Array.isArray(json.setlists) ? (json.setlists as RawRow[]) : [];
+    const rawNotifications = Array.isArray(json.notifications)
+      ? (json.notifications as RawRow[])
+      : [];
 
     return {
       membres: rawMembres.map(normalizeMembre),
@@ -221,6 +254,9 @@ export async function fetchBandData(): Promise<ApiPayload> {
       setlists: rawSetlists
         .map(normalizeSetlist)
         .filter((s): s is ContractSetlist => s !== null),
+      notifications: rawNotifications
+        .map(normalizeNotification)
+        .filter((n): n is AppNotification => n !== null),
       syncedAt: new Date().toISOString(),
     };
   } finally {

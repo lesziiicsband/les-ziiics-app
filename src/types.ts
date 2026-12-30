@@ -109,10 +109,21 @@ export interface PendingSyncAction {
   createdAt: string;
 }
 
+export type NotificationCategory = 'contrat' | 'partition' | 'setlist';
+
+export interface AppNotification {
+  id: string;
+  category: NotificationCategory;
+  title: string;
+  author?: string;
+  createdAt: string;
+}
+
 export interface ApiPayload {
   membres: Membre[];
   contrats: Contrat[];
   repertoire: RepertoirePiece[];
   setlists: ContractSetlist[];
+  notifications?: AppNotification[];
   syncedAt: string;
 }

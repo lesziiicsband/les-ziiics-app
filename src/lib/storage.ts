@@ -1,6 +1,7 @@
 import { DEFAULT_PREFERENCES, STORAGE_KEYS } from './constants';
 import type {
   ApiPayload,
+  AppNotification,
   Contrat,
   ContractSetlist,
   PendingSyncAction,
@@ -141,4 +142,24 @@ export function loadOfflineMeta(): OfflineMeta {
 
 export function saveOfflineMeta(meta: OfflineMeta): void {
   writeJson(STORAGE_KEYS.offlineMeta, meta);
+}
+
+const MAX_NOTIFICATIONS = 100;
+
+export function loadNotifications(): AppNotification[] {
+  const list = readJson<AppNotification[]>(STORAGE_KEYS.notifications, []);
+  return Array.isArray(list) ? list.slice(0, MAX_NOTIFICATIONS) : [];
+}
+
+export function saveNotifications(items: AppNotification[]): void {
+  writeJson(STORAGE_KEYS.notifications, items.slice(0, MAX_NOTIFICATIONS));
+}
+
+export function loadReadNotificationIds(): string[] {
+  const list = readJson<string[]>(STORAGE_KEYS.readNotifications, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveReadNotificationIds(ids: string[]): void {
+  writeJson(STORAGE_KEYS.readNotifications, Array.from(new Set(ids)).slice(-300));
 }

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
 import { fetchBandData, postBandAction } from './lib/api';
-import { formatPdfEmbedUrl, normalizeContratStatut } from './lib/constants';
+import { APP_LAST_UPDATED, formatPdfEmbedUrl, normalizeContratStatut } from './lib/constants';
 import {
   cachePdfUrl,
   clearAllCachedPdfs,
@@ -14,20 +14,24 @@ import {
   loadContratOverrides,
   loadLocalContrats,
   loadLocalPieces,
+  loadNotifications,
   loadOfflineMeta,
   loadPendingSync,
   loadPieceOverrides,
   loadPreferences,
+  loadReadNotificationIds,
   loadSetlists,
   loadVotesOverride,
   saveApiCache,
   saveContratOverrides,
   saveLocalContrats,
   saveLocalPieces,
+  saveNotifications,
   saveOfflineMeta,
   savePendingSync,
   savePieceOverrides,
   savePreferences,
+  saveReadNotificationIds,
   saveSetlists,
   saveVotesOverride,
   type OfflineMeta,
@@ -40,10 +44,13 @@ import { PartitionsView, type SaveMorceauInput } from './components/PartitionsVi
 import { SetlistsView } from './components/SetlistsView';
 import { ProfilView } from './components/ProfilView';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { NotificationsBell } from './components/NotificationsBell';
 import type {
   ApiPayload,
+  AppNotification,
   Contrat,
   ContractSetlist,
+  NotificationCategory,
   PendingSyncAction,
   RepertoirePiece,
   SetPart,
@@ -51,6 +58,15 @@ import type {
   UserPreferences,
   VoteStatus,
 } from './types';
+
+function setlistStructureKey(sets: SetPart[]): string {
+  return JSON.stringify(
+    sets.map((s) => ({
+      name: s.name,
+      items: s.items.map((it) => `${it.instanceId}:${it.numero}`),
+    }))
+  );
+}
 
 export default function App() {
   const isOnline = useOnlineStatus();
@@ -83,6 +99,10 @@ export default function App() {
     () => loadVotesOverride()
   );
   const [setlists, setSetlists] = useState<Record<string, ContractSetlist>>(() => loadSetlists());
+  const [notifications, setNotifications] = useState<AppNotification[]>(() => loadNotifications());
+  const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(
+    () => new Set(loadReadNotificationIds())
+  );
   const [pendingSync, setPendingSync] = useState<PendingSyncAction[]>(() => loadPendingSync());
   const [selectedSetlistContratId, setSelectedSetlistContratId] = useState<string>('');
 
@@ -99,6 +119,13 @@ export default function App() {
     variant: 'info' | 'success' | 'error';
   } | null>(null);
   const toastTimerRef = React.useRef<number | null>(null);
+  const activeMemberNameRef = React.useRef<string>('');
+  const setlistsRef = React.useRef<Record<string, ContractSetlist>>(setlists);
+  const contratsRef = React.useRef<Contrat[]>([]);
+
+  useEffect(() => {
+    setlistsRef.current = setlists;
+  }, [setlists]);
 
   const showToast = useCallback(
     (message: string, variant: 'info' | 'success' | 'error' = 'info') => {
@@ -190,6 +217,21 @@ export default function App() {
             }
             saveSetlists(next);
             return next;
+          });
+        }
+
+        // Merge remote notifications if provided by Google Apps Script
+        if (fresh.notifications && fresh.notifications.length > 0) {
+          setNotifications((prev) => {
+            const byId = new Map<string, AppNotification>();
+            for (const item of [...fresh.notifications!, ...prev]) {
+              if (!byId.has(item.id)) byId.set(item.id, item);
+            }
+            const merged = Array.from(byId.values())
+              .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+              .slice(0, 100);
+            saveNotifications(merged);
+            return merged;
           });
         }
 
@@ -285,6 +327,53 @@ export default function App() {
       ? prefs.overridePupitreSecondaire
       : activeMember?.Pupitre_Secondaire || '';
 
+  useEffect(() => {
+    activeMemberNameRef.current = activeMember?.Nom || '';
+  }, [activeMember]);
+
+  useEffect(() => {
+    contratsRef.current = allContrats;
+  }, [allContrats]);
+
+  const pushNotification = useCallback((category: NotificationCategory, title: string) => {
+    const author = activeMemberNameRef.current || undefined;
+    const item: AppNotification = {
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      category,
+      title,
+      ...(author ? { author } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    setNotifications((prev) => {
+      const next = [item, ...prev].slice(0, 100);
+      saveNotifications(next);
+      return next;
+    });
+    // Best-effort sync to Google Sheet if online (never blocks or alters existing sheet flows)
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      postBandAction('saveNotification', { ...item }).catch(() => {});
+    }
+  }, []);
+
+  const handleToggleNotificationRead = useCallback((id: string) => {
+    setReadNotificationIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      saveReadNotificationIds(Array.from(next));
+      return next;
+    });
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    setReadNotificationIds((prev) => {
+      const next = new Set(prev);
+      for (const n of notifications) next.add(n.id);
+      saveReadNotificationIds(Array.from(next));
+      return next;
+    });
+  }, [notifications]);
+
   // Handlers
   const handleVote = useCallback(
     async (contratId: string, memberId: string, status: VoteStatus) => {
@@ -337,6 +426,10 @@ export default function App() {
         Notes: newContrat.notes ?? '',
         Statut: newContrat.statut,
       };
+      pushNotification(
+        'contrat',
+        `Nouveau contrat : ${newContrat.titre || newContrat.numero}`
+      );
       const res = await postBandAction('contrat', apiPayload);
       if (res.ok) {
         showToast('Enregistré sur Google Sheet', 'success');
@@ -348,7 +441,7 @@ export default function App() {
         );
       }
     },
-    [showToast]
+    [pushNotification, showToast]
   );
 
   const handleUpdateContrat = useCallback(
@@ -401,6 +494,10 @@ export default function App() {
         Statut: updatedContrat.statut,
       };
 
+      pushNotification(
+        'contrat',
+        `Contrat mis à jour : ${updatedContrat.titre || updatedContrat.numero} (${updatedContrat.statut})`
+      );
       const res = await postBandAction('updateContrat', apiPayload);
       if (res.ok) {
         showToast(
@@ -417,7 +514,7 @@ export default function App() {
         );
       }
     },
-    [allContrats, showToast]
+    [allContrats, pushNotification, showToast]
   );
 
   const handleDeleteLocalContrat = useCallback(
@@ -505,6 +602,10 @@ export default function App() {
         pupitre,
         lienPdf,
       };
+      pushNotification(
+        'partition',
+        `${existing ? 'Partition modifiée' : 'Nouvelle partition'} : #${Numero} ${Titre_Morceau}${pupitre ? ` (${pupitre})` : ''}`
+      );
       const res = await postBandAction('saveMorceau', apiPayload);
       if (res.ok) {
         showToast('Enregistré sur Google Sheet', 'success');
@@ -516,7 +617,7 @@ export default function App() {
         );
       }
     },
-    [allRepertoire, showToast]
+    [allRepertoire, pushNotification, showToast]
   );
 
   const handleDeleteLocalPiece = useCallback(
@@ -531,29 +632,50 @@ export default function App() {
     [showToast]
   );
 
-  const handleUpdateSetlist = useCallback((contratId: string, sets: SetPart[]) => {
-    const updated: ContractSetlist = {
-      contratId,
-      sets,
-      updatedAt: new Date().toISOString(),
-    };
-    setSetlists((prev) => {
-      const next = { ...prev, [contratId]: updated };
-      saveSetlists(next);
-      return next;
-    });
-    postBandAction('setlist', { ...updated }).then((res) => {
-      if (res.ok) {
-        showToast('Enregistré sur Google Sheet', 'success');
-      } else {
-        setPendingSync(enqueuePendingSync({ type: 'setlist', payload: { ...updated } }));
-        showToast(
-          `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
-          'error'
+  const handleUpdateSetlist = useCallback(
+    (contratId: string, sets: SetPart[]) => {
+      const prevSetlist = setlistsRef.current[contratId];
+      const structureChanged =
+        !prevSetlist || setlistStructureKey(prevSetlist.sets) !== setlistStructureKey(sets);
+
+      const updated: ContractSetlist = {
+        contratId,
+        sets,
+        updatedAt: new Date().toISOString(),
+      };
+      setSetlists((prev) => {
+        const next = { ...prev, [contratId]: updated };
+        saveSetlists(next);
+        return next;
+      });
+
+      if (structureChanged) {
+        const matchedContrat = contratsRef.current.find((c) => c.id === contratId);
+        const targetLabel = matchedContrat
+          ? matchedContrat.titre || matchedContrat.numero
+          : contratId === '__session_libre__'
+          ? 'Session libre'
+          : 'Setlist';
+        pushNotification(
+          'setlist',
+          `${prevSetlist ? 'Setlist modifiée' : 'Nouvelle setlist'} : ${targetLabel}`
         );
       }
-    });
-  }, [showToast]);
+
+      postBandAction('setlist', { ...updated }).then((res) => {
+        if (res.ok) {
+          showToast('Enregistré sur Google Sheet', 'success');
+        } else {
+          setPendingSync(enqueuePendingSync({ type: 'setlist', payload: { ...updated } }));
+          showToast(
+            `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
+            'error'
+          );
+        }
+      });
+    },
+    [pushNotification, showToast]
+  );
 
   const handleCacheToggle = useCallback(
     async (url: string, currentlyCached: boolean) => {
@@ -626,20 +748,31 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#f6f6f2] dark:bg-[#0a0a0b] text-neutral-950 dark:text-[#f5f5f0]">
       {/* Compact Sticky Top Bar */}
-      <header className="sticky top-0 z-30 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 bg-white/95 dark:bg-[#0a0a0b]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 pt-safe">
+      <header className="sticky top-0 z-30 min-h-[56px] py-1.5 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white/95 dark:bg-[#0a0a0b]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 pt-safe">
         <div className="flex items-center gap-2.5 min-w-0">
           <img
             src="./logo.png"
             alt="Logo Les Ziiics"
             className="w-8 h-8 rounded-full object-contain shrink-0"
           />
-          <span className="font-display text-2xl font-extrabold tracking-tight text-neutral-950 dark:text-white whitespace-nowrap">
-            Les Ziiics
-          </span>
+          <div className="min-w-0 flex flex-col justify-center">
+            <span className="font-display text-2xl font-extrabold tracking-tight leading-none text-neutral-950 dark:text-white whitespace-nowrap">
+              Les Ziiics
+            </span>
+            <span className="mt-0.5 text-[10px] font-medium font-mono-num leading-none text-neutral-500 dark:text-neutral-400 whitespace-nowrap truncate">
+              MàJ : {APP_LAST_UPDATED}
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <PWAInstallButton variant="compact" />
+          <NotificationsBell
+            notifications={notifications}
+            readIds={readNotificationIds}
+            onToggleRead={handleToggleNotificationRead}
+            onMarkAllRead={handleMarkAllNotificationsRead}
+          />
           <button
             type="button"
             onClick={() => refreshData(false)}

@@ -5,7 +5,25 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const now = new Date();
+  const buildDateFr = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(now);
+  const buildTimeFr = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+  const appLastUpdated = `${buildDateFr} à ${buildTimeFr}`;
+
   return {
+    define: {
+      __APP_LAST_UPDATED__: JSON.stringify(appLastUpdated),
+    },
     plugins: [
       react(),
       tailwindcss(),
