@@ -11,18 +11,22 @@ import {
 } from 'lucide-react';
 import {
   ALL_PUPITRES,
+  PIECE_TYPES,
   findPartitionUrlForPupitre,
   formatPdfEmbedUrl,
+  getPieceTypeConfig,
+  normalizePieceType,
   normalizeText,
 } from '../lib/constants';
 import { PdfViewerModal } from './PdfViewerModal';
-import type { RepertoirePiece, RepertoireSort } from '../types';
+import type { PieceType, RepertoirePiece, RepertoireSort } from '../types';
 
 export interface SaveMorceauInput {
   existingPieceId?: string;
   Numero: number;
   Titre_Morceau: string;
   Style: string;
+  typeMorceau: PieceType;
   pupitre: string;
   lienPdf: string;
 }
@@ -40,6 +44,7 @@ interface PartitionsViewProps {
 }
 
 type FilterMode = 'principal' | 'secondaire' | 'tous';
+type TypeFilterMode = 'tous' | PieceType;
 
 export const PartitionsView: React.FC<PartitionsViewProps> = ({
   repertoire,
@@ -53,6 +58,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   onDeleteLocalPiece,
 }) => {
   const [filterMode, setFilterMode] = useState<FilterMode>('principal');
+  const [typeFilter, setTypeFilter] = useState<TypeFilterMode>('tous');
   const [search, setSearch] = useState('');
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingPiece, setEditingPiece] = useState<RepertoirePiece | null>(null);
@@ -68,6 +74,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   const [newNum, setNewNum] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newStyle, setNewStyle] = useState('');
+  const [newType, setNewType] = useState<PieceType>('standard');
   const [newPupitre, setNewPupitre] = useState(pupitrePrincipal || ALL_PUPITRES[0]);
   const [newPdfUrl, setNewPdfUrl] = useState('');
   const [formError, setFormError] = useState('');
@@ -77,9 +84,27 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
       ? pupitreSecondaire
       : pupitrePrincipal;
 
+  const typeCounts = useMemo(() => {
+    const counts: Record<TypeFilterMode, number> = {
+      tous: repertoire.length,
+      standard: 0,
+      a_limiter: 0,
+      nouveau: 0,
+      messe: 0,
+    };
+    for (const p of repertoire) {
+      const t = normalizePieceType(p.typeMorceau);
+      counts[t] += 1;
+    }
+    return counts;
+  }, [repertoire]);
+
   const sortedPieces = useMemo(() => {
     const q = normalizeText(search);
     const list = repertoire.filter((p) => {
+      if (typeFilter !== 'tous' && normalizePieceType(p.typeMorceau) !== typeFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         String(p.numero).includes(q) ||
@@ -93,7 +118,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
         ? a.titre.localeCompare(b.titre, 'fr')
         : a.numero - b.numero
     );
-  }, [repertoire, search, sortMode]);
+  }, [repertoire, search, sortMode, typeFilter]);
 
   const handleQuickCache = async (url: string, currentlyCached: boolean) => {
     setBusyUrl(url);
@@ -110,6 +135,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     setNewNum('');
     setNewTitle('');
     setNewStyle('');
+    setNewType('standard');
     const defaultPup = pupitrePrincipal || ALL_PUPITRES[0];
     setNewPupitre(defaultPup);
     setNewPdfUrl('');
@@ -122,6 +148,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     setNewNum(String(piece.numero));
     setNewTitle(piece.titre);
     setNewStyle(piece.style || '');
+    setNewType(normalizePieceType(piece.typeMorceau));
     const preferredPupitre =
       piece.partitions[pupitrePrincipal] !== undefined
         ? pupitrePrincipal
@@ -158,6 +185,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
       Numero: parsedNum,
       Titre_Morceau: newTitle.trim(),
       Style: newStyle.trim(),
+      typeMorceau: newType,
       pupitre: newPupitre,
       lienPdf: newPdfUrl.trim(),
     });
@@ -257,6 +285,53 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
         </label>
       </div>
 
+      {/* Compact Quick Filter Bar by Piece Type */}
+      <div
+        role="group"
+        aria-label="Filtrer par type de morceau"
+        className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1"
+      >
+        <button
+          type="button"
+          onClick={() => setTypeFilter('tous')}
+          className={`min-h-[34px] px-3 rounded-full text-xs font-semibold border transition whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+            typeFilter === 'tous'
+              ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
+              : 'bg-white dark:bg-[#121215] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
+          }`}
+        >
+          <span>Tous</span>
+          <span className="font-mono-num text-[11px] opacity-75">({typeCounts.tous})</span>
+        </button>
+
+        {PIECE_TYPES.map((t) => {
+          const isActive = typeFilter === t.value;
+          return (
+            <button
+              key={t.value}
+              type="button"
+              onClick={() => setTypeFilter(t.value)}
+              className={`min-h-[34px] px-3 rounded-full text-xs font-semibold border transition whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                isActive
+                  ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
+                  : 'bg-white dark:bg-[#121215] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${t.dotClass}`}
+              />
+              <span>{t.shortLabel}</span>
+              {typeCounts[t.value] > 0 && (
+                <span className="font-mono-num text-[11px] opacity-75">
+                  ({typeCounts[t.value]})
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Repertoire / Partitions List */}
       {sortedPieces.length === 0 ? (
         <div className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 sm:p-8">
@@ -265,13 +340,13 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
             <h2 className="font-display text-xl font-bold tracking-tight">
               {repertoire.length === 0
                 ? 'Aucune partition dans le répertoire'
-                : 'Aucun résultat pour cette recherche'}
+                : 'Aucun résultat pour ce filtre'}
             </h2>
           </div>
           <p className="mt-2.5 text-sm text-neutral-600 dark:text-neutral-400 max-w-xl">
             {repertoire.length === 0
               ? 'La feuille repertoire de votre Google Sheet est actuellement vide. Ajoutez vos morceaux et leurs liens PDF (ou Google Drive) dans le Sheet, ou ajoutez une fiche pour tester le lecteur intégré et le mode hors-ligne.'
-              : 'Essayez un autre mot-clé ou numéro de morceau.'}
+              : 'Essayez un autre type de morceau, mot-clé ou numéro.'}
           </p>
           {repertoire.length === 0 && (
             <button
@@ -304,21 +379,33 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
               matched && (cachedUrls.has(directUrl) || cachedUrls.has(matched.url))
             );
             const allEntries = Object.entries(piece.partitions).filter(([, u]) => Boolean(u));
+            const typeConfig = getPieceTypeConfig(piece.typeMorceau);
 
             return (
               <article
                 key={piece.id}
-                className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 flex flex-col justify-between gap-3"
+                className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${typeConfig.cardClass}`}
               >
                 <div className="flex items-start gap-3">
                   <div className="font-mono-num text-base font-bold bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] min-w-[44px] h-[44px] px-2 rounded-xl flex items-center justify-center shrink-0">
                     {String(piece.numero).padStart(2, '0')}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="font-display text-xl font-bold tracking-tight text-neutral-950 dark:text-white leading-tight truncate">
-                      {piece.titre}
-                    </h3>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <h3 className="font-display text-xl font-bold tracking-tight text-neutral-950 dark:text-white leading-tight truncate max-w-full">
+                        {piece.titre}
+                      </h3>
+                      {typeConfig.badgeLabel && (
+                        <span
+                          className={`text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${typeConfig.badgeClass}`}
+                        >
+                          {typeConfig.badgeLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${typeConfig.metaClass}`}
+                    >
                       {piece.style && <span>{piece.style}</span>}
                       {piece.annee && (
                         <>
@@ -356,7 +443,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                       onClick={() => openEditModal(piece)}
                       aria-label={`Modifier ${piece.titre}`}
                       title="Modifier"
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition"
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
@@ -365,7 +452,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                         type="button"
                         onClick={() => onDeleteLocalPiece(piece.id)}
                         aria-label="Supprimer ce morceau local"
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600 dark:hover:text-red-400 transition"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-600 dark:hover:text-red-400 transition"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -388,7 +475,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                             url,
                           })
                         }
-                        className="min-h-[36px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] transition"
+                        className="min-h-[36px] px-2.5 rounded-lg border border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] transition"
                       >
                         {label}
                       </button>
@@ -397,7 +484,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                 )}
 
                 {/* Primary Actions */}
-                <div className="flex items-center gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800/80">
+                <div className={`flex items-center gap-2 pt-2 border-t ${typeConfig.dividerClass}`}>
                   {matched ? (
                     <>
                       <button
@@ -423,8 +510,8 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                         }
                         className={`min-h-[44px] min-w-[44px] px-3 rounded-xl border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition shrink-0 ${
                           isCached
-                            ? 'border-[#eab308] text-[#ca8a04] dark:text-[#facc15] bg-[#facc15]/10'
-                            : 'border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:border-[#eab308]'
+                            ? 'border-[#eab308] text-[#ca8a04] dark:text-[#facc15] bg-[#facc15]/15'
+                            : 'border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-neutral-800 dark:text-neutral-300 hover:border-[#eab308]'
                         }`}
                       >
                         {isCached ? (
@@ -435,7 +522,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                       </button>
                     </>
                   ) : (
-                    <span className="text-xs text-neutral-500 dark:text-neutral-400 py-2">
+                    <span className={`text-xs py-2 ${typeConfig.metaClass}`}>
                       Aucun PDF renseigné pour {targetPupitre}
                     </span>
                   )}
@@ -455,7 +542,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
           <form
             onSubmit={handleSubmitMorceau}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 pb-8 sm:pb-6 shadow-2xl space-y-4"
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 pb-8 sm:pb-6 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -522,6 +609,35 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                 className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
               />
             </label>
+
+            <div>
+              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Type de morceau
+              </span>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                {PIECE_TYPES.map((t) => {
+                  const selected = newType === t.value;
+                  return (
+                    <button
+                      key={t.value}
+                      type="button"
+                      onClick={() => setNewType(t.value)}
+                      className={`min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-semibold flex items-center gap-2 transition ${
+                        selected
+                          ? t.selectedOptionClass
+                          : 'bg-neutral-50 dark:bg-[#1b1b1f] border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:border-neutral-400'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-3.5 h-3.5 rounded-full shrink-0 ${t.dotClass}`}
+                      />
+                      <span className="leading-tight">{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <label className="block">
               <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">

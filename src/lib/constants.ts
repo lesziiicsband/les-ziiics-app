@@ -1,5 +1,6 @@
 import type {
   ContratStatut,
+  PieceType,
   PupitreGroupConfig,
   PupitreGroupKey,
   UserPreferences,
@@ -511,3 +512,87 @@ export function buildGoogleCalendarUrl(contrat: {
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
+export interface PieceTypeConfig {
+  value: PieceType;
+  label: string;
+  shortLabel: string;
+  badgeLabel: string;
+  dotClass: string;
+  cardClass: string;
+  dividerClass: string;
+  badgeClass: string;
+  metaClass: string;
+  selectedOptionClass: string;
+}
+
+export const PIECE_TYPES: PieceTypeConfig[] = [
+  {
+    value: 'standard',
+    label: 'Morceau standard',
+    shortLabel: 'Standard',
+    badgeLabel: '',
+    dotClass: 'bg-white border border-neutral-400 dark:bg-neutral-700 dark:border-neutral-500',
+    cardClass: 'bg-white dark:bg-[#121215] border-neutral-200 dark:border-neutral-800',
+    dividerClass: 'border-neutral-100 dark:border-neutral-800/80',
+    badgeClass: '',
+    metaClass: 'text-neutral-500 dark:text-neutral-400',
+    selectedOptionClass:
+      'bg-neutral-100 border-neutral-900 text-neutral-950 dark:bg-neutral-800 dark:border-[#facc15] dark:text-white',
+  },
+  {
+    value: 'a_limiter',
+    label: 'À réduire / à limiter',
+    shortLabel: 'À limiter',
+    badgeLabel: 'À limiter',
+    dotClass: 'bg-[#FEF08A] border border-amber-400',
+    cardClass: 'bg-[#FEF9C3] dark:bg-amber-950/35 border-amber-300/80 dark:border-amber-700/60',
+    dividerClass: 'border-amber-200/90 dark:border-amber-800/60',
+    badgeClass:
+      'bg-amber-200/90 text-amber-950 border border-amber-300 dark:bg-amber-900/70 dark:text-amber-100 dark:border-amber-700/80',
+    metaClass: 'text-neutral-700 dark:text-amber-100/75',
+    selectedOptionClass:
+      'bg-[#FEF9C3] border-amber-500 text-amber-950 dark:bg-amber-950/60 dark:border-amber-400 dark:text-amber-100',
+  },
+  {
+    value: 'nouveau',
+    label: 'Nouveau morceau',
+    shortLabel: 'Nouveau',
+    badgeLabel: 'Nouveau',
+    dotClass: 'bg-[#FED7AA] border border-orange-400',
+    cardClass: 'bg-[#FFEDD5] dark:bg-orange-950/35 border-orange-300/80 dark:border-orange-700/60',
+    dividerClass: 'border-orange-200/90 dark:border-orange-800/60',
+    badgeClass:
+      'bg-orange-200/90 text-orange-950 border border-orange-300 dark:bg-orange-900/70 dark:text-orange-100 dark:border-orange-700/80',
+    metaClass: 'text-neutral-700 dark:text-orange-100/75',
+    selectedOptionClass:
+      'bg-[#FFEDD5] border-orange-500 text-orange-950 dark:bg-orange-950/60 dark:border-orange-400 dark:text-orange-100',
+  },
+  {
+    value: 'messe',
+    label: 'Messe / calme',
+    shortLabel: 'Messe / Calme',
+    badgeLabel: 'Messe / Calme',
+    dotClass: 'bg-[#BAE6FD] border border-sky-400',
+    cardClass: 'bg-[#E0F2FE] dark:bg-sky-950/35 border-sky-300/80 dark:border-sky-700/60',
+    dividerClass: 'border-sky-200/90 dark:border-sky-800/60',
+    badgeClass:
+      'bg-sky-200/90 text-sky-950 border border-sky-300 dark:bg-sky-900/70 dark:text-sky-100 dark:border-sky-700/80',
+    metaClass: 'text-neutral-700 dark:text-sky-100/75',
+    selectedOptionClass:
+      'bg-[#E0F2FE] border-sky-500 text-sky-950 dark:bg-sky-950/60 dark:border-sky-400 dark:text-sky-100',
+  },
+];
+
+export function normalizePieceType(raw?: unknown): PieceType {
+  const s = normalizeText(String(raw ?? ''));
+  if (!s) return 'standard';
+  if (s.includes('limit') || s.includes('reduir') || s.includes('jaune')) return 'a_limiter';
+  if (s.includes('nouveau') || s.includes('new') || s.includes('orange')) return 'nouveau';
+  if (s.includes('messe') || s.includes('calme') || s.includes('bleu')) return 'messe';
+  return 'standard';
+}
+
+export function getPieceTypeConfig(type?: PieceType): PieceTypeConfig {
+  const safe = normalizePieceType(type);
+  return PIECE_TYPES.find((t) => t.value === safe) ?? PIECE_TYPES[0];
+}

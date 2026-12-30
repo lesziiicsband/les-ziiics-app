@@ -5,6 +5,7 @@ import type {
   Contrat,
   ContractSetlist,
   PendingSyncAction,
+  PieceType,
   RepertoirePiece,
   UserPreferences,
   VoteStatus,
@@ -88,6 +89,7 @@ export interface PieceOverride {
   numero?: number;
   titre?: string;
   style?: string;
+  typeMorceau?: PieceType;
   partitions?: Record<string, string>;
 }
 

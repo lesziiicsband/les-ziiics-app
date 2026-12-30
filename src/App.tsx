@@ -1,7 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
 import { fetchBandData, postBandAction, postSetlistAction } from './lib/api';
-import { APP_LAST_UPDATED, formatPdfEmbedUrl, normalizeContratStatut } from './lib/constants';
+import {
+  APP_LAST_UPDATED,
+  formatPdfEmbedUrl,
+  getPieceTypeConfig,
+  normalizeContratStatut,
+  normalizePieceType,
+} from './lib/constants';
 import {
   getNotificationPermissionState,
   showNativeNotification,
@@ -373,6 +379,7 @@ export default function App() {
         numero: ov.numero ?? p.numero,
         titre: ov.titre ?? p.titre,
         style: ov.style !== undefined ? ov.style : p.style,
+        typeMorceau: ov.typeMorceau !== undefined ? ov.typeMorceau : p.typeMorceau,
         partitions: ov.partitions ? { ...p.partitions, ...ov.partitions } : p.partitions,
       };
     });
@@ -607,7 +614,10 @@ export default function App() {
 
   const handleSaveMorceau = useCallback(
     async (input: SaveMorceauInput) => {
-      const { existingPieceId, Numero, Titre_Morceau, Style, pupitre, lienPdf } = input;
+      const { existingPieceId, Numero, Titre_Morceau, Style, typeMorceau, pupitre, lienPdf } =
+        input;
+      const safeType = normalizePieceType(typeMorceau);
+      const typeLabel = getPieceTypeConfig(safeType).label;
       const existing = existingPieceId
         ? allRepertoire.find((p) => p.id === existingPieceId)
         : undefined;
@@ -633,6 +643,7 @@ export default function App() {
                     numero: Numero,
                     titre: Titre_Morceau,
                     style: Style,
+                    typeMorceau: safeType,
                     partitions: updatedPartitions,
                   }
                 : p
@@ -648,6 +659,7 @@ export default function App() {
                 numero: Numero,
                 titre: Titre_Morceau,
                 style: Style,
+                typeMorceau: safeType,
                 partitions: updatedPartitions,
               },
             };
@@ -661,6 +673,7 @@ export default function App() {
           numero: Numero,
           titre: Titre_Morceau,
           style: Style,
+          typeMorceau: safeType,
           partitions: updatedPartitions,
           source: 'local',
         };
@@ -675,6 +688,8 @@ export default function App() {
         Numero,
         Titre_Morceau,
         Style,
+        typeMorceau: safeType,
+        Type: typeLabel,
         pupitre,
         lienPdf,
       };

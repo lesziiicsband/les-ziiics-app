@@ -1,4 +1,9 @@
-import { APPS_SCRIPT_URL, normalizeContratStatut, normalizeText } from './constants';
+import {
+  APPS_SCRIPT_URL,
+  normalizeContratStatut,
+  normalizePieceType,
+  normalizeText,
+} from './constants';
 import type {
   ApiPayload,
   AppNotification,
@@ -163,6 +168,9 @@ function normalizePiece(row: RawRow, index: number): RepertoirePiece {
     duree: pickString(row, ['Duree', 'Durée', 'Temps'], ''),
     tonalite: pickString(row, ['Tonalite', 'Tonalité', 'Key', 'Ton'], ''),
     notes: pickString(row, ['Notes', 'Commentaire', 'Indication'], ''),
+    typeMorceau: normalizePieceType(
+      pickString(row, ['typeMorceau', 'Type_Morceau', 'Type', 'Categorie', 'Couleur'], '')
+    ),
     partitions,
     source: 'api',
   };

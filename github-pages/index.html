@@ -286,6 +286,69 @@
           if (clean) return clean;
           return statut === 'Annulé' ? DEFAULT_CANCELLED_TARIF : '';
         };
+
+        const PIECE_TYPES = [
+          {
+            value: 'standard',
+            label: 'Morceau standard',
+            shortLabel: 'Standard',
+            badgeLabel: '',
+            dotClass: 'bg-white border border-neutral-400 dark:bg-neutral-700 dark:border-neutral-500',
+            cardClass: 'bg-white dark:bg-[#121215] border-neutral-200 dark:border-neutral-800',
+            dividerClass: 'border-neutral-100 dark:border-neutral-800/80',
+            badgeClass: '',
+            metaClass: 'text-neutral-500 dark:text-neutral-400',
+            checkedClass: 'peer-checked:bg-neutral-100 peer-checked:border-neutral-900 peer-checked:text-neutral-950 dark:peer-checked:bg-neutral-800 dark:peer-checked:border-[#facc15] dark:peer-checked:text-white',
+          },
+          {
+            value: 'a_limiter',
+            label: 'À réduire / à limiter',
+            shortLabel: 'À limiter',
+            badgeLabel: 'À limiter',
+            dotClass: 'bg-[#FEF08A] border border-amber-400',
+            cardClass: 'bg-[#FEF9C3] dark:bg-amber-950/35 border-amber-300/80 dark:border-amber-700/60',
+            dividerClass: 'border-amber-200/90 dark:border-amber-800/60',
+            badgeClass: 'bg-amber-200/90 text-amber-950 border border-amber-300 dark:bg-amber-900/70 dark:text-amber-100 dark:border-amber-700/80',
+            metaClass: 'text-neutral-700 dark:text-amber-100/75',
+            checkedClass: 'peer-checked:bg-[#FEF9C3] peer-checked:border-amber-500 peer-checked:text-amber-950 dark:peer-checked:bg-amber-950/60 dark:peer-checked:border-amber-400 dark:peer-checked:text-amber-100',
+          },
+          {
+            value: 'nouveau',
+            label: 'Nouveau morceau',
+            shortLabel: 'Nouveau',
+            badgeLabel: 'Nouveau',
+            dotClass: 'bg-[#FED7AA] border border-orange-400',
+            cardClass: 'bg-[#FFEDD5] dark:bg-orange-950/35 border-orange-300/80 dark:border-orange-700/60',
+            dividerClass: 'border-orange-200/90 dark:border-orange-800/60',
+            badgeClass: 'bg-orange-200/90 text-orange-950 border border-orange-300 dark:bg-orange-900/70 dark:text-orange-100 dark:border-orange-700/80',
+            metaClass: 'text-neutral-700 dark:text-orange-100/75',
+            checkedClass: 'peer-checked:bg-[#FFEDD5] peer-checked:border-orange-500 peer-checked:text-orange-950 dark:peer-checked:bg-orange-950/60 dark:peer-checked:border-orange-400 dark:peer-checked:text-orange-100',
+          },
+          {
+            value: 'messe',
+            label: 'Messe / calme',
+            shortLabel: 'Messe / Calme',
+            badgeLabel: 'Messe / Calme',
+            dotClass: 'bg-[#BAE6FD] border border-sky-400',
+            cardClass: 'bg-[#E0F2FE] dark:bg-sky-950/35 border-sky-300/80 dark:border-sky-700/60',
+            dividerClass: 'border-sky-200/90 dark:border-sky-800/60',
+            badgeClass: 'bg-sky-200/90 text-sky-950 border border-sky-300 dark:bg-sky-900/70 dark:text-sky-100 dark:border-sky-700/80',
+            metaClass: 'text-neutral-700 dark:text-sky-100/75',
+            checkedClass: 'peer-checked:bg-[#E0F2FE] peer-checked:border-sky-500 peer-checked:text-sky-950 dark:peer-checked:bg-sky-950/60 dark:peer-checked:border-sky-400 dark:peer-checked:text-sky-100',
+          },
+        ];
+        const normalizePieceType = (raw) => {
+          const s = normalizeText(String(raw ?? ''));
+          if (!s) return 'standard';
+          if (s.includes('limit') || s.includes('reduir') || s.includes('jaune')) return 'a_limiter';
+          if (s.includes('nouveau') || s.includes('new') || s.includes('orange')) return 'nouveau';
+          if (s.includes('messe') || s.includes('calme') || s.includes('bleu')) return 'messe';
+          return 'standard';
+        };
+        const getPieceTypeConfig = (type) => {
+          const safe = normalizePieceType(type);
+          return PIECE_TYPES.find((t) => t.value === safe) || PIECE_TYPES[0];
+        };
         const pad2 = (n) => String(n).padStart(2, '0');
         const fmtGcalDateTime = (d) =>
           `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}T${pad2(d.getHours())}${pad2(d.getMinutes())}00`;
@@ -502,6 +565,7 @@
               titre,
               style: r.Style !== undefined && r.Style !== null ? String(r.Style).trim() : '',
               annee: r.Annee !== undefined && r.Annee !== null ? String(r.Annee).trim() : '',
+              typeMorceau: normalizePieceType(pickStr(r, ['typeMorceau', 'Type_Morceau', 'Type', 'Categorie', 'Couleur'], '')),
               partitions,
               source: 'api',
             };
@@ -719,6 +783,7 @@
           selectedContratId: '',
           showRosterVotes: false,
           partFilter: 'principal',
+          partTypeFilter: 'tous',
           partSearch: '',
           setlistContratId: '',
           activeSetIdx: 0,
@@ -1068,6 +1133,7 @@
               numero: ov.numero ?? p.numero,
               titre: ov.titre ?? p.titre,
               style: ov.style !== undefined ? ov.style : p.style,
+              typeMorceau: ov.typeMorceau !== undefined ? ov.typeMorceau : p.typeMorceau,
               partitions: ov.partitions ? { ...p.partitions, ...ov.partitions } : p.partitions,
             };
           });
@@ -1391,7 +1457,9 @@
         }
 
         async function doSaveMorceau(input) {
-          const { existingId, Numero, Titre_Morceau, Style, pupitre, lienPdf } = input;
+          const { existingId, Numero, Titre_Morceau, Style, typeMorceau, pupitre, lienPdf } = input;
+          const safeType = normalizePieceType(typeMorceau);
+          const typeLabel = getPieceTypeConfig(safeType).label;
           const existing = existingId ? getRepertoire().find((p) => p.id === existingId) : null;
           const partitions = existing ? { ...existing.partitions } : {};
           if (pupitre) {
@@ -1401,23 +1469,23 @@
           if (existing) {
             if (existing.source === 'local') {
               state.localPieces = state.localPieces.map((p) =>
-                p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, partitions } : p
+                p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, typeMorceau: safeType, partitions } : p
               );
               writeJson(STORAGE_KEYS.localPieces, state.localPieces);
             } else {
-              state.pieceOverrides[existing.id] = { numero: Numero, titre: Titre_Morceau, style: Style, partitions };
+              state.pieceOverrides[existing.id] = { numero: Numero, titre: Titre_Morceau, style: Style, typeMorceau: safeType, partitions };
               writeJson(STORAGE_KEYS.pieceOverrides, state.pieceOverrides);
             }
           } else {
             state.localPieces = [
               ...state.localPieces,
-              { id: `local-piece-${Date.now()}`, numero: Numero, titre: Titre_Morceau, style: Style, partitions, source: 'local' },
+              { id: `local-piece-${Date.now()}`, numero: Numero, titre: Titre_Morceau, style: Style, typeMorceau: safeType, partitions, source: 'local' },
             ];
             writeJson(STORAGE_KEYS.localPieces, state.localPieces);
           }
           state.pieceModal = null;
           render();
-          const payload = { Numero, Titre_Morceau, Style, pupitre, lienPdf };
+          const payload = { Numero, Titre_Morceau, Style, typeMorceau: safeType, Type: typeLabel, pupitre, lienPdf };
           pushNotification('partition', `${existing ? 'Partition modifiée' : 'Nouvelle partition'} : #${Numero} ${Titre_Morceau}${pupitre ? ` (${pupitre})` : ''}`);
           const res = await postBandAction('saveMorceau', payload);
           if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
@@ -1755,8 +1823,11 @@
           const pp = getPupitrePrincipal();
           const ps = getPupitreSecondaire();
           const targetPup = state.partFilter === 'secondaire' && ps ? ps : pp;
+          const typeCounts = { tous: rep.length, standard: 0, a_limiter: 0, nouveau: 0, messe: 0 };
+          rep.forEach((p) => { typeCounts[normalizePieceType(p.typeMorceau)] += 1; });
           const q = normalizeText(state.partSearch);
           const list = rep
+            .filter((p) => state.partTypeFilter === 'tous' || normalizePieceType(p.typeMorceau) === state.partTypeFilter)
             .filter((p) => !q || String(p.numero).includes(q) || normalizeText(p.titre).includes(q) || normalizeText(p.style || '').includes(q))
             .sort((a, b) => (state.prefs.repertoireSort === 'titre' ? a.titre.localeCompare(b.titre, 'fr') : a.numero - b.numero));
 
@@ -1767,34 +1838,38 @@
                   const m = state.partFilter === 'tous' ? (entries[0] ? { url: entries[0][1], label: entries[0][0] } : null) : findPartitionForPupitre(p.partitions, targetPup, state.partFilter === 'principal' ? ps : '');
                   const direct = m ? formatPdfUrl(m.url).directUrl : '';
                   const cached = m && (state.cachedUrls.has(direct) || state.cachedUrls.has(m.url));
-                  return `<article class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 flex flex-col gap-3">
+                  const tc = getPieceTypeConfig(p.typeMorceau);
+                  return `<article class="rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${tc.cardClass}">
                     <div class="flex items-start gap-3">
                       <div class="font-mono-num text-base font-bold bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] min-w-[44px] h-[44px] px-2 rounded-xl flex items-center justify-center shrink-0">${String(p.numero).padStart(2, '0')}</div>
                       <div class="min-w-0 flex-1">
-                        <h3 class="font-display text-xl font-bold leading-tight truncate">${esc(p.titre)}</h3>
-                        <div class="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">${[p.style, p.annee, p.source === 'local' ? 'Local' : ''].filter(Boolean).map(esc).join(' · ') || 'Répertoire'}</div>
+                        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <h3 class="font-display text-xl font-bold leading-tight truncate max-w-full">${esc(p.titre)}</h3>
+                          ${tc.badgeLabel ? `<span class="text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${tc.badgeClass}">${esc(tc.badgeLabel)}</span>` : ''}
+                        </div>
+                        <div class="mt-0.5 text-xs ${tc.metaClass}">${[p.style, p.annee, p.source === 'local' ? 'Local' : ''].filter(Boolean).map(esc).join(' · ') || 'Répertoire'}</div>
                       </div>
-                      <button data-action="open-edit-piece" data-id="${esc(p.id)}" class="min-h-[40px] min-w-[40px] rounded-lg text-neutral-500 hover:text-[#ca8a04] dark:hover:text-[#facc15]" title="Modifier">✎</button>
+                      <button data-action="open-edit-piece" data-id="${esc(p.id)}" class="min-h-[40px] min-w-[40px] rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0" title="Modifier">✎</button>
                     </div>
                     ${
                       state.partFilter === 'tous' && entries.length
                         ? `<div class="flex flex-wrap gap-1.5">${entries
-                            .map(([lbl, u]) => `<button data-action="open-pdf" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(lbl)}" data-url="${esc(u)}" class="min-h-[36px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-semibold">${esc(lbl)}</button>`)
+                            .map(([lbl, u]) => `<button data-action="open-pdf" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(lbl)}" data-url="${esc(u)}" class="min-h-[36px] px-2.5 rounded-lg border border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-xs font-semibold">${esc(lbl)}</button>`)
                             .join('')}</div>`
                         : ''
                     }
-                    <div class="flex items-center gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
+                    <div class="flex items-center gap-2 pt-2 border-t ${tc.dividerClass}">
                       ${
                         m
                           ? `<button data-action="open-pdf" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(m.label)}" data-url="${esc(m.url)}" class="flex-1 min-h-[44px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold truncate">Ouvrir · ${esc(m.label)}</button>
-                             <button data-action="toggle-cache" data-url="${esc(direct || m.url)}" data-cached="${cached ? '1' : '0'}" class="min-h-[44px] px-3 rounded-xl border text-xs font-bold ${cached ? 'border-[#eab308] text-[#ca8a04] dark:text-[#facc15]' : 'border-neutral-300 dark:border-neutral-700'}">${cached ? '✓' : '↓'}</button>`
-                          : `<span class="text-xs text-neutral-500 py-2">Aucun PDF renseigné pour ${esc(targetPup)}</span>`
+                             <button data-action="toggle-cache" data-url="${esc(direct || m.url)}" data-cached="${cached ? '1' : '0'}" class="min-h-[44px] px-3 rounded-xl border text-xs font-bold ${cached ? 'border-[#eab308] text-[#ca8a04] dark:text-[#facc15] bg-[#facc15]/15' : 'border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent'}">${cached ? '✓' : '↓'}</button>`
+                          : `<span class="text-xs ${tc.metaClass} py-2">Aucun PDF renseigné pour ${esc(targetPup)}</span>`
                       }
                     </div>
                   </article>`;
                 })
                 .join('')}</div>`
-            : `<div class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6"><p class="text-sm text-neutral-500">Aucun morceau trouvé.</p></div>`;
+            : `<div class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6"><p class="text-sm text-neutral-500">Aucun résultat pour ce filtre.</p></div>`;
 
           return `<div class="space-y-5">
             <div class="flex flex-wrap items-end justify-between gap-4">
@@ -1811,6 +1886,10 @@
                 <button data-action="part-filter" data-val="tous" class="min-h-[40px] px-3 rounded-lg text-xs font-bold ${state.partFilter === 'tous' ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : ''}">Tous</button>
               </div>
               <input id="part-search" type="search" value="${esc(state.partSearch)}" placeholder="Rechercher par numéro ou titre..." class="flex-1 min-h-[48px] px-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] text-sm focus:outline-none focus:border-[#eab308]" />
+            </div>
+            <div role="group" aria-label="Filtrer par type de morceau" class="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1 no-scrollbar">
+              <button data-action="part-type-filter" data-val="tous" class="min-h-[34px] px-3 rounded-full text-xs font-semibold border transition whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${state.partTypeFilter === 'tous' ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]' : 'bg-white dark:bg-[#121215] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800'}">Tous <span class="font-mono-num text-[11px] opacity-75">(${typeCounts.tous})</span></button>
+              ${PIECE_TYPES.map((t) => `<button data-action="part-type-filter" data-val="${t.value}" class="min-h-[34px] px-3 rounded-full text-xs font-semibold border transition whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${state.partTypeFilter === t.value ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]' : 'bg-white dark:bg-[#121215] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800'}"><span aria-hidden="true" class="w-2.5 h-2.5 rounded-full shrink-0 ${t.dotClass}"></span><span>${esc(t.shortLabel)}</span>${typeCounts[t.value] > 0 ? `<span class="font-mono-num text-[11px] opacity-75">(${typeCounts[t.value]})</span>` : ''}</button>`).join('')}
             </div>
             ${cards}
           </div>`;
@@ -2203,15 +2282,28 @@
           }
           if (state.pieceModal) {
             const pm = state.pieceModal;
-            const p = pm.piece || { id: '', numero: '', titre: '', style: '', partitions: {} };
+            const p = pm.piece || { id: '', numero: '', titre: '', style: '', typeMorceau: 'standard', partitions: {} };
+            const curType = normalizePieceType(p.typeMorceau);
             root.innerHTML = `<div data-action="close-modal" class="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
-              <form id="piece-form" data-id="${esc(p.id || '')}" onclick="event.stopPropagation()" class="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 space-y-3">
+              <form id="piece-form" data-id="${esc(p.id || '')}" onclick="event.stopPropagation()" class="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 space-y-3">
                 <div class="flex justify-between items-center"><h2 class="font-display text-2xl font-bold">${pm.mode === 'edit' ? 'Modifier le morceau' : 'Ajouter un morceau'}</h2><button type="button" data-action="close-modal" class="min-h-[44px] min-w-[44px]">✕</button></div>
                 <div class="grid grid-cols-3 gap-3">
                   <input type="number" name="Numero" min="1" value="${esc(p.numero)}" placeholder="N° *" required class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
                   <input name="Style" value="${esc(p.style || '')}" placeholder="Style" class="col-span-2 min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
                 </div>
                 <input name="Titre_Morceau" value="${esc(p.titre)}" placeholder="Titre du morceau *" required class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                <div>
+                  <span class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Type de morceau</span>
+                  <div class="mt-1.5 grid grid-cols-2 gap-2">
+                    ${PIECE_TYPES.map((t) => `<label class="cursor-pointer">
+                      <input type="radio" name="typeMorceau" value="${t.value}" class="sr-only peer" ${curType === t.value ? 'checked' : ''} />
+                      <span class="min-h-[44px] px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-semibold text-neutral-700 dark:text-neutral-300 flex items-center gap-2 transition ${t.checkedClass}">
+                        <span aria-hidden="true" class="w-3.5 h-3.5 rounded-full shrink-0 ${t.dotClass}"></span>
+                        <span class="leading-tight">${esc(t.label)}</span>
+                      </span>
+                    </label>`).join('')}
+                  </div>
+                </div>
                 <select id="piece-pupitre-select" name="pupitre" class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm">
                   ${ALL_PUPITRES.map((pup) => `<option value="${esc(pup)}" ${pm.pupitre === pup ? 'selected' : ''}>${esc(pup)}${pm.mode === 'edit' && p.partitions[pup] ? ' (PDF enregistré)' : ''}</option>`).join('')}
                 </select>
@@ -2363,6 +2455,7 @@
             render();
           } else if (act === 'go-setlist') { state.setlistContratId = btn.dataset.id; state.activeTab = 'setlists'; render(); }
           else if (act === 'part-filter') { state.partFilter = btn.dataset.val; render(); }
+          else if (act === 'part-type-filter') { state.partTypeFilter = btn.dataset.val; render(); }
           else if (act === 'open-create-piece') {
             state.pieceModal = { mode: 'create', pupitre: getPupitrePrincipal(), url: '' };
             renderModals();
@@ -2594,6 +2687,7 @@
               Numero: parseInt(String(fd.get('Numero') || ''), 10),
               Titre_Morceau: String(fd.get('Titre_Morceau') || '').trim(),
               Style: String(fd.get('Style') || '').trim(),
+              typeMorceau: String(fd.get('typeMorceau') || 'standard').trim(),
               pupitre: String(fd.get('pupitre') || '').trim(),
               lienPdf: String(fd.get('lienPdf') || '').trim(),
             });

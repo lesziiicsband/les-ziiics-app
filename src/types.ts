@@ -57,6 +57,8 @@ export interface Contrat {
   source: 'api' | 'local';
 }
 
+export type PieceType = 'standard' | 'a_limiter' | 'nouveau' | 'messe';
+
 export interface RepertoirePiece {
   id: string;
   numero: number;
@@ -66,6 +68,7 @@ export interface RepertoirePiece {
   duree?: string;
   tonalite?: string;
   notes?: string;
+  typeMorceau?: PieceType;
   /** Map from pupitre name/group (or 'all' / 'tous') to PDF URL */
   partitions: Record<string, string>;
   source: 'api' | 'local';
