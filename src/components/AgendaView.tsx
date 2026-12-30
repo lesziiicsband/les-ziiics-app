@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   CalendarDays,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Clock,
@@ -18,16 +19,19 @@ import {
 } from 'lucide-react';
 import {
   CONTRAT_STATUTS,
+  DEFAULT_CANCELLED_TARIF,
   PUPITRE_GROUPS,
   TOTAL_QUORUM_TARGET,
+  buildGoogleCalendarUrl,
   formatFrenchDate,
   formatTarif,
   getContratStatutConfig,
+  getEffectiveTarif,
   getMapsUrl,
   getPupitreGroupKey,
   parseDateTimestamp,
 } from '../lib/constants';
-import type { Contrat, ContratStatut, Membre, VoteStatus } from '../types';
+import type { Contrat, ContratStatut, Membre, PupitreGroupKey, VoteStatus } from '../types';
 
 export type ContratEditableFields = Omit<Contrat, 'id' | 'votes' | 'source'>;
 
@@ -56,6 +60,62 @@ const VOTE_LABELS: Record<VoteStatus, string> = {
 };
 
 type StatutFilter = 'Tous' | ContratStatut;
+
+const ORDERED_FILTER_STATUTS = [
+  ...CONTRAT_STATUTS.filter((s) => s.value === 'Confirmé'),
+  ...CONTRAT_STATUTS.filter((s) => s.value !== 'Confirmé'),
+];
+
+const InstrumentIcon: React.FC<{ groupKey: PupitreGroupKey; className?: string }> = ({
+  groupKey,
+  className = 'w-4 h-4 shrink-0',
+}) => {
+  switch (groupKey) {
+    case 'trompettes':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M2 12h13l5-4v8l-5-4" />
+          <path d="M6 12v3a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-3" />
+          <path d="M8.5 9v3M10.5 9v3M12.5 9v3" />
+        </svg>
+      );
+    case 'sax_altos':
+    case 'sax_tenor':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M5 4l3 1 3 11a3 3 0 0 0 6 0l1-5h3l-1.5 2" />
+          <path d="M10.5 9h1M11.2 11.5h1M11.9 14h1" />
+        </svg>
+      );
+    case 'trombone':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M2 10h14l4-3v6l-4-3" />
+          <path d="M4 10v4a1.5 1.5 0 0 0 1.5 1.5H19a1.5 1.5 0 0 0 0-3H7" />
+        </svg>
+      );
+    case 'batterie':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <ellipse cx="12" cy="11" rx="7" ry="2.5" />
+          <path d="M5 11v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6" />
+          <path d="M6 12l2.5 6M12 13.5v6M18 12l-2.5 6" />
+          <path d="M6 4l6 4M18 4l-6 4" />
+        </svg>
+      );
+    case 'souba':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <circle cx="11" cy="14" r="6" />
+          <circle cx="11" cy="14" r="3" />
+          <path d="M14 9l1-4h5l-2 4" />
+          <path d="M14 14h2" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+};
 
 function computeQuorum(membres: Membre[], votes: Record<string, VoteStatus>) {
   const byGroup = PUPITRE_GROUPS.map((group) => {
@@ -194,7 +254,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     setPlageHoraire(contrat.plageHoraire);
     setLieu(contrat.lieu);
     setTenue(contrat.tenue);
-    setTarif(contrat.tarif || '');
+    setTarif(getEffectiveTarif(contrat.tarif, contrat.statut));
     setStatut(contrat.statut);
     setNotes(contrat.notes || '');
     setFormError('');
@@ -222,7 +282,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
       plageHoraire: plageHoraire.trim() || 'À confirmer',
       lieu: lieu.trim(),
       tenue: tenue.trim() || 'Jaune & Noir',
-      tarif: tarif.trim(),
+      tarif: getEffectiveTarif(tarif, statut),
       statut,
       notes: notes.trim(),
     };
@@ -296,12 +356,33 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         </div>
       </div>
 
-      {/* Status Filter Bar */}
+      {/* Status Filter Bar (Confirmé placed first & selected by default) */}
       <div
         role="tablist"
         aria-label="Filtrer les contrats par statut"
         className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0"
       >
+        {ORDERED_FILTER_STATUTS.slice(0, 1).map((s) => {
+          const isActive = statutFilter === s.value;
+          const count = statutCounts[s.value];
+          return (
+            <button
+              key={s.value}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setStatutFilter(s.value)}
+              className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition ${
+                isActive
+                  ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
+                  : `${s.badgeClass} opacity-90 hover:opacity-100`
+              }`}
+            >
+              {s.label} ({count})
+            </button>
+          );
+        })}
+
         <button
           type="button"
           role="tab"
@@ -316,7 +397,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
           Tous ({contrats.length})
         </button>
 
-        {CONTRAT_STATUTS.map((s) => {
+        {ORDERED_FILTER_STATUTS.slice(1).map((s) => {
           const isActive = statutFilter === s.value;
           const count = statutCounts[s.value];
           return (
@@ -385,12 +466,21 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 const cq = computeQuorum(membres, c.votes);
                 const userVote = activeMember ? c.votes[activeMember.ID] : undefined;
                 const stCfg = getContratStatutConfig(c.statut);
+                const cardTarif = getEffectiveTarif(c.tarif, c.statut);
+                const gcalUrl = buildGoogleCalendarUrl(c);
                 return (
-                  <button
+                  <div
                     key={c.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setSelectedId(c.id)}
-                    className={`w-full text-left rounded-2xl p-4 border transition-colors ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedId(c.id);
+                      }
+                    }}
+                    className={`w-full text-left rounded-2xl p-4 border transition-colors cursor-pointer ${
                       isSelected
                         ? 'bg-[#0a0a0b] text-white border-[#facc15] dark:bg-[#1b1b1f]'
                         : 'bg-white dark:bg-[#121215] text-neutral-950 dark:text-white border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
@@ -425,27 +515,44 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                           }`}
                         >
                           {c.lieu || 'Lieu à confirmer'}
-                          {c.tarif ? ` · ${formatTarif(c.tarif)}` : ''}
+                          {cardTarif ? ` · ${formatTarif(cardTarif)}` : ''}
                           {c.source === 'local' ? ' · Local' : ''}
                         </p>
                       </div>
-                      <div className="text-right shrink-0">
-                        <div
-                          className={`font-mono-num text-xl font-bold leading-none ${
-                            isSelected ? 'text-[#facc15]' : 'text-neutral-950 dark:text-white'
-                          }`}
-                        >
-                          {cq.totalPresent}
-                          <span
-                            className={`text-sm font-medium ${
-                              isSelected ? 'text-neutral-400' : 'text-neutral-500'
+                      <div className="flex flex-col items-end shrink-0 gap-1.5">
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={gcalUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            title="Ajouter à Google Agenda"
+                            aria-label={`Ajouter ${c.titre} à Google Agenda`}
+                            className={`w-8 h-8 rounded-lg inline-flex items-center justify-center border transition ${
+                              isSelected
+                                ? 'border-neutral-700 text-neutral-300 hover:border-[#facc15] hover:text-[#facc15]'
+                                : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 hover:border-[#eab308] hover:text-[#ca8a04] dark:hover:text-[#facc15]'
                             }`}
                           >
-                            /{TOTAL_QUORUM_TARGET}
-                          </span>
+                            <CalendarPlus className="w-4 h-4 pointer-events-none" />
+                          </a>
+                          <div
+                            className={`font-mono-num text-xl font-bold leading-none ${
+                              isSelected ? 'text-[#facc15]' : 'text-neutral-950 dark:text-white'
+                            }`}
+                          >
+                            {cq.totalPresent}
+                            <span
+                              className={`text-sm font-medium ${
+                                isSelected ? 'text-neutral-400' : 'text-neutral-500'
+                              }`}
+                            >
+                              /{TOTAL_QUORUM_TARGET}
+                            </span>
+                          </div>
                         </div>
                         <div
-                          className={`mt-1.5 text-[11px] font-semibold ${
+                          className={`text-[11px] font-semibold ${
                             userVote === 'present'
                               ? isSelected
                                 ? 'text-[#facc15]'
@@ -467,7 +574,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                         </div>
                       </div>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -599,7 +706,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                   <div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400">Tarif</div>
                     <div className="mt-0.5 text-sm font-bold text-neutral-950 dark:text-white font-mono-num">
-                      {formatTarif(activeContrat.tarif)}
+                      {formatTarif(getEffectiveTarif(activeContrat.tarif, activeContrat.statut))}
                     </div>
                   </div>
                 </div>
@@ -744,9 +851,13 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
             <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
               {quorum.byGroup.map((group) => (
                 <div key={group.key}>
-                  <div className="flex items-baseline justify-between gap-2 text-sm">
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">
-                      {group.label}
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span className="inline-flex items-center gap-2 font-semibold text-neutral-900 dark:text-neutral-100">
+                      <InstrumentIcon
+                        groupKey={group.key}
+                        className="w-4 h-4 shrink-0 text-[#ca8a04] dark:text-[#facc15]"
+                      />
+                      <span>{group.label}</span>
                     </span>
                     <span className="font-mono-num text-xs font-bold text-neutral-700 dark:text-neutral-300">
                       {group.present}/{group.target}
@@ -887,7 +998,13 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 </span>
                 <select
                   value={statut}
-                  onChange={(e) => setStatut(e.target.value as ContratStatut)}
+                  onChange={(e) => {
+                    const nextStatut = e.target.value as ContratStatut;
+                    setStatut(nextStatut);
+                    if (nextStatut === 'Annulé' && !tarif.trim()) {
+                      setTarif(DEFAULT_CANCELLED_TARIF);
+                    }
+                  }}
                   className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-semibold text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
                 >
                   {CONTRAT_STATUTS.map((s) => (

@@ -390,6 +390,14 @@ export function normalizeContratStatut(raw?: unknown): ContratStatut {
   return 'Proposition';
 }
 
+export const DEFAULT_CANCELLED_TARIF = '800';
+
+export function getEffectiveTarif(tarif: string | undefined, statut: ContratStatut): string {
+  const clean = (tarif ?? '').trim();
+  if (clean) return clean;
+  return statut === 'Annulé' ? DEFAULT_CANCELLED_TARIF : '';
+}
+
 export function formatTarif(tarif?: string): string {
   const clean = (tarif ?? '').trim();
   if (!clean) return 'À définir';
@@ -403,3 +411,102 @@ export function formatTarif(tarif?: string): string {
   }
   return clean.includes('€') ? clean : `${clean} €`;
 }
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatGcalDateTime(d: Date): string {
+  return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}T${pad2(d.getHours())}${pad2(d.getMinutes())}00`;
+}
+
+function extractTimePairs(raw?: string): Array<{ h: number; m: number }> {
+  if (!raw) return [];
+  const matches = [...raw.matchAll(/(\d{1,2})\s*[hH:]\s*(\d{2})?/g)];
+  const times: Array<{ h: number; m: number }> = [];
+  for (const m of matches) {
+    const h = Number(m[1]);
+    const min = m[2] ? Number(m[2]) : 0;
+    if (h >= 0 && h <= 23 && min >= 0 && min <= 59) {
+      times.push({ h, m: min });
+    }
+  }
+  return times;
+}
+
+export function buildGoogleCalendarUrl(contrat: {
+  numero?: string;
+  titre?: string;
+  date?: string;
+  heureRdv?: string;
+  plageHoraire?: string;
+  lieu?: string;
+  tenue?: string;
+  tarif?: string;
+  statut: ContratStatut;
+  notes?: string;
+}): string {
+  const params = new URLSearchParams();
+  params.set('action', 'TEMPLATE');
+
+  const eventName = (contrat.titre || '').trim() || `Prestation ${contrat.numero || ''}`.trim();
+  params.set('text', eventName ? `Les Ziiics - ${eventName}` : 'Les Ziiics');
+
+  const ts = parseDateTimestamp(contrat.date);
+  if (ts !== Number.POSITIVE_INFINITY) {
+    const base = new Date(ts);
+    const rangeTimes = extractTimePairs(contrat.plageHoraire);
+    const rdvTimes = extractTimePairs(contrat.heureRdv);
+
+    let startH = 18;
+    let startM = 0;
+    let endH = 21;
+    let endM = 0;
+    let hasExplicitEnd = false;
+
+    if (rangeTimes.length >= 2) {
+      startH = rangeTimes[0].h;
+      startM = rangeTimes[0].m;
+      endH = rangeTimes[1].h;
+      endM = rangeTimes[1].m;
+      hasExplicitEnd = true;
+    } else if (rangeTimes.length === 1) {
+      startH = rangeTimes[0].h;
+      startM = rangeTimes[0].m;
+    } else if (rdvTimes.length >= 1) {
+      startH = rdvTimes[0].h;
+      startM = rdvTimes[0].m;
+    }
+
+    const startDate = new Date(base.getFullYear(), base.getMonth(), base.getDate(), startH, startM, 0);
+    const endDate = hasExplicitEnd
+      ? new Date(base.getFullYear(), base.getMonth(), base.getDate(), endH, endM, 0)
+      : new Date(startDate.getTime() + 2 * 60 * 60 * 1000);
+
+    if (hasExplicitEnd && endDate.getTime() <= startDate.getTime()) {
+      endDate.setDate(endDate.getDate() + 1);
+    }
+
+    params.set('dates', `${formatGcalDateTime(startDate)}/${formatGcalDateTime(endDate)}`);
+  }
+
+  if (contrat.lieu?.trim()) {
+    params.set('location', contrat.lieu.trim());
+  }
+
+  const detailsLines: string[] = [];
+  if (contrat.numero?.trim()) detailsLines.push(`Contrat #${contrat.numero.trim()} (${contrat.statut})`);
+  const effTarif = getEffectiveTarif(contrat.tarif, contrat.statut);
+  if (effTarif) detailsLines.push(`Tarif : ${formatTarif(effTarif)}`);
+  if (contrat.heureRdv?.trim()) detailsLines.push(`Heure de RDV : ${contrat.heureRdv.trim()}`);
+  if (contrat.plageHoraire?.trim()) detailsLines.push(`Plage horaire : ${contrat.plageHoraire.trim()}`);
+  if (contrat.tenue?.trim()) detailsLines.push(`Tenue : ${contrat.tenue.trim()}`);
+  if (contrat.notes?.trim()) detailsLines.push(`Notes : ${contrat.notes.trim()}`);
+
+  if (detailsLines.length > 0) {
+    params.set('details', detailsLines.join('\n'));
+  }
+
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
