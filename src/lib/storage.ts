@@ -35,7 +35,12 @@ export function loadPreferences(): UserPreferences {
     Number.isFinite(rawZoom) && rawZoom >= 75 && rawZoom <= 200
       ? Math.round(rawZoom)
       : DEFAULT_PREFERENCES.pdfZoom;
-  return { ...DEFAULT_PREFERENCES, ...saved, pdfZoom: safeZoom };
+  return {
+    ...DEFAULT_PREFERENCES,
+    ...saved,
+    pdfZoom: safeZoom,
+    notificationsEnabled: saved.notificationsEnabled === true,
+  };
 }
 
 export function savePreferences(prefs: UserPreferences): void {

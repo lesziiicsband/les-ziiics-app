@@ -144,6 +144,7 @@
           pdfZoom: 100,
           defaultTab: 'agenda',
           repertoireSort: 'numero',
+          notificationsEnabled: false,
         };
 
         // -------------------------------------------------------------------
@@ -1110,6 +1111,7 @@
                 .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
                 .slice(0, 100);
               writeJson(STORAGE_KEYS.notifications, state.notifications);
+              updateAppBadge(getUnreadNotifCount());
             }
             await flushQueue();
             if (!silent) showToast('Données synchronisées');
@@ -1132,6 +1134,56 @@
           })));
         }
 
+        function getNotifPermissionState() {
+          if (typeof window === 'undefined' || typeof Notification === 'undefined') return 'unsupported';
+          return Notification.permission;
+        }
+        function getTabForNotifCategory(category) {
+          if (category === 'partition') return 'partitions';
+          if (category === 'setlist') return 'setlists';
+          return 'agenda';
+        }
+        async function showNativeNotification(item) {
+          if (getNotifPermissionState() !== 'granted') return;
+          const tab = getTabForNotifCategory(item.category);
+          const options = {
+            body: item.title,
+            icon: './logo.png',
+            badge: './logo.png',
+            tag: item.id,
+            data: { tab, notificationId: item.id, url: `./?tab=${encodeURIComponent(tab)}` },
+          };
+          try {
+            if ('serviceWorker' in navigator) {
+              const reg = await navigator.serviceWorker.getRegistration();
+              if (reg && typeof reg.showNotification === 'function') {
+                await reg.showNotification('Les Ziiics', options);
+                return;
+              }
+            }
+          } catch {}
+          try {
+            const n = new Notification('Les Ziiics', options);
+            n.onclick = () => {
+              try { window.focus(); } catch {}
+              state.activeTab = tab;
+              state.stageMode = false;
+              render();
+              n.close();
+            };
+          } catch {}
+        }
+        function updateAppBadge(unreadCount) {
+          try {
+            const safe = Math.max(0, Math.floor(Number(unreadCount) || 0));
+            if (safe > 0 && typeof navigator.setAppBadge === 'function') {
+              Promise.resolve(navigator.setAppBadge(safe)).catch(() => {});
+            } else if (safe === 0 && typeof navigator.clearAppBadge === 'function') {
+              Promise.resolve(navigator.clearAppBadge()).catch(() => {});
+            }
+          } catch {}
+        }
+
         function pushNotification(category, title) {
           const member = getActiveMember();
           const author = member && member.Nom ? member.Nom : '';
@@ -1144,6 +1196,10 @@
           };
           state.notifications = [item, ...state.notifications].slice(0, 100);
           writeJson(STORAGE_KEYS.notifications, state.notifications);
+          updateAppBadge(getUnreadNotifCount());
+          if (state.prefs.notificationsEnabled === true && getNotifPermissionState() === 'granted') {
+            showNativeNotification(item);
+          }
           if (navigator.onLine) {
             postBandAction('saveNotification', { ...item }).catch(() => {});
           }
@@ -1795,6 +1851,37 @@
                     </label>
                   </div>
                 </section>
+                ${(() => {
+                  const perm = getNotifPermissionState();
+                  const isActive = state.prefs.notificationsEnabled === true && perm === 'granted';
+                  const statusLabel =
+                    perm === 'unsupported'
+                      ? 'Non prises en charge par ce navigateur'
+                      : perm === 'denied'
+                      ? 'Bloquées dans les réglages du téléphone'
+                      : isActive
+                      ? 'Activées'
+                      : 'Désactivées dans l’app';
+                  const dotCls = isActive ? 'bg-emerald-500' : perm === 'denied' ? 'bg-rose-500' : 'bg-neutral-400';
+                  const txtCls = isActive ? 'text-emerald-700 dark:text-emerald-400' : perm === 'denied' ? 'text-rose-700 dark:text-rose-400' : 'text-neutral-600 dark:text-neutral-400';
+                  return `<section class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
+                    <div class="flex items-start justify-between gap-4">
+                      <div class="min-w-0">
+                        <h2 class="font-display text-2xl font-bold">Notifications de l’application</h2>
+                        <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Affiche une alerte sur votre appareil lors de l’ajout ou modification d’un contrat, d’une partition ou d’une setlist.</p>
+                      </div>
+                      <button type="button" role="switch" aria-checked="${isActive ? 'true' : 'false'}" aria-label="Activer ou désactiver les notifications de l'application" data-action="toggle-native-notifs" ${perm === 'unsupported' ? 'disabled' : ''} class="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${isActive ? 'bg-[#facc15] border-[#eab308]' : 'bg-neutral-200 dark:bg-neutral-700 border-neutral-300 dark:border-neutral-600'}">
+                        <span class="inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${isActive ? 'translate-x-6' : 'translate-x-1'}"></span>
+                      </button>
+                    </div>
+                    <div class="flex items-center gap-2 text-xs font-semibold">
+                      <span class="inline-block w-2 h-2 rounded-full shrink-0 ${dotCls}"></span>
+                      <span class="${txtCls}">État : ${esc(statusLabel)}</span>
+                    </div>
+                    ${perm === 'denied' ? `<p class="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">Les notifications sont bloquées par votre navigateur ou votre téléphone. Réautorisez-les dans les paramètres du navigateur pour <b>Les Ziiics</b>.</p>` : ''}
+                    ${!isActive && perm !== 'denied' && perm !== 'unsupported' ? `<p class="text-[11px] text-neutral-500 dark:text-neutral-400">L’historique reste consultable dans la cloche de l’en-tête même si les bannières du téléphone sont désactivées.</p>` : ''}
+                  </section>`;
+                })()}
               </div>
               <div class="xl:col-span-5 space-y-6">
                 <section class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
@@ -2264,15 +2351,39 @@
             render();
           } else if (act === 'open-ios-guide') { state.iosGuide = true; renderModals(); }
           else if (act === 'toggle-notifs') { e.stopPropagation(); state.notifOpen = !state.notifOpen; renderModals(); }
+          else if (act === 'toggle-native-notifs') {
+            const perm = getNotifPermissionState();
+            if (perm === 'unsupported') return;
+            if (state.prefs.notificationsEnabled === true && perm === 'granted') {
+              updatePrefs({ notificationsEnabled: false });
+              return;
+            }
+            if (perm === 'granted') {
+              updatePrefs({ notificationsEnabled: true });
+              return;
+            }
+            if (perm === 'denied') {
+              updatePrefs({ notificationsEnabled: false });
+              return;
+            }
+            try {
+              const res = await Notification.requestPermission();
+              updatePrefs({ notificationsEnabled: res === 'granted' });
+            } catch {
+              updatePrefs({ notificationsEnabled: false });
+            }
+          }
           else if (act === 'toggle-notif-read') {
             const id = btn.dataset.id;
             if (state.readNotificationIds.has(id)) state.readNotificationIds.delete(id);
             else state.readNotificationIds.add(id);
             writeJson(STORAGE_KEYS.readNotifications, Array.from(state.readNotificationIds).slice(-300));
+            updateAppBadge(getUnreadNotifCount());
             render();
           } else if (act === 'mark-all-read') {
             state.notifications.forEach((n) => state.readNotificationIds.add(n.id));
             writeJson(STORAGE_KEYS.readNotifications, Array.from(state.readNotificationIds).slice(-300));
+            updateAppBadge(0);
             render();
           } else if (act === 'close-modal') {
             await exitNativeFullscreen();
@@ -2493,11 +2604,28 @@
         });
 
         // Boot
+        try {
+          const tabParam = new URLSearchParams(window.location.search).get('tab');
+          if (tabParam === 'agenda' || tabParam === 'partitions' || tabParam === 'setlists' || tabParam === 'profil') {
+            state.activeTab = tabParam;
+          }
+        } catch {}
         applyThemeAndScale();
         if ('serviceWorker' in navigator) {
           window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(() => {}));
+          navigator.serviceWorker.addEventListener('message', (event) => {
+            if (event.data && event.data.type === 'NOTIFICATION_CLICK') {
+              const t = event.data.tab;
+              if (t === 'agenda' || t === 'partitions' || t === 'setlists' || t === 'profil') {
+                state.activeTab = t;
+                state.stageMode = false;
+                render();
+              }
+            }
+          });
         }
         getCachedPdfSet().then((set) => { state.cachedUrls = set; render(); });
+        updateAppBadge(getUnreadNotifCount());
         render();
         refreshData(true);
       })();

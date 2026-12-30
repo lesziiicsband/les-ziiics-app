@@ -108,6 +108,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   pdfZoom: 100,
   defaultTab: 'agenda',
   repertoireSort: 'numero',
+  notificationsEnabled: false,
 };
 
 export function normalizeText(value: string): string {

@@ -1,5 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
+  BellOff,
   CloudDownload,
   Monitor,
   Moon,
@@ -13,6 +15,11 @@ import {
   formatSyncTime,
   getPupitreGroupKey,
 } from '../lib/constants';
+import {
+  getNotificationPermissionState,
+  requestNativeNotificationPermission,
+  type NotificationPermissionState,
+} from '../lib/nativeNotifications';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { OfflineMeta } from '../lib/storage';
 import type {
@@ -65,6 +72,65 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
   onRefresh,
   isSyncing,
 }) => {
+  const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(() =>
+    getNotificationPermissionState()
+  );
+  const [notifBusy, setNotifBusy] = useState(false);
+
+  // Refresh permission state whenever the tab becomes visible again (e.g. after changing phone settings)
+  useEffect(() => {
+    const syncPermission = () => {
+      setNotifPermission(getNotificationPermissionState());
+    };
+    document.addEventListener('visibilitychange', syncPermission);
+    window.addEventListener('focus', syncPermission);
+    return () => {
+      document.removeEventListener('visibilitychange', syncPermission);
+      window.removeEventListener('focus', syncPermission);
+    };
+  }, []);
+
+  const handleToggleNativeNotifications = async () => {
+    if (notifPermission === 'unsupported' || notifBusy) return;
+
+    if (prefs.notificationsEnabled) {
+      onUpdatePrefs({ notificationsEnabled: false });
+      return;
+    }
+
+    const current = getNotificationPermissionState();
+    setNotifPermission(current);
+
+    if (current === 'granted') {
+      onUpdatePrefs({ notificationsEnabled: true });
+      return;
+    }
+
+    if (current === 'denied') {
+      onUpdatePrefs({ notificationsEnabled: false });
+      return;
+    }
+
+    setNotifBusy(true);
+    try {
+      const next = await requestNativeNotificationPermission();
+      setNotifPermission(next);
+      onUpdatePrefs({ notificationsEnabled: next === 'granted' });
+    } finally {
+      setNotifBusy(false);
+    }
+  };
+
+  const notifActive = prefs.notificationsEnabled && notifPermission === 'granted';
+  const notifStatusLabel =
+    notifPermission === 'unsupported'
+      ? 'Non prises en charge par ce navigateur'
+      : notifPermission === 'denied'
+      ? 'Bloquées dans les réglages du téléphone'
+      : notifActive
+      ? 'Activées'
+      : 'Désactivées dans l’app';
+
   const activeMember = useMemo(
     () => membres.find((m) => m.ID === prefs.activeMemberId) ?? membres[0] ?? null,
     [membres, prefs.activeMemberId]
@@ -293,6 +359,80 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                 </select>
               </label>
             </div>
+          </section>
+
+          {/* Native Push Notifications Settings */}
+          <section className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6 space-y-3">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white inline-flex items-center gap-2">
+                  {notifActive ? (
+                    <Bell className="w-5 h-5 text-[#ca8a04] dark:text-[#facc15] shrink-0" />
+                  ) : (
+                    <BellOff className="w-5 h-5 text-neutral-400 shrink-0" />
+                  )}
+                  <span>Notifications de l’application</span>
+                </h2>
+                <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+                  Affiche une alerte sur votre appareil lors de l’ajout ou modification d’un contrat, d’une partition ou d’une setlist.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={notifActive}
+                aria-label="Activer ou désactiver les notifications de l'application"
+                disabled={notifPermission === 'unsupported' || notifBusy}
+                onClick={handleToggleNativeNotifications}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-[#facc15] focus:ring-offset-2 focus:ring-offset-white dark:focus:ring-offset-[#121215] disabled:opacity-50 cursor-pointer ${
+                  notifActive
+                    ? 'bg-[#facc15] border-[#eab308]'
+                    : 'bg-neutral-200 dark:bg-neutral-700 border-neutral-300 dark:border-neutral-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    notifActive ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <span
+                className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                  notifActive
+                    ? 'bg-emerald-500'
+                    : notifPermission === 'denied'
+                    ? 'bg-rose-500'
+                    : 'bg-neutral-400'
+                }`}
+              />
+              <span
+                className={
+                  notifActive
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : notifPermission === 'denied'
+                    ? 'text-rose-700 dark:text-rose-400'
+                    : 'text-neutral-600 dark:text-neutral-400'
+                }
+              >
+                État : {notifStatusLabel}
+              </span>
+            </div>
+
+            {notifPermission === 'denied' && (
+              <p className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
+                Les notifications sont bloquées par votre navigateur ou votre téléphone. Pour les réactiver, ouvrez les paramètres du site / de l’application et autorisez les notifications pour <strong>Les Ziiics</strong>.
+              </p>
+            )}
+
+            {!notifActive && notifPermission !== 'denied' && notifPermission !== 'unsupported' && (
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                L’historique reste consultable dans la cloche de l’en-tête même si les bannières du téléphone sont désactivées.
+              </p>
+            )}
           </section>
         </div>
 

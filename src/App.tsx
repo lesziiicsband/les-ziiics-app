@@ -3,6 +3,11 @@ import { AlertCircle, CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
 import { fetchBandData, postBandAction } from './lib/api';
 import { APP_LAST_UPDATED, formatPdfEmbedUrl, normalizeContratStatut } from './lib/constants';
 import {
+  getNotificationPermissionState,
+  showNativeNotification,
+  updateAppBadge,
+} from './lib/nativeNotifications';
+import {
   cachePdfUrl,
   clearAllCachedPdfs,
   getAllCachedPdfUrls,
@@ -72,7 +77,17 @@ export default function App() {
   const isOnline = useOnlineStatus();
 
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadPreferences());
-  const [activeTab, setActiveTab] = useState<TabId>(() => loadPreferences().defaultTab);
+  const [activeTab, setActiveTab] = useState<TabId>(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('tab');
+      if (param === 'agenda' || param === 'partitions' || param === 'setlists' || param === 'profil') {
+        return param;
+      }
+    } catch {
+      // ignore URL parsing error
+    }
+    return loadPreferences().defaultTab;
+  });
 
   const [apiData, setApiData] = useState<ApiPayload>(() => {
     const cached = loadApiCache();
@@ -122,10 +137,58 @@ export default function App() {
   const activeMemberNameRef = React.useRef<string>('');
   const setlistsRef = React.useRef<Record<string, ContractSetlist>>(setlists);
   const contratsRef = React.useRef<Contrat[]>([]);
+  const notificationsEnabledRef = React.useRef<boolean>(prefs.notificationsEnabled);
 
   useEffect(() => {
     setlistsRef.current = setlists;
   }, [setlists]);
+
+  useEffect(() => {
+    notificationsEnabledRef.current = prefs.notificationsEnabled;
+  }, [prefs.notificationsEnabled]);
+
+  // Keep PWA home-screen / launcher badge synchronized with unread count
+  useEffect(() => {
+    const unreadCount = notifications.filter((n) => !readNotificationIds.has(n.id)).length;
+    updateAppBadge(unreadCount);
+  }, [notifications, readNotificationIds]);
+
+  // Focus the right section when clicking a native notification (SW postMessage or direct fallback event)
+  useEffect(() => {
+    const applyTab = (rawTab?: unknown) => {
+      if (
+        rawTab === 'agenda' ||
+        rawTab === 'partitions' ||
+        rawTab === 'setlists' ||
+        rawTab === 'profil'
+      ) {
+        setActiveTab(rawTab);
+      }
+    };
+
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === 'NOTIFICATION_CLICK') {
+        applyTab(event.data.tab);
+      }
+    };
+
+    const handleDirectNotifClick = (event: Event) => {
+      const custom = event as CustomEvent<{ tab?: unknown }>;
+      applyTab(custom.detail?.tab);
+    };
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+    window.addEventListener('les-ziiics-notif-click', handleDirectNotifClick);
+
+    return () => {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+      window.removeEventListener('les-ziiics-notif-click', handleDirectNotifClick);
+    };
+  }, []);
 
   const showToast = useCallback(
     (message: string, variant: 'info' | 'success' | 'error' = 'info') => {
@@ -349,6 +412,10 @@ export default function App() {
       saveNotifications(next);
       return next;
     });
+    // Native device notification only when enabled in Profil and permitted by the system
+    if (notificationsEnabledRef.current && getNotificationPermissionState() === 'granted') {
+      void showNativeNotification(item);
+    }
     // Best-effort sync to Google Sheet if online (never blocks or alters existing sheet flows)
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       postBandAction('saveNotification', { ...item }).catch(() => {});

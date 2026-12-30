@@ -100,6 +100,7 @@ export interface UserPreferences {
   pdfZoom: number;
   defaultTab: TabId;
   repertoireSort: RepertoireSort;
+  notificationsEnabled: boolean;
 }
 
 export interface PendingSyncAction {
