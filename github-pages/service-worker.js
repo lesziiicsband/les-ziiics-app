@@ -77,10 +77,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Google Fonts: Cache-first
+  // Google Fonts & pdf.js CDN: Cache-first
   if (
     url.hostname === 'fonts.googleapis.com' ||
-    url.hostname === 'fonts.gstatic.com'
+    url.hostname === 'fonts.gstatic.com' ||
+    url.hostname === 'cdnjs.cloudflare.com'
   ) {
     event.respondWith(
       caches.open(SHELL_CACHE).then(async (cache) => {

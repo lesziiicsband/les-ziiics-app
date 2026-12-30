@@ -522,7 +522,7 @@
           // Modals
           contratModal: null, // { mode: 'create'|'edit', contrat?: ... }
           pieceModal: null, // { mode: 'create'|'edit', piece?: ..., pupitre, url }
-          pdfModal: null, // { title, numero, label, url, zoom, fs }
+          pdfModal: null, // { title, numero, label, url, zoom, fs, page, numPages, renderMode, controlsVisible }
           iosGuide: false,
           deferredPrompt: null,
           isInstalled:
@@ -530,6 +530,253 @@
             window.navigator.standalone === true,
         };
         state.activeTab = state.prefs.defaultTab || 'agenda';
+
+        // PDF.js fullscreen canvas viewer runtime
+        const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+        const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        let pdfJsLoadPromise = null;
+        let pdfDocInstance = null;
+        let pdfRenderTask = null;
+        let pdfControlsTimer = null;
+        let pdfFlashTimer = null;
+        let pdfLoadToken = 0;
+
+        function loadPdfJs() {
+          if (window.pdfjsLib) {
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+            return Promise.resolve(window.pdfjsLib);
+          }
+          if (pdfJsLoadPromise) return pdfJsLoadPromise;
+          pdfJsLoadPromise = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = PDFJS_CDN;
+            script.async = true;
+            script.crossOrigin = 'anonymous';
+            script.onload = () => {
+              if (window.pdfjsLib) {
+                window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+                resolve(window.pdfjsLib);
+              } else {
+                pdfJsLoadPromise = null;
+                reject(new Error('pdf.js introuvable'));
+              }
+            };
+            script.onerror = () => {
+              pdfJsLoadPromise = null;
+              reject(new Error('Chargement pdf.js impossible'));
+            };
+            document.head.appendChild(script);
+          });
+          return pdfJsLoadPromise;
+        }
+
+        async function enterNativeFullscreen() {
+          const el = document.documentElement;
+          try {
+            if (el.requestFullscreen) await el.requestFullscreen();
+            else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+          } catch {}
+        }
+
+        async function exitNativeFullscreen() {
+          try {
+            if (document.fullscreenElement || document.webkitFullscreenElement) {
+              if (document.exitFullscreen) await document.exitFullscreen();
+              else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+            }
+          } catch {}
+        }
+
+        function cleanupPdfRuntime() {
+          pdfLoadToken++;
+          if (pdfControlsTimer) { clearTimeout(pdfControlsTimer); pdfControlsTimer = null; }
+          if (pdfFlashTimer) { clearTimeout(pdfFlashTimer); pdfFlashTimer = null; }
+          if (pdfRenderTask) {
+            try { pdfRenderTask.cancel(); } catch {}
+            pdfRenderTask = null;
+          }
+          if (pdfDocInstance) {
+            try { pdfDocInstance.destroy(); } catch {}
+            pdfDocInstance = null;
+          }
+        }
+
+        function updatePdfOverlayDom() {
+          const pm = state.pdfModal;
+          if (!pm) return;
+          const label = pm.numPages > 0 ? `${pm.page} / ${pm.numPages}` : `Page ${pm.page}`;
+          document.querySelectorAll('[data-pdf-page-label]').forEach((el) => {
+            el.textContent = label;
+          });
+          const closeBtn = document.getElementById('pdf-fs-close-btn');
+          if (closeBtn) {
+            closeBtn.classList.toggle('opacity-100', pm.controlsVisible);
+            closeBtn.classList.toggle('opacity-35', !pm.controlsVisible);
+          }
+          const indicator = document.getElementById('pdf-fs-indicator');
+          if (indicator) {
+            indicator.classList.toggle('opacity-100', pm.controlsVisible);
+            indicator.classList.toggle('opacity-0', !pm.controlsVisible);
+          }
+          const minBtn = document.getElementById('pdf-fs-min-btn');
+          if (minBtn) {
+            minBtn.classList.toggle('hidden', !pm.controlsVisible);
+          }
+          const prevBtn = document.querySelector('[data-action="pdf-prev"]');
+          if (prevBtn && !pm.fs) prevBtn.disabled = pm.page <= 1;
+          const nextBtn = document.querySelector('[data-action="pdf-next"]');
+          if (nextBtn && !pm.fs) nextBtn.disabled = pm.numPages > 0 && pm.page >= pm.numPages;
+        }
+
+        function scheduleHidePdfControls() {
+          if (pdfControlsTimer) clearTimeout(pdfControlsTimer);
+          pdfControlsTimer = setTimeout(() => {
+            if (state.pdfModal && state.pdfModal.fs) {
+              state.pdfModal.controlsVisible = false;
+              updatePdfOverlayDom();
+            }
+          }, 2600);
+        }
+
+        function revealPdfControlsBriefly() {
+          if (!state.pdfModal) return;
+          state.pdfModal.controlsVisible = true;
+          updatePdfOverlayDom();
+          scheduleHidePdfControls();
+        }
+
+        function togglePdfControls() {
+          if (!state.pdfModal || !state.pdfModal.fs) return;
+          state.pdfModal.controlsVisible = !state.pdfModal.controlsVisible;
+          if (pdfControlsTimer) clearTimeout(pdfControlsTimer);
+          updatePdfOverlayDom();
+          if (state.pdfModal.controlsVisible) scheduleHidePdfControls();
+        }
+
+        function flashPdfArrow(dir) {
+          if (!state.pdfModal || !state.pdfModal.fs) return;
+          if (pdfFlashTimer) clearTimeout(pdfFlashTimer);
+          const el = document.getElementById('pdf-tap-flash');
+          if (!el) return;
+          el.className = `pointer-events-none absolute top-1/2 -translate-y-1/2 z-30 w-14 h-14 rounded-full bg-black/65 text-[#facc15] flex items-center justify-center ${dir === 'prev' ? 'left-5' : 'right-5'}`;
+          el.innerHTML = dir === 'prev' ? '<span class="text-3xl leading-none font-bold">‹</span>' : '<span class="text-3xl leading-none font-bold">›</span>';
+          el.classList.remove('hidden');
+          pdfFlashTimer = setTimeout(() => {
+            el.classList.add('hidden');
+          }, 260);
+        }
+
+        async function renderPdfCanvas() {
+          const pm = state.pdfModal;
+          if (!pm || pm.renderMode !== 'canvas' || !pdfDocInstance) return;
+          const stage = document.getElementById('pdf-stage');
+          const canvas = document.getElementById('pdf-canvas');
+          if (!stage || !canvas) return;
+          const w = stage.clientWidth || window.innerWidth;
+          const h = stage.clientHeight || window.innerHeight;
+          if (w <= 0 || h <= 0) return;
+
+          if (pdfRenderTask) {
+            try { pdfRenderTask.cancel(); } catch {}
+            pdfRenderTask = null;
+          }
+
+          try {
+            const page = await pdfDocInstance.getPage(pm.page);
+            if (!state.pdfModal || state.pdfModal.renderMode !== 'canvas') return;
+            const liveCanvas = document.getElementById('pdf-canvas');
+            if (!liveCanvas) return;
+            const ctx = liveCanvas.getContext('2d');
+            if (!ctx) return;
+
+            const baseViewport = page.getViewport({ scale: 1 });
+            const fitScale = Math.min(w / baseViewport.width, h / baseViewport.height);
+            const appliedScale = pm.fs ? fitScale : fitScale * ((pm.zoom || 100) / 100);
+            const dpr = Math.min(window.devicePixelRatio || 1, 3);
+            const cssViewport = page.getViewport({ scale: appliedScale });
+            const renderViewport = page.getViewport({ scale: appliedScale * dpr });
+
+            liveCanvas.width = Math.max(1, Math.floor(renderViewport.width));
+            liveCanvas.height = Math.max(1, Math.floor(renderViewport.height));
+            liveCanvas.style.width = `${Math.floor(cssViewport.width)}px`;
+            liveCanvas.style.height = `${Math.floor(cssViewport.height)}px`;
+
+            const task = page.render({ canvasContext: ctx, viewport: renderViewport });
+            pdfRenderTask = task;
+            await task.promise;
+            if (pdfRenderTask === task) pdfRenderTask = null;
+          } catch {}
+        }
+
+        function goPdfPage(delta) {
+          const pm = state.pdfModal;
+          if (!pm) return;
+          const next = pm.page + delta;
+          if (next < 1) return;
+          if (pm.numPages > 0 && next > pm.numPages) return;
+          pm.page = next;
+          flashPdfArrow(delta < 0 ? 'prev' : 'next');
+          if (pm.fs) revealPdfControlsBriefly();
+          if (pm.renderMode === 'canvas') {
+            updatePdfOverlayDom();
+            renderPdfCanvas();
+          } else {
+            const iframe = document.getElementById('pdf-iframe');
+            const { embedUrl, isDrive } = formatPdfUrl(pm.url);
+            if (iframe && !isDrive) {
+              iframe.src = `${embedUrl}#page=${pm.page}&view=Fit&toolbar=0&navpanes=0${!pm.fs ? `&zoom=${pm.zoom}` : ''}`;
+            }
+            updatePdfOverlayDom();
+          }
+        }
+
+        async function loadPdfDocumentForModal(url) {
+          const token = ++pdfLoadToken;
+          if (pdfDocInstance) {
+            try { await pdfDocInstance.destroy(); } catch {}
+            pdfDocInstance = null;
+          }
+          const safeUrl = isSafeUrl(url) ? url : '';
+          if (!safeUrl) {
+            if (state.pdfModal && token === pdfLoadToken) {
+              state.pdfModal.renderMode = 'iframe';
+              renderModals();
+            }
+            return;
+          }
+          const { directUrl } = formatPdfUrl(safeUrl);
+          try {
+            const pdfjsLib = await loadPdfJs();
+            let buffer = null;
+            if (typeof caches !== 'undefined' && directUrl) {
+              try {
+                const cache = await caches.open(PARTITIONS_CACHE_NAME);
+                const cachedResp = (await cache.match(directUrl)) || (await cache.match(safeUrl));
+                if (cachedResp && cachedResp.ok && cachedResp.type !== 'opaque') {
+                  buffer = await cachedResp.arrayBuffer();
+                }
+              } catch {}
+            }
+            const loadingTask = buffer
+              ? pdfjsLib.getDocument({ data: buffer })
+              : pdfjsLib.getDocument(directUrl || safeUrl);
+            const doc = await loadingTask.promise;
+            if (token !== pdfLoadToken || !state.pdfModal) {
+              try { await doc.destroy(); } catch {}
+              return;
+            }
+            pdfDocInstance = doc;
+            state.pdfModal.numPages = doc.numPages;
+            state.pdfModal.renderMode = 'canvas';
+            renderModals();
+            requestAnimationFrame(() => renderPdfCanvas());
+          } catch {
+            if (token === pdfLoadToken && state.pdfModal) {
+              state.pdfModal.renderMode = 'iframe';
+              renderModals();
+            }
+          }
+        }
 
         let toastTimer = null;
         function showToast(message, variant = 'info') {
@@ -1356,23 +1603,75 @@
           const root = document.getElementById('modal-root');
           if (state.pdfModal) {
             const pm = state.pdfModal;
-            const { embedUrl, directUrl, isDrive } = formatPdfUrl(pm.url);
-            const src = isDrive ? embedUrl : `${embedUrl}#zoom=${pm.zoom}&toolbar=0&navpanes=0`;
-            const cached = state.cachedUrls.has(directUrl) || state.cachedUrls.has(pm.url);
-            root.innerHTML = `<div id="pdf-fs-root" class="fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden">
-              ${!pm.fs ? `<div class="flex items-center justify-between gap-2 px-3 min-h-[56px] border-b border-neutral-800 pt-safe">
-                <div class="min-w-0 flex-1"><div class="text-xs text-neutral-400"><b class="text-[#facc15] font-mono-num">#${pm.numero}</b> · ${esc(pm.label)}</div><div class="font-display text-xl font-bold truncate">${esc(pm.title)}</div></div>
-                <div class="flex items-center gap-1">
-                  <button data-action="pdf-zoom" data-d="-15" class="min-h-[44px] min-w-[44px] rounded-xl hover:bg-neutral-800">−</button>
-                  <span class="font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
-                  <button data-action="pdf-zoom" data-d="15" class="min-h-[44px] min-w-[44px] rounded-xl hover:bg-neutral-800">+</button>
-                  <button data-action="toggle-cache" data-url="${esc(directUrl || pm.url)}" data-cached="${cached ? '1' : '0'}" class="min-h-[44px] min-w-[44px] rounded-xl ${cached ? 'text-[#facc15]' : ''}">${cached ? '✓' : '↓'}</button>
-                  <button data-action="pdf-fs" class="min-h-[44px] min-w-[44px] rounded-xl text-[#facc15] font-bold" title="Plein écran">⛶</button>
-                  <button data-action="close-modal" class="min-h-[44px] min-w-[44px] rounded-xl bg-neutral-800">✕</button>
+            const safeUrl = isSafeUrl(pm.url) ? pm.url : '';
+            const { embedUrl, directUrl, isDrive } = formatPdfUrl(safeUrl);
+            const iframeSrc = isDrive
+              ? embedUrl
+              : `${embedUrl}#page=${pm.page || 1}&view=Fit&toolbar=0&navpanes=0${!pm.fs ? `&zoom=${pm.zoom}` : ''}`;
+            const cached = state.cachedUrls.has(directUrl) || state.cachedUrls.has(safeUrl);
+            const pageLabel = pm.numPages > 0 ? `${pm.page} / ${pm.numPages}` : `Page ${pm.page}`;
+            root.innerHTML = `<div id="pdf-fs-root" class="fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none" role="dialog" aria-modal="true" aria-label="Lecteur PDF : ${esc(pm.title)}">
+              ${!pm.fs ? `<div class="flex items-center justify-between gap-2 px-3 sm:px-4 min-h-[56px] border-b border-neutral-800 bg-[#0a0a0b] shrink-0 pt-safe">
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2 text-xs text-neutral-400">
+                    <b class="text-[#facc15] font-mono-num">#${pm.numero}</b>
+                    <span class="truncate">${esc(pm.label)}</span>
+                    ${pm.renderMode === 'canvas' && pm.numPages > 0 ? `<span>·</span><span data-pdf-page-label class="font-mono-num text-neutral-200 font-semibold">${esc(pageLabel)}</span>` : ''}
+                    ${cached ? `<span>·</span><span class="text-[#facc15] font-semibold">Hors-ligne</span>` : ''}
+                  </div>
+                  <div class="font-display text-xl font-bold leading-tight truncate">${esc(pm.title)}</div>
                 </div>
-              </div>` : `<button data-action="pdf-fs" class="fixed top-3 right-3 z-[70] min-h-[44px] px-3.5 rounded-xl bg-[#0a0a0b]/90 text-[#facc15] border border-[#facc15]/60 text-xs font-bold">Quitter</button>`}
-              <iframe src="${esc(src)}" class="flex-1 w-full border-0 bg-white" allow="autoplay; fullscreen" allowfullscreen></iframe>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="hidden sm:flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl hover:bg-neutral-800">−</button>
+                  <span class="hidden sm:inline-block font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
+                  <button data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="hidden sm:flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl hover:bg-neutral-800">+</button>
+                  <button data-action="toggle-cache" data-url="${esc(directUrl || safeUrl)}" data-cached="${cached ? '1' : '0'}" aria-label="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" class="min-h-[44px] min-w-[44px] rounded-xl ${cached ? 'text-[#facc15]' : ''} hover:bg-neutral-800">${cached ? '✓' : '↓'}</button>
+                  <button data-action="pdf-fs" aria-label="Mettre le PDF en plein écran" class="min-h-[44px] min-w-[44px] rounded-xl text-[#facc15] font-bold hover:bg-neutral-800" title="Plein écran">⛶</button>
+                  <button data-action="close-modal" aria-label="Fermer la partition" class="min-h-[44px] min-w-[44px] rounded-xl bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] ml-1">✕</button>
+                </div>
+              </div>` : ''}
+              <div id="pdf-stage" class="relative flex-1 w-full bg-[#0a0a0b] flex items-center justify-center ${pm.fs ? 'overflow-hidden p-0 m-0' : 'overflow-auto bg-neutral-900'}">
+                ${!safeUrl
+                  ? `<div class="p-6 text-center"><p class="font-display text-2xl font-bold">URL de partition invalide</p><p class="mt-2 text-sm text-neutral-400">Vérifiez le lien PDF (https://) dans votre Google Sheet.</p></div>`
+                  : pm.renderMode === 'loading'
+                  ? `<div class="flex flex-col items-center gap-3 text-neutral-300"><div class="w-8 h-8 rounded-full border-2 border-[#facc15] border-t-transparent spin-anim"></div><span class="text-xs font-medium">Chargement de la partition…</span></div>`
+                  : pm.renderMode === 'canvas'
+                  ? `<canvas id="pdf-canvas" class="block max-w-full max-h-full bg-white"></canvas>`
+                  : `<iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="w-full h-full border-0 bg-white block" allow="autoplay; fullscreen" allowfullscreen></iframe>`}
+                ${pm.fs && safeUrl ? `
+                  <div class="absolute inset-0 z-20 flex" style="touch-action: manipulation;">
+                    <button type="button" data-action="pdf-prev" aria-label="Page précédente" class="w-[35%] h-full bg-transparent border-0 outline-none active:bg-white/5"></button>
+                    <button type="button" data-action="pdf-toggle-controls" aria-label="Afficher ou masquer les contrôles" class="w-[30%] h-full bg-transparent border-0 outline-none"></button>
+                    <button type="button" data-action="pdf-next" aria-label="Page suivante" class="w-[35%] h-full bg-transparent border-0 outline-none active:bg-white/5"></button>
+                  </div>
+                  <div id="pdf-tap-flash" aria-hidden="true" class="hidden"></div>
+                  <button type="button" id="pdf-fs-close-btn" data-action="pdf-fs" aria-label="Fermer le plein écran" title="Fermer" class="fixed top-3 right-3 z-40 min-h-[44px] px-3 rounded-full bg-[#0a0a0b]/85 text-white border border-white/25 backdrop-blur-md shadow-xl inline-flex items-center gap-1.5 text-xs font-bold hover:bg-[#facc15] hover:text-[#0a0a0b] hover:border-[#facc15] transition-opacity duration-200 ${pm.controlsVisible ? 'opacity-100' : 'opacity-35'}">
+                    <span>✕</span><span>Fermer</span>
+                  </button>
+                  <div id="pdf-fs-indicator" data-pdf-page-label class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-[#0a0a0b]/85 text-[#facc15] border border-[#facc15]/40 backdrop-blur-md font-mono-num text-sm font-bold shadow-xl pointer-events-none transition-opacity duration-200 ${pm.controlsVisible ? 'opacity-100' : 'opacity-0'}">${esc(pageLabel)}</div>
+                  <button type="button" id="pdf-fs-min-btn" data-action="pdf-fs" aria-label="Réduire l'affichage" class="fixed top-3 left-3 z-40 min-h-[44px] min-w-[44px] rounded-full bg-[#0a0a0b]/80 text-neutral-200 border border-white/20 backdrop-blur-md flex items-center justify-center hover:text-[#facc15] ${pm.controlsVisible ? '' : 'hidden'}">⤡</button>
+                ` : ''}
+              </div>
+              ${!pm.fs ? `<div class="sm:hidden flex items-center justify-between gap-2 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0">
+                ${pm.renderMode === 'canvas' && pm.numPages > 1 ? `
+                  <div class="flex items-center gap-1">
+                    <button type="button" data-action="pdf-prev" ${pm.page <= 1 ? 'disabled' : ''} aria-label="Page précédente" class="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35">‹</button>
+                    <span data-pdf-page-label class="font-mono-num text-xs font-bold text-[#facc15] px-2">${esc(pageLabel)}</span>
+                    <button type="button" data-action="pdf-next" ${pm.numPages > 0 && pm.page >= pm.numPages ? 'disabled' : ''} aria-label="Page suivante" class="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35">›</button>
+                  </div>
+                ` : `
+                  <div class="flex items-center gap-1">
+                    <button type="button" data-action="pdf-zoom" data-d="-15" class="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">−</button>
+                    <span class="font-mono-num text-xs font-bold text-neutral-300 w-12 text-center">${pm.zoom}%</span>
+                    <button type="button" data-action="pdf-zoom" data-d="15" class="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">+</button>
+                  </div>
+                `}
+                <button type="button" data-action="toggle-cache" data-url="${esc(directUrl || safeUrl)}" data-cached="${cached ? '1' : '0'}" class="min-h-[44px] px-4 rounded-xl text-xs font-bold ${cached ? 'bg-neutral-800 text-rose-400 border border-neutral-700' : 'bg-[#facc15] text-[#0a0a0b]'}">${cached ? 'Retirer cache' : 'Hors-ligne'}</button>
+              </div>` : ''}
             </div>`;
+            if (pm.renderMode === 'canvas') {
+              requestAnimationFrame(() => renderPdfCanvas());
+            }
             return;
           }
           if (state.contratModal) {
@@ -1524,20 +1823,41 @@
               renderModals();
             }
           } else if (act === 'open-pdf') {
-            state.pdfModal = { title: btn.dataset.title, numero: +btn.dataset.num, label: btn.dataset.label, url: btn.dataset.url, zoom: state.prefs.pdfZoom || 100, fs: false };
+            state.pdfModal = {
+              title: btn.dataset.title,
+              numero: +btn.dataset.num,
+              label: btn.dataset.label,
+              url: btn.dataset.url,
+              zoom: state.prefs.pdfZoom || 100,
+              fs: false,
+              page: 1,
+              numPages: 0,
+              renderMode: 'loading',
+              controlsVisible: true,
+            };
             renderModals();
+            loadPdfDocumentForModal(btn.dataset.url);
           } else if (act === 'pdf-zoom' && state.pdfModal) {
             state.pdfModal.zoom = Math.max(60, Math.min(200, state.pdfModal.zoom + Number(btn.dataset.d)));
             renderModals();
+          } else if (act === 'pdf-prev' && state.pdfModal) {
+            goPdfPage(-1);
+          } else if (act === 'pdf-next' && state.pdfModal) {
+            goPdfPage(1);
+          } else if (act === 'pdf-toggle-controls' && state.pdfModal) {
+            togglePdfControls();
           } else if (act === 'pdf-fs' && state.pdfModal) {
             const next = !state.pdfModal.fs;
             state.pdfModal.fs = next;
+            state.pdfModal.controlsVisible = true;
+            if (pdfControlsTimer) clearTimeout(pdfControlsTimer);
             renderModals();
-            try {
-              const el = document.getElementById('pdf-fs-root');
-              if (next && el && el.requestFullscreen) await el.requestFullscreen();
-              else if (!next && document.fullscreenElement && document.exitFullscreen) await document.exitFullscreen();
-            } catch {}
+            if (next) {
+              scheduleHidePdfControls();
+              await enterNativeFullscreen();
+            } else {
+              await exitNativeFullscreen();
+            }
           } else if (act === 'toggle-cache') {
             const url = btn.dataset.url;
             const cached = btn.dataset.cached === '1';
@@ -1632,9 +1952,8 @@
             render();
           } else if (act === 'open-ios-guide') { state.iosGuide = true; renderModals(); }
           else if (act === 'close-modal') {
-            if (document.fullscreenElement && document.exitFullscreen) {
-              try { await document.exitFullscreen(); } catch {}
-            }
+            await exitNativeFullscreen();
+            if (state.pdfModal) cleanupPdfRuntime();
             state.contratModal = null;
             state.pieceModal = null;
             state.pdfModal = null;
@@ -1740,8 +2059,36 @@
         window.addEventListener('offline', () => { state.isOnline = false; render(); });
         window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.deferredPrompt = e; render(); });
         window.addEventListener('appinstalled', () => { state.isInstalled = true; state.deferredPrompt = null; render(); });
-        document.addEventListener('fullscreenchange', () => {
-          if (state.pdfModal && !document.fullscreenElement) { state.pdfModal.fs = false; renderModals(); }
+        const handlePdfFsSync = () => {
+          const nativeFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+          if (state.pdfModal) {
+            state.pdfModal.fs = nativeFs;
+            state.pdfModal.controlsVisible = true;
+            if (pdfControlsTimer) clearTimeout(pdfControlsTimer);
+            renderModals();
+            if (nativeFs) scheduleHidePdfControls();
+          }
+        };
+        document.addEventListener('fullscreenchange', handlePdfFsSync);
+        document.addEventListener('webkitfullscreenchange', handlePdfFsSync);
+        window.addEventListener('resize', () => {
+          if (state.pdfModal && state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
+        });
+        window.addEventListener('orientationchange', () => {
+          if (state.pdfModal && state.pdfModal.renderMode === 'canvas') {
+            setTimeout(renderPdfCanvas, 120);
+          }
+        });
+        window.addEventListener('keydown', (e) => {
+          if (!state.pdfModal) return;
+          if (e.key === 'ArrowRight' || e.key === 'PageDown') goPdfPage(1);
+          else if (e.key === 'ArrowLeft' || e.key === 'PageUp') goPdfPage(-1);
+          else if (e.key === 'Escape' && state.pdfModal.fs) {
+            state.pdfModal.fs = false;
+            state.pdfModal.controlsVisible = true;
+            if (pdfControlsTimer) clearTimeout(pdfControlsTimer);
+            renderModals();
+          }
         });
 
         // Boot
