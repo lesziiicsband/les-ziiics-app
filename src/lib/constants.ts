@@ -596,3 +596,48 @@ export function getPieceTypeConfig(type?: PieceType): PieceTypeConfig {
   const safe = normalizePieceType(type);
   return PIECE_TYPES.find((t) => t.value === safe) ?? PIECE_TYPES[0];
 }
+
+export type SheetPieceType = 'standard' | 'a_limiter' | 'nouveau' | 'messe_calme';
+
+export function toSheetPieceType(type?: PieceType): SheetPieceType {
+  const safe = normalizePieceType(type);
+  return safe === 'messe' ? 'messe_calme' : safe;
+}
+
+export function normalizeDriveShareUrl(rawInput: string): {
+  url: string;
+  formatted: boolean;
+  driveId: string | null;
+} {
+  const trimmed = (rawInput || '').trim();
+  if (!trimmed) {
+    return { url: '', formatted: false, driveId: null };
+  }
+
+  // Raw Google Drive file ID pasted directly
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(trimmed)) {
+    return {
+      url: `https://drive.google.com/file/d/${trimmed}/view?usp=sharing`,
+      formatted: true,
+      driveId: trimmed,
+    };
+  }
+
+  const patterns: RegExp[] = [
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})/i,
+    /drive\.google\.com\/open\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,})/i,
+    /drive\.google\.com\/uc\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,})/i,
+    /drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,})/i,
+    /docs\.google\.com\/(?:document|spreadsheets|presentation|file)\/d\/([a-zA-Z0-9_-]{10,})/i,
+  ];
+  for (const re of patterns) {
+    const m = trimmed.match(re);
+    if (m && m[1]) {
+      const id = m[1];
+      const canonical = `https://drive.google.com/file/d/${id}/view?usp=sharing`;
+      return { url: canonical, formatted: canonical !== trimmed, driveId: id };
+    }
+  }
+
+  return { url: trimmed, formatted: false, driveId: null };
+}

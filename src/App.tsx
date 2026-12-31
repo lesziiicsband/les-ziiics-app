@@ -4,9 +4,9 @@ import { fetchBandData, postBandAction, postSetlistAction } from './lib/api';
 import {
   APP_LAST_UPDATED,
   formatPdfEmbedUrl,
-  getPieceTypeConfig,
   normalizeContratStatut,
   normalizePieceType,
+  toSheetPieceType,
 } from './lib/constants';
 import {
   getNotificationPermissionState,
@@ -277,6 +277,41 @@ export default function App() {
         setApiData(fresh);
         saveApiCache(fresh);
 
+        // Give Google Sheet data priority: clear local fallback fields once Sheet provides them
+        if (fresh.repertoire.length > 0) {
+          setPieceOverrides((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const remote of fresh.repertoire) {
+              const ov = next[remote.id];
+              if (!ov) continue;
+              const updatedOv = { ...ov };
+              let itemChanged = false;
+              if (remote.annee && remote.annee.trim() !== '' && updatedOv.annee !== undefined) {
+                delete updatedOv.annee;
+                itemChanged = true;
+              }
+              if (remote.typeMorceau !== undefined && updatedOv.typeMorceau !== undefined) {
+                delete updatedOv.typeMorceau;
+                itemChanged = true;
+              }
+              if (itemChanged) {
+                changed = true;
+                if (Object.keys(updatedOv).length === 0) {
+                  delete next[remote.id];
+                } else {
+                  next[remote.id] = updatedOv;
+                }
+              }
+            }
+            if (changed) {
+              savePieceOverrides(next);
+              return next;
+            }
+            return prev;
+          });
+        }
+
         // Merge API setlists without clobbering more recent local edits
         if (fresh.setlists.length > 0) {
           setSetlists((prev) => {
@@ -379,7 +414,13 @@ export default function App() {
         numero: ov.numero ?? p.numero,
         titre: ov.titre ?? p.titre,
         style: ov.style !== undefined ? ov.style : p.style,
-        typeMorceau: ov.typeMorceau !== undefined ? ov.typeMorceau : p.typeMorceau,
+        annee:
+          p.annee && p.annee.trim() !== ''
+            ? p.annee
+            : ov.annee !== undefined
+              ? ov.annee
+              : p.annee,
+        typeMorceau: p.typeMorceau !== undefined ? p.typeMorceau : ov.typeMorceau,
         partitions: ov.partitions ? { ...p.partitions, ...ov.partitions } : p.partitions,
       };
     });
@@ -614,10 +655,11 @@ export default function App() {
 
   const handleSaveMorceau = useCallback(
     async (input: SaveMorceauInput) => {
-      const { existingPieceId, Numero, Titre_Morceau, Style, typeMorceau, pupitre, lienPdf } =
+      const { existingPieceId, Numero, Titre_Morceau, Style, Annee, typeMorceau, pupitre, lienPdf } =
         input;
+      const cleanAnnee = (Annee || '').trim();
       const safeType = normalizePieceType(typeMorceau);
-      const typeLabel = getPieceTypeConfig(safeType).label;
+      const sheetType = toSheetPieceType(safeType);
       const existing = existingPieceId
         ? allRepertoire.find((p) => p.id === existingPieceId)
         : undefined;
@@ -643,6 +685,7 @@ export default function App() {
                     numero: Numero,
                     titre: Titre_Morceau,
                     style: Style,
+                    annee: cleanAnnee,
                     typeMorceau: safeType,
                     partitions: updatedPartitions,
                   }
@@ -652,6 +695,27 @@ export default function App() {
             return next;
           });
         } else {
+          // Optimistically update API cache for instant UI feedback before next Sheet sync
+          setApiData((prev) => {
+            const next: ApiPayload = {
+              ...prev,
+              repertoire: prev.repertoire.map((p) =>
+                p.id === existing.id
+                  ? {
+                      ...p,
+                      numero: Numero,
+                      titre: Titre_Morceau,
+                      style: Style,
+                      annee: cleanAnnee,
+                      typeMorceau: safeType,
+                      partitions: updatedPartitions,
+                    }
+                  : p
+              ),
+            };
+            saveApiCache(next);
+            return next;
+          });
           setPieceOverrides((prev) => {
             const next = {
               ...prev,
@@ -659,6 +723,7 @@ export default function App() {
                 numero: Numero,
                 titre: Titre_Morceau,
                 style: Style,
+                annee: cleanAnnee,
                 typeMorceau: safeType,
                 partitions: updatedPartitions,
               },
@@ -673,6 +738,7 @@ export default function App() {
           numero: Numero,
           titre: Titre_Morceau,
           style: Style,
+          annee: cleanAnnee,
           typeMorceau: safeType,
           partitions: updatedPartitions,
           source: 'local',
@@ -688,8 +754,9 @@ export default function App() {
         Numero,
         Titre_Morceau,
         Style,
-        typeMorceau: safeType,
-        Type: typeLabel,
+        Annee: cleanAnnee,
+        typeMorceau: sheetType,
+        Type: sheetType,
         pupitre,
         lienPdf,
       };

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Download,
+  ExternalLink,
   FileMusic,
   Pencil,
   Plus,
@@ -15,6 +16,7 @@ import {
   findPartitionUrlForPupitre,
   formatPdfEmbedUrl,
   getPieceTypeConfig,
+  normalizeDriveShareUrl,
   normalizePieceType,
   normalizeText,
 } from '../lib/constants';
@@ -26,6 +28,7 @@ export interface SaveMorceauInput {
   Numero: number;
   Titre_Morceau: string;
   Style: string;
+  Annee: string;
   typeMorceau: PieceType;
   pupitre: string;
   lienPdf: string;
@@ -74,9 +77,11 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   const [newNum, setNewNum] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newStyle, setNewStyle] = useState('');
+  const [newAnnee, setNewAnnee] = useState(() => String(new Date().getFullYear()));
   const [newType, setNewType] = useState<PieceType>('standard');
   const [newPupitre, setNewPupitre] = useState(pupitrePrincipal || ALL_PUPITRES[0]);
   const [newPdfUrl, setNewPdfUrl] = useState('');
+  const [driveFormatHint, setDriveFormatHint] = useState('');
   const [formError, setFormError] = useState('');
 
   const targetPupitre =
@@ -135,10 +140,12 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     setNewNum('');
     setNewTitle('');
     setNewStyle('');
+    setNewAnnee(String(new Date().getFullYear()));
     setNewType('standard');
     const defaultPup = pupitrePrincipal || ALL_PUPITRES[0];
     setNewPupitre(defaultPup);
     setNewPdfUrl('');
+    setDriveFormatHint('');
     setFormError('');
   };
 
@@ -148,6 +155,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     setNewNum(String(piece.numero));
     setNewTitle(piece.titre);
     setNewStyle(piece.style || '');
+    setNewAnnee((piece.annee || '').trim() || String(new Date().getFullYear()));
     setNewType(normalizePieceType(piece.typeMorceau));
     const preferredPupitre =
       piece.partitions[pupitrePrincipal] !== undefined
@@ -155,20 +163,97 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
         : Object.keys(piece.partitions)[0] || pupitrePrincipal || ALL_PUPITRES[0];
     setNewPupitre(preferredPupitre);
     setNewPdfUrl(piece.partitions[preferredPupitre] || '');
+    setDriveFormatHint('');
     setFormError('');
   };
 
   const closeModal = () => {
     setModalMode(null);
     setEditingPiece(null);
+    setDriveFormatHint('');
     setFormError('');
   };
 
   const handlePupitreChangeInModal = (pupitreValue: string) => {
     setNewPupitre(pupitreValue);
+    setDriveFormatHint('');
     if (modalMode === 'edit' && editingPiece) {
       setNewPdfUrl(editingPiece.partitions[pupitreValue] || '');
     }
+  };
+
+  const applyDriveFormatting = (rawValue: string) => {
+    const res = normalizeDriveShareUrl(rawValue);
+    setNewPdfUrl(res.url);
+    if (res.formatted) {
+      setDriveFormatHint('Lien Google Drive formaté automatiquement.');
+    } else if (!res.url) {
+      setDriveFormatHint('');
+    }
+  };
+
+  // Optional Google Picker integration — only activates if Picker env vars & SDK are present
+  const pickerApiKey = String(import.meta.env.VITE_GOOGLE_PICKER_API_KEY ?? '').trim();
+  const pickerClientId = String(import.meta.env.VITE_GOOGLE_PICKER_CLIENT_ID ?? '').trim();
+  const hasGooglePickerConfig = Boolean(pickerApiKey && pickerClientId);
+
+  const handleOpenGooglePicker = () => {
+    const win = window as unknown as {
+      google?: {
+        picker?: {
+          DocsView: new (viewId?: unknown) => {
+            setMimeTypes: (mimes: string) => unknown;
+          };
+          ViewId?: { DOCS?: unknown };
+          Action?: { PICKED?: string };
+          PickerBuilder: new () => {
+            addView: (view: unknown) => unknown;
+            setOAuthToken: (token: string) => unknown;
+            setDeveloperKey: (key: string) => unknown;
+            setCallback: (cb: (data: { action?: string; docs?: Array<{ id?: string; url?: string }> }) => void) => unknown;
+            build: () => { setVisible: (visible: boolean) => void };
+          };
+        };
+        accounts?: {
+          oauth2?: {
+            initTokenClient: (cfg: {
+              client_id: string;
+              scope: string;
+              callback: (resp: { access_token?: string }) => void;
+            }) => { requestAccessToken: () => void };
+          };
+        };
+      };
+    };
+
+    const pickerApi = win.google?.picker;
+    const oauth2 = win.google?.accounts?.oauth2;
+    if (!hasGooglePickerConfig || !pickerApi || !oauth2) {
+      window.open('https://drive.google.com/drive/my-drive', '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    const tokenClient = oauth2.initTokenClient({
+      client_id: pickerClientId,
+      scope: 'https://www.googleapis.com/auth/drive.readonly',
+      callback: (tokenResp) => {
+        if (!tokenResp?.access_token) return;
+        const view = new pickerApi.DocsView(pickerApi.ViewId?.DOCS);
+        view.setMimeTypes('application/pdf');
+        const builder = new pickerApi.PickerBuilder();
+        builder.addView(view);
+        builder.setOAuthToken(tokenResp.access_token);
+        builder.setDeveloperKey(pickerApiKey);
+        builder.setCallback((data) => {
+          if (data.action === pickerApi.Action?.PICKED && data.docs?.[0]) {
+            const doc = data.docs[0];
+            applyDriveFormatting(doc.url || doc.id || '');
+          }
+        });
+        builder.build().setVisible(true);
+      },
+    });
+    tokenClient.requestAccessToken();
   };
 
   const handleSubmitMorceau = (e: React.FormEvent) => {
@@ -180,14 +265,16 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     }
     setFormError('');
 
+    const normalizedPdf = normalizeDriveShareUrl(newPdfUrl).url;
     onSaveMorceau({
       existingPieceId: modalMode === 'edit' ? editingPiece?.id : undefined,
       Numero: parsedNum,
       Titre_Morceau: newTitle.trim(),
       Style: newStyle.trim(),
+      Annee: newAnnee.trim(),
       typeMorceau: newType,
       pupitre: newPupitre,
-      lienPdf: newPdfUrl.trim(),
+      lienPdf: normalizedPdf,
     });
     closeModal();
   };
@@ -567,7 +654,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
               <p className="text-sm font-medium text-red-600 dark:text-red-400">{formError}</p>
             )}
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <label className="block col-span-1">
                 <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
                   N° *
@@ -579,6 +666,20 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                   onChange={(e) => setNewNum(e.target.value)}
                   placeholder="1"
                   required
+                  className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-mono-num text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                />
+              </label>
+              <label className="block col-span-1">
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Année
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={newAnnee}
+                  onChange={(e) => setNewAnnee(e.target.value)}
+                  placeholder={String(new Date().getFullYear())}
                   className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-mono-num text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
                 />
               </label>
@@ -661,18 +762,68 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
               </select>
             </label>
 
-            <label className="block">
-              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Lien PDF ou Google Drive (optionnel)
-              </span>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="piece-pdf-url-input"
+                  className="text-xs font-semibold text-neutral-700 dark:text-neutral-300"
+                >
+                  Lien PDF ou Google Drive (optionnel)
+                </label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {hasGooglePickerConfig && (
+                    <button
+                      type="button"
+                      onClick={handleOpenGooglePicker}
+                      className="min-h-[28px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] transition"
+                    >
+                      Sélecteur Drive
+                    </button>
+                  )}
+                  <a
+                    href="https://drive.google.com/drive/my-drive"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[28px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-[11px] font-semibold text-[#ca8a04] dark:text-[#facc15] hover:border-[#eab308] inline-flex items-center gap-1 transition whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    <span>Ouvrir Drive</span>
+                  </a>
+                </div>
+              </div>
               <input
-                type="url"
+                id="piece-pdf-url-input"
+                type="text"
+                inputMode="url"
                 value={newPdfUrl}
-                onChange={(e) => setNewPdfUrl(e.target.value)}
-                placeholder="https://drive.google.com/file/d/..."
-                className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                onChange={(e) => {
+                  setNewPdfUrl(e.target.value);
+                  if (driveFormatHint) setDriveFormatHint('');
+                }}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text');
+                  const formatted = normalizeDriveShareUrl(pasted);
+                  if (formatted.formatted) {
+                    e.preventDefault();
+                    setNewPdfUrl(formatted.url);
+                    setDriveFormatHint('Lien Google Drive formaté automatiquement.');
+                  }
+                }}
+                onBlur={(e) => applyDriveFormatting(e.target.value)}
+                placeholder="Lien Google Drive, ID de fichier ou URL PDF..."
+                className="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
               />
-            </label>
+              <p
+                className={`text-[11px] leading-snug ${
+                  driveFormatHint
+                    ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                    : 'text-neutral-500 dark:text-neutral-400'
+                }`}
+              >
+                {driveFormatHint ||
+                  'Astuce : collez un lien Drive incomplet ou un ID de fichier, il sera converti automatiquement.'}
+              </p>
+            </div>
 
             <div className="flex gap-2 pt-2">
               <button

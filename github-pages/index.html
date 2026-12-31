@@ -349,6 +349,33 @@
           const safe = normalizePieceType(type);
           return PIECE_TYPES.find((t) => t.value === safe) || PIECE_TYPES[0];
         };
+        const toSheetPieceType = (type) => {
+          const safe = normalizePieceType(type);
+          return safe === 'messe' ? 'messe_calme' : safe;
+        };
+        const normalizeDriveShareUrl = (rawInput) => {
+          const trimmed = String(rawInput || '').trim();
+          if (!trimmed) return { url: '', formatted: false, driveId: null };
+          if (/^[a-zA-Z0-9_-]{15,}$/.test(trimmed)) {
+            return { url: `https://drive.google.com/file/d/${trimmed}/view?usp=sharing`, formatted: true, driveId: trimmed };
+          }
+          const patterns = [
+            /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})/i,
+            /drive\.google\.com\/open\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,})/i,
+            /drive\.google\.com\/uc\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,})/i,
+            /drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,})/i,
+            /docs\.google\.com\/(?:document|spreadsheets|presentation|file)\/d\/([a-zA-Z0-9_-]{10,})/i,
+          ];
+          for (const re of patterns) {
+            const m = trimmed.match(re);
+            if (m && m[1]) {
+              const id = m[1];
+              const canonical = `https://drive.google.com/file/d/${id}/view?usp=sharing`;
+              return { url: canonical, formatted: canonical !== trimmed, driveId: id };
+            }
+          }
+          return { url: trimmed, formatted: false, driveId: null };
+        };
         const pad2 = (n) => String(n).padStart(2, '0');
         const fmtGcalDateTime = (d) =>
           `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}T${pad2(d.getHours())}${pad2(d.getMinutes())}00`;
@@ -559,13 +586,14 @@
                 if (typeof v === 'string' && v.trim()) partitions[k] = v.trim();
               }
             }
+            const rawType = pickStr(r, ['typeMorceau', 'Type_Morceau', 'Type', 'Categorie', 'Couleur'], '');
             return {
               id: pickStr(r, ['ID', 'id'], `PIECE-${numero}`),
               numero,
               titre,
               style: r.Style !== undefined && r.Style !== null ? String(r.Style).trim() : '',
-              annee: r.Annee !== undefined && r.Annee !== null ? String(r.Annee).trim() : '',
-              typeMorceau: normalizePieceType(pickStr(r, ['typeMorceau', 'Type_Morceau', 'Type', 'Categorie', 'Couleur'], '')),
+              annee: pickStr(r, ['Annee', 'Année', 'Year'], ''),
+              typeMorceau: rawType ? normalizePieceType(rawType) : undefined,
               partitions,
               source: 'api',
             };
@@ -1133,7 +1161,8 @@
               numero: ov.numero ?? p.numero,
               titre: ov.titre ?? p.titre,
               style: ov.style !== undefined ? ov.style : p.style,
-              typeMorceau: ov.typeMorceau !== undefined ? ov.typeMorceau : p.typeMorceau,
+              annee: p.annee && p.annee.trim() !== '' ? p.annee : (ov.annee !== undefined ? ov.annee : p.annee),
+              typeMorceau: p.typeMorceau !== undefined ? p.typeMorceau : ov.typeMorceau,
               partitions: ov.partitions ? { ...p.partitions, ...ov.partitions } : p.partitions,
             };
           });
@@ -1236,6 +1265,30 @@
             const fresh = normalizePayload(json);
             state.apiData = fresh;
             writeJson(STORAGE_KEYS.apiCache, fresh);
+
+            if (fresh.repertoire.length) {
+              let ovChanged = false;
+              for (const remote of fresh.repertoire) {
+                const ov = state.pieceOverrides[remote.id];
+                if (!ov) continue;
+                const updatedOv = { ...ov };
+                let itemChanged = false;
+                if (remote.annee && remote.annee.trim() !== '' && updatedOv.annee !== undefined) {
+                  delete updatedOv.annee;
+                  itemChanged = true;
+                }
+                if (remote.typeMorceau !== undefined && updatedOv.typeMorceau !== undefined) {
+                  delete updatedOv.typeMorceau;
+                  itemChanged = true;
+                }
+                if (itemChanged) {
+                  ovChanged = true;
+                  if (Object.keys(updatedOv).length === 0) delete state.pieceOverrides[remote.id];
+                  else state.pieceOverrides[remote.id] = updatedOv;
+                }
+              }
+              if (ovChanged) writeJson(STORAGE_KEYS.pieceOverrides, state.pieceOverrides);
+            }
 
             if (fresh.setlists.length) {
               for (const remote of fresh.setlists) {
@@ -1457,9 +1510,10 @@
         }
 
         async function doSaveMorceau(input) {
-          const { existingId, Numero, Titre_Morceau, Style, typeMorceau, pupitre, lienPdf } = input;
+          const { existingId, Numero, Titre_Morceau, Style, Annee, typeMorceau, pupitre, lienPdf } = input;
+          const cleanAnnee = String(Annee || '').trim();
           const safeType = normalizePieceType(typeMorceau);
-          const typeLabel = getPieceTypeConfig(safeType).label;
+          const sheetType = toSheetPieceType(safeType);
           const existing = existingId ? getRepertoire().find((p) => p.id === existingId) : null;
           const partitions = existing ? { ...existing.partitions } : {};
           if (pupitre) {
@@ -1469,23 +1523,30 @@
           if (existing) {
             if (existing.source === 'local') {
               state.localPieces = state.localPieces.map((p) =>
-                p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, typeMorceau: safeType, partitions } : p
+                p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, typeMorceau: safeType, partitions } : p
               );
               writeJson(STORAGE_KEYS.localPieces, state.localPieces);
             } else {
-              state.pieceOverrides[existing.id] = { numero: Numero, titre: Titre_Morceau, style: Style, typeMorceau: safeType, partitions };
+              state.apiData = {
+                ...state.apiData,
+                repertoire: state.apiData.repertoire.map((p) =>
+                  p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, typeMorceau: safeType, partitions } : p
+                ),
+              };
+              writeJson(STORAGE_KEYS.apiCache, state.apiData);
+              state.pieceOverrides[existing.id] = { numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, typeMorceau: safeType, partitions };
               writeJson(STORAGE_KEYS.pieceOverrides, state.pieceOverrides);
             }
           } else {
             state.localPieces = [
               ...state.localPieces,
-              { id: `local-piece-${Date.now()}`, numero: Numero, titre: Titre_Morceau, style: Style, typeMorceau: safeType, partitions, source: 'local' },
+              { id: `local-piece-${Date.now()}`, numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, typeMorceau: safeType, partitions, source: 'local' },
             ];
             writeJson(STORAGE_KEYS.localPieces, state.localPieces);
           }
           state.pieceModal = null;
           render();
-          const payload = { Numero, Titre_Morceau, Style, typeMorceau: safeType, Type: typeLabel, pupitre, lienPdf };
+          const payload = { Numero, Titre_Morceau, Style, Annee: cleanAnnee, typeMorceau: sheetType, Type: sheetType, pupitre, lienPdf };
           pushNotification('partition', `${existing ? 'Partition modifiée' : 'Nouvelle partition'} : #${Numero} ${Titre_Morceau}${pupitre ? ` (${pupitre})` : ''}`);
           const res = await postBandAction('saveMorceau', payload);
           if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
@@ -2014,12 +2075,49 @@
               <section class="xl:col-span-5 rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 space-y-3">
                 <div class="flex items-baseline justify-between"><h2 class="font-display text-2xl font-bold">Répertoire annuel</h2><span class="text-xs text-neutral-500">${sortedRep.length} titres</span></div>
                 <input id="rep-search" type="search" value="${esc(state.repSearch)}" placeholder="Filtrer le répertoire..." class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
-                <ul class="divide-y divide-neutral-200 dark:divide-neutral-800 max-h-[420px] overflow-y-auto">
+                <ul class="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
                   ${sortedRep
-                    .map((p) => `<li class="py-2 flex items-center justify-between gap-2">
-                      <div class="flex items-center gap-3 min-w-0"><span class="font-mono-num text-xs font-bold text-[#ca8a04] dark:text-[#facc15] min-w-[28px]">#${p.numero}</span><span class="text-sm font-semibold truncate">${esc(p.titre)}</span></div>
-                      <button data-action="add-rep-item" data-cid="${esc(effCid)}" data-pid="${esc(p.id)}" data-num="${p.numero}" data-title="${esc(p.titre)}" class="min-h-[40px] min-w-[40px] rounded-xl bg-neutral-100 dark:bg-[#1b1b1f] hover:bg-[#facc15] hover:text-[#0a0a0b] font-bold">+</button>
-                    </li>`)
+                    .map((p) => {
+                      const placedSet = new Set();
+                      sets.forEach((sp, si) => {
+                        if (Array.isArray(sp.items) && sp.items.some((it) => it.pieceId === p.id || Number(it.numero) === Number(p.numero))) {
+                          placedSet.add(si + 1);
+                        }
+                      });
+                      const placedLabels = Array.from(placedSet).sort((a, b) => a - b).map((n) => `P${n}`);
+                      const isPlaced = placedLabels.length > 0;
+                      const tc = getPieceTypeConfig(p.typeMorceau);
+                      const isStandard = tc.value === 'standard';
+                      const typeBadge = tc.badgeLabel
+                        ? `<span class="text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${tc.badgeClass}">${esc(tc.badgeLabel)}</span>`
+                        : '';
+                      const placedBadge = isPlaced
+                        ? `<span title="Déjà présent dans ${esc(placedLabels.join(', '))}" class="text-[10px] font-mono-num font-bold px-1.5 py-0.5 rounded-md bg-white/80 text-amber-950 dark:bg-[#facc15]/20 dark:text-[#facc15] border border-[#eab308]/60 whitespace-nowrap shrink-0 leading-none">${esc(placedLabels.join(' · '))}</span>`
+                        : '';
+                      const numCls = isStandard ? 'text-[#ca8a04] dark:text-[#facc15]' : 'text-neutral-900 dark:text-[#facc15]';
+                      const btnCls = isPlaced
+                        ? 'bg-[#facc15] text-[#0a0a0b] border border-[#eab308] hover:bg-[#eab308] shadow-sm'
+                        : isStandard
+                        ? 'bg-neutral-100 dark:bg-[#1b1b1f] text-neutral-900 dark:text-[#facc15] hover:bg-[#facc15] hover:text-[#0a0a0b]'
+                        : 'bg-white/75 dark:bg-[#1b1b1f] border border-black/15 dark:border-neutral-700 text-neutral-900 dark:text-[#facc15] hover:bg-[#facc15] hover:border-[#eab308] hover:text-[#0a0a0b]';
+                      const btnTitle = isPlaced
+                        ? `Déjà dans ${placedLabels.join(', ')} — cliquer pour ajouter à ${activeSet.name}`
+                        : `Ajouter à ${activeSet.name}`;
+                      return `<li class="rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 transition ${tc.cardClass}">
+                        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                          <span class="font-mono-num text-xs font-bold min-w-[28px] shrink-0 ${numCls}">#${p.numero}</span>
+                          <div class="min-w-0 flex-1">
+                            <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                              <span class="text-sm font-semibold text-neutral-950 dark:text-white truncate max-w-full">${esc(p.titre)}</span>
+                              ${typeBadge}
+                              ${placedBadge}
+                            </div>
+                            ${p.style ? `<div class="text-xs truncate ${tc.metaClass}">${esc(p.style)}</div>` : ''}
+                          </div>
+                        </div>
+                        <button data-action="add-rep-item" data-cid="${esc(effCid)}" data-pid="${esc(p.id)}" data-num="${p.numero}" data-title="${esc(p.titre)}" title="${esc(btnTitle)}" aria-label="${esc(btnTitle)}" class="min-h-[40px] min-w-[40px] rounded-xl font-bold transition shrink-0 ${btnCls}">+</button>
+                      </li>`;
+                    })
                     .join('')}
                 </ul>
               </section>
@@ -2282,13 +2380,16 @@
           }
           if (state.pieceModal) {
             const pm = state.pieceModal;
-            const p = pm.piece || { id: '', numero: '', titre: '', style: '', typeMorceau: 'standard', partitions: {} };
+            const p = pm.piece || { id: '', numero: '', titre: '', style: '', annee: '', typeMorceau: 'standard', partitions: {} };
+            const curYear = String(new Date().getFullYear());
+            const curAnnee = (p.annee || '').trim() || curYear;
             const curType = normalizePieceType(p.typeMorceau);
             root.innerHTML = `<div data-action="close-modal" class="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
               <form id="piece-form" data-id="${esc(p.id || '')}" onclick="event.stopPropagation()" class="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 space-y-3">
                 <div class="flex justify-between items-center"><h2 class="font-display text-2xl font-bold">${pm.mode === 'edit' ? 'Modifier le morceau' : 'Ajouter un morceau'}</h2><button type="button" data-action="close-modal" class="min-h-[44px] min-w-[44px]">✕</button></div>
-                <div class="grid grid-cols-3 gap-3">
-                  <input type="number" name="Numero" min="1" value="${esc(p.numero)}" placeholder="N° *" required class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <input type="number" name="Numero" min="1" value="${esc(p.numero)}" placeholder="N° *" required class="col-span-1 min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                  <input type="text" inputmode="numeric" maxlength="10" name="Annee" value="${esc(curAnnee)}" placeholder="${curYear}" aria-label="Année" class="col-span-1 min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
                   <input name="Style" value="${esc(p.style || '')}" placeholder="Style" class="col-span-2 min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
                 </div>
                 <input name="Titre_Morceau" value="${esc(p.titre)}" placeholder="Titre du morceau *" required class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
@@ -2307,7 +2408,14 @@
                 <select id="piece-pupitre-select" name="pupitre" class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm">
                   ${ALL_PUPITRES.map((pup) => `<option value="${esc(pup)}" ${pm.pupitre === pup ? 'selected' : ''}>${esc(pup)}${pm.mode === 'edit' && p.partitions[pup] ? ' (PDF enregistré)' : ''}</option>`).join('')}
                 </select>
-                <input id="piece-url-input" type="url" name="lienPdf" value="${esc(pm.url || '')}" placeholder="https://drive.google.com/file/d/..." class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <label for="piece-url-input" class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Lien PDF ou Google Drive (optionnel)</label>
+                    <a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer" class="min-h-[28px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-[11px] font-semibold text-[#ca8a04] dark:text-[#facc15] hover:border-[#eab308] inline-flex items-center gap-1 whitespace-nowrap">↗ Ouvrir Drive</a>
+                  </div>
+                  <input id="piece-url-input" type="text" inputmode="url" name="lienPdf" value="${esc(pm.url || '')}" placeholder="Lien Google Drive, ID de fichier ou URL PDF..." class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                  <p id="piece-drive-hint" class="text-[11px] leading-snug text-neutral-500 dark:text-neutral-400">Astuce : collez un lien Drive incomplet ou un ID de fichier, il sera converti automatiquement.</p>
+                </div>
                 <div class="flex gap-2 pt-2">
                   <button type="button" data-action="close-modal" class="flex-1 min-h-[48px] rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold">Annuler</button>
                   <button type="submit" class="flex-1 min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] font-bold">Enregistrer</button>
@@ -2687,9 +2795,10 @@
               Numero: parseInt(String(fd.get('Numero') || ''), 10),
               Titre_Morceau: String(fd.get('Titre_Morceau') || '').trim(),
               Style: String(fd.get('Style') || '').trim(),
+              Annee: String(fd.get('Annee') || '').trim(),
               typeMorceau: String(fd.get('typeMorceau') || 'standard').trim(),
               pupitre: String(fd.get('pupitre') || '').trim(),
-              lienPdf: String(fd.get('lienPdf') || '').trim(),
+              lienPdf: normalizeDriveShareUrl(String(fd.get('lienPdf') || '')).url,
             });
           } else if (e.target.id === 'quick-add-form') {
             e.preventDefault();
@@ -2737,6 +2846,42 @@
             writeJson(STORAGE_KEYS.prefs, state.prefs);
             const readout = document.getElementById('prof-zoom-value');
             if (readout) readout.textContent = `${z}%`;
+          } else if (e.target.id === 'piece-url-input') {
+            const hint = document.getElementById('piece-drive-hint');
+            if (hint) {
+              hint.textContent = 'Astuce : collez un lien Drive incomplet ou un ID de fichier, il sera converti automatiquement.';
+              hint.className = 'text-[11px] leading-snug text-neutral-500 dark:text-neutral-400';
+            }
+          }
+        });
+
+        document.addEventListener('paste', (e) => {
+          if (e.target && e.target.id === 'piece-url-input') {
+            const pasted = e.clipboardData ? e.clipboardData.getData('text') : '';
+            const res = normalizeDriveShareUrl(pasted);
+            if (res.formatted) {
+              e.preventDefault();
+              e.target.value = res.url;
+              const hint = document.getElementById('piece-drive-hint');
+              if (hint) {
+                hint.textContent = 'Lien Google Drive formaté automatiquement.';
+                hint.className = 'text-[11px] leading-snug font-medium text-emerald-700 dark:text-emerald-400';
+              }
+            }
+          }
+        });
+
+        document.addEventListener('focusout', (e) => {
+          if (e.target && e.target.id === 'piece-url-input') {
+            const res = normalizeDriveShareUrl(e.target.value);
+            if (res.formatted) {
+              e.target.value = res.url;
+              const hint = document.getElementById('piece-drive-hint');
+              if (hint) {
+                hint.textContent = 'Lien Google Drive formaté automatiquement.';
+                hint.className = 'text-[11px] leading-snug font-medium text-emerald-700 dark:text-emerald-400';
+              }
+            }
           }
         });
 

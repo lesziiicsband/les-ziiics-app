@@ -15,6 +15,7 @@ import {
 import {
   findPartitionUrlForPupitre,
   formatPdfEmbedUrl,
+  getPieceTypeConfig,
   normalizeText,
 } from '../lib/constants';
 import { PdfViewerModal } from './PdfViewerModal';
@@ -124,6 +125,36 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
     if (!Number.isFinite(n) || n <= 0) return null;
     return repertoire.find((p) => p.numero === n) ?? null;
   }, [quickNum, repertoire]);
+
+  const placedPartsMap = useMemo(() => {
+    const byId = new Map<string, Set<number>>();
+    const byNum = new Map<number, Set<number>>();
+    currentSets.forEach((setPart, setIdx) => {
+      const partNum = setIdx + 1;
+      for (const item of setPart.items) {
+        if (item.pieceId) {
+          if (!byId.has(item.pieceId)) byId.set(item.pieceId, new Set());
+          byId.get(item.pieceId)!.add(partNum);
+        }
+        if (Number.isFinite(item.numero) && item.numero > 0) {
+          if (!byNum.has(item.numero)) byNum.set(item.numero, new Set());
+          byNum.get(item.numero)!.add(partNum);
+        }
+      }
+    });
+    return { byId, byNum };
+  }, [currentSets]);
+
+  const getPlacedPartLabels = (piece: { id: string; numero: number }): string[] => {
+    const parts = new Set<number>();
+    const fromId = placedPartsMap.byId.get(piece.id);
+    if (fromId) fromId.forEach((n) => parts.add(n));
+    const fromNum = placedPartsMap.byNum.get(piece.numero);
+    if (fromNum) fromNum.forEach((n) => parts.add(n));
+    return Array.from(parts)
+      .sort((a, b) => a - b)
+      .map((n) => `P${n}`);
+  };
 
   const saveSets = (nextSets: SetPart[]) => {
     onUpdateSetlist(effectiveContratId, nextSets.slice(0, MAX_SETS));
@@ -748,39 +779,83 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                 : 'Aucun morceau ne correspond au filtre.'}
             </p>
           ) : (
-            <ul className="divide-y divide-neutral-200 dark:divide-neutral-800 max-h-[420px] overflow-y-auto pr-1">
-              {sortedRepertoire.map((p) => (
-                <li
-                  key={p.id}
-                  className="py-2 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="font-mono-num text-xs font-bold text-[#ca8a04] dark:text-[#facc15] min-w-[28px]">
-                      #{p.numero}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-neutral-950 dark:text-white truncate">
-                        {p.titre}
-                      </div>
-                      {p.style && (
-                        <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                          {p.style}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      addItemToActiveSet({ id: p.id, numero: p.numero, titre: p.titre })
-                    }
-                    aria-label={`Ajouter ${p.titre} à ${activeSet.name}`}
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-100 dark:bg-[#1b1b1f] text-neutral-900 dark:text-[#facc15] hover:bg-[#facc15] hover:text-[#0a0a0b] transition shrink-0"
+            <ul className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
+              {sortedRepertoire.map((p) => {
+                const placedLabels = getPlacedPartLabels(p);
+                const isPlaced = placedLabels.length > 0;
+                const typeConfig = getPieceTypeConfig(p.typeMorceau);
+                const isStandard = typeConfig.value === 'standard';
+                return (
+                  <li
+                    key={p.id}
+                    className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 transition ${typeConfig.cardClass}`}
                   >
-                    <Plus className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                </li>
-              ))}
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span
+                        className={`font-mono-num text-xs font-bold min-w-[28px] shrink-0 ${
+                          isStandard
+                            ? 'text-[#ca8a04] dark:text-[#facc15]'
+                            : 'text-neutral-900 dark:text-[#facc15]'
+                        }`}
+                      >
+                        #{p.numero}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <div className="text-sm font-semibold text-neutral-950 dark:text-white truncate max-w-full">
+                            {p.titre}
+                          </div>
+                          {typeConfig.badgeLabel && (
+                            <span
+                              className={`text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${typeConfig.badgeClass}`}
+                            >
+                              {typeConfig.badgeLabel}
+                            </span>
+                          )}
+                          {isPlaced && (
+                            <span
+                              title={`Déjà présent dans ${placedLabels.join(', ')}`}
+                              className="text-[10px] font-mono-num font-bold px-1.5 py-0.5 rounded-md bg-white/80 text-amber-950 dark:bg-[#facc15]/20 dark:text-[#facc15] border border-[#eab308]/60 whitespace-nowrap shrink-0 leading-none"
+                            >
+                              {placedLabels.join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                        {p.style && (
+                          <div className={`text-xs truncate ${typeConfig.metaClass}`}>
+                            {p.style}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addItemToActiveSet({ id: p.id, numero: p.numero, titre: p.titre })
+                      }
+                      title={
+                        isPlaced
+                          ? `Déjà dans ${placedLabels.join(', ')} — cliquer pour ajouter à ${activeSet.name}`
+                          : `Ajouter à ${activeSet.name}`
+                      }
+                      aria-label={
+                        isPlaced
+                          ? `${p.titre} déjà dans ${placedLabels.join(', ')} — ajouter encore à ${activeSet.name}`
+                          : `Ajouter ${p.titre} à ${activeSet.name}`
+                      }
+                      className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition shrink-0 ${
+                        isPlaced
+                          ? 'bg-[#facc15] text-[#0a0a0b] border border-[#eab308] hover:bg-[#eab308] shadow-sm'
+                          : isStandard
+                          ? 'bg-neutral-100 dark:bg-[#1b1b1f] text-neutral-900 dark:text-[#facc15] hover:bg-[#facc15] hover:text-[#0a0a0b]'
+                          : 'bg-white/75 dark:bg-[#1b1b1f] border border-black/15 dark:border-neutral-700 text-neutral-900 dark:text-[#facc15] hover:bg-[#facc15] hover:border-[#eab308] hover:text-[#0a0a0b]'
+                      }`}
+                    >
+                      <Plus className="w-4 h-4 stroke-[2.5]" />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

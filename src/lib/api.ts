@@ -157,20 +157,23 @@ function normalizePiece(row: RawRow, index: number): RepertoirePiece {
     }
   }
 
+  const rawType = pickString(
+    row,
+    ['typeMorceau', 'Type_Morceau', 'Type', 'Categorie', 'Couleur'],
+    ''
+  );
+
   return {
     id,
     numero,
     titre,
     style:
       row.Style !== undefined && row.Style !== null ? String(row.Style).trim() : '',
-    annee:
-      row.Annee !== undefined && row.Annee !== null ? String(row.Annee).trim() : '',
+    annee: pickString(row, ['Annee', 'Année', 'Year'], ''),
     duree: pickString(row, ['Duree', 'Durée', 'Temps'], ''),
     tonalite: pickString(row, ['Tonalite', 'Tonalité', 'Key', 'Ton'], ''),
     notes: pickString(row, ['Notes', 'Commentaire', 'Indication'], ''),
-    typeMorceau: normalizePieceType(
-      pickString(row, ['typeMorceau', 'Type_Morceau', 'Type', 'Categorie', 'Couleur'], '')
-    ),
+    typeMorceau: rawType ? normalizePieceType(rawType) : undefined,
     partitions,
     source: 'api',
   };
