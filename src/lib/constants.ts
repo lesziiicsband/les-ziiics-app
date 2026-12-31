@@ -167,6 +167,7 @@ export function formatPdfEmbedUrl(url: string): {
     /drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
     /drive\.usercontent\.google\.com\/download\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
     /docs\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i,
+    /(?:drive|docs)\.google\.com\/[^?#]*\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
   ];
   for (const re of drivePatterns) {
     const match = trimmed.match(re);
@@ -187,6 +188,19 @@ export function formatPdfEmbedUrl(url: string): {
     isDrive: false,
     driveId: null,
   };
+}
+
+export function extractDriveFileId(url: string): string | null {
+  return formatPdfEmbedUrl(url).driveId;
+}
+
+export function getExternalPdfFallbackUrl(url: string): string {
+  const trimmed = (url || '').trim();
+  const { isDrive, driveId } = formatPdfEmbedUrl(trimmed);
+  if (isDrive && driveId) {
+    return `https://drive.google.com/file/d/${driveId}/view`;
+  }
+  return trimmed;
 }
 
 export function findPartitionUrlForPupitre(

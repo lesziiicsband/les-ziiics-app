@@ -16,6 +16,7 @@ import {
   PIECE_TYPES,
   findPartitionUrlForPupitre,
   formatPdfEmbedUrl,
+  getExternalPdfFallbackUrl,
   getPieceTypeConfig,
   normalizeDriveShareUrl,
   normalizePieceType,
@@ -654,6 +655,16 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                           <Download className="w-4 h-4 shrink-0" />
                         </button>
                       )}
+                      <a
+                        href={getExternalPdfFallbackUrl(matched.url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Ouvrir dans Google Drive / navigateur"
+                        aria-label={`Ouvrir ${piece.titre} dans Google Drive / navigateur`}
+                        className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-neutral-700 dark:text-neutral-300 hover:border-[#eab308] hover:text-[#ca8a04] dark:hover:text-[#facc15] inline-flex items-center justify-center transition shrink-0"
+                      >
+                        <ExternalLink className="w-4 h-4 shrink-0" />
+                      </a>
                     </>
                   ) : (
                     <span className={`text-xs py-2 ${typeConfig.metaClass}`}>

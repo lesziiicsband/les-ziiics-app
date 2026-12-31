@@ -139,6 +139,7 @@ export default function App() {
   const [toast, setToast] = useState<{
     message: string;
     variant: 'info' | 'success' | 'error';
+    action?: { label: string; href: string };
   } | null>(null);
   const toastTimerRef = React.useRef<number | null>(null);
   const activeMemberNameRef = React.useRef<string>('');
@@ -198,14 +199,19 @@ export default function App() {
   }, []);
 
   const showToast = useCallback(
-    (message: string, variant: 'info' | 'success' | 'error' = 'info') => {
+    (
+      message: string,
+      variant: 'info' | 'success' | 'error' = 'info',
+      action?: { label: string; href: string }
+    ) => {
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
       }
-      setToast({ message, variant });
+      setToast({ message, variant, action });
+      const duration = action ? 8500 : variant === 'error' ? 4500 : 3200;
       toastTimerRef.current = window.setTimeout(() => {
         setToast((prev) => (prev?.message === message ? null : prev));
-      }, variant === 'error' ? 4500 : 3200);
+      }, duration);
     },
     []
   );
@@ -929,12 +935,22 @@ export default function App() {
         showToast('Partition retirée du hors-ligne');
       } else {
         const res = await cachePdfUrlDetailed(url);
-        showToast(
-          res.ok
-            ? 'Hors ligne OK · PDF enregistré sur l’appareil'
-            : res.message || 'Mise en cache impossible',
-          res.ok ? 'success' : 'error'
-        );
+        if (res.ok) {
+          showToast('Hors ligne OK · PDF enregistré sur l’appareil', 'success');
+        } else {
+          showToast(
+            res.message || 'Mise en cache indisponible pour ce fichier.',
+            'info',
+            res.fallbackUrl
+              ? {
+                  label: res.isDrive
+                    ? 'Ouvrir dans Google Drive / navigateur'
+                    : 'Ouvrir dans le navigateur',
+                  href: res.fallbackUrl,
+                }
+              : undefined
+          );
+        }
       }
       const next = await getAllCachedPdfUrls();
       setCachedUrls(next);
@@ -949,8 +965,16 @@ export default function App() {
         showToast('Téléchargement PDF lancé et mis en cache', 'success');
       } else {
         showToast(
-          res.message || 'Téléchargement direct impossible pour ce fichier',
-          'error'
+          res.message || 'Téléchargement direct indisponible pour ce fichier.',
+          'info',
+          res.fallbackUrl
+            ? {
+                label: res.isDrive
+                  ? 'Ouvrir dans Google Drive / navigateur'
+                  : 'Ouvrir dans le navigateur',
+                href: res.fallbackUrl,
+              }
+            : undefined
         );
       }
       const next = await getAllCachedPdfUrls();
@@ -983,7 +1007,11 @@ export default function App() {
           okCount += 1;
         } else {
           failCount += 1;
-          if (res.reason === 'drive_auth_required' || res.reason === 'cors_blocked') {
+          if (
+            res.reason === 'drive_auth_required' ||
+            res.reason === 'cors_blocked' ||
+            res.reason === 'relay_error'
+          ) {
             blockedByDrive += 1;
           }
         }
@@ -1004,13 +1032,17 @@ export default function App() {
         showToast(`Hors ligne OK : ${okCount}/${urlList.length} PDF en cache`, 'success');
       } else if (blockedByDrive > 0) {
         showToast(
-          `${okCount}/${urlList.length} PDF en cache · ${blockedByDrive} bloqué(s) par Google Drive (accès direct sans authentification refusé)`,
-          'error'
+          `${okCount}/${urlList.length} PDF en cache · ${blockedByDrive} fichier(s) Drive non récupéré(s) via le relais.`,
+          'info',
+          {
+            label: 'Ouvrir dans Google Drive / navigateur',
+            href: 'https://drive.google.com/drive/my-drive',
+          }
         );
       } else {
         showToast(
           `Préchargement : ${okCount}/${urlList.length} PDF en cache (${failCount} échec(s))`,
-          'error'
+          'info'
         );
       }
     } finally {
@@ -1167,17 +1199,30 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-xs font-bold shadow-xl inline-flex items-center gap-2 max-w-[92vw] ${
+          className={`fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[75] px-4 py-2.5 rounded-xl text-xs font-bold shadow-xl flex flex-wrap items-center justify-center gap-2 max-w-[92vw] ${
             toast.variant === 'success'
               ? 'bg-emerald-600 text-white'
               : toast.variant === 'error'
               ? 'bg-rose-600 text-white'
-              : 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+              : 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#1b1b1f] dark:text-[#facc15] border border-[#facc15]/40'
           }`}
         >
-          {toast.variant === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
-          {toast.variant === 'error' && <AlertCircle className="w-4 h-4 shrink-0" />}
-          <span className="leading-snug">{toast.message}</span>
+          <div className="inline-flex items-center gap-2">
+            {toast.variant === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+            {toast.variant === 'error' && <AlertCircle className="w-4 h-4 shrink-0" />}
+            <span className="leading-snug">{toast.message}</span>
+          </div>
+          {toast.action && (
+            <a
+              href={toast.action.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[34px] px-3 rounded-lg bg-[#facc15] text-[#0a0a0b] font-bold inline-flex items-center gap-1 whitespace-nowrap hover:bg-[#eab308] transition"
+            >
+              <span>{toast.action.label}</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+          )}
         </div>
       )}
     </div>

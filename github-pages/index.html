@@ -470,6 +470,7 @@
             /drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
             /drive\.usercontent\.google\.com\/download\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
             /docs\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i,
+            /(?:drive|docs)\.google\.com\/[^?#]*\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
           ];
           for (const re of patterns) {
             const m = t.match(re);
@@ -483,6 +484,13 @@
             }
           }
           return { embedUrl: t, directUrl: t, isDrive: false, driveId: null };
+        };
+
+        const getExternalPdfFallbackUrl = (url) => {
+          const t = String(url || '').trim();
+          const info = formatPdfUrl(t);
+          if (info.isDrive && info.driveId) return `https://drive.google.com/file/d/${info.driveId}/view`;
+          return t;
         };
 
         const findPartitionForPupitre = (partitions, primary, secondary) => {
@@ -846,10 +854,57 @@
           const base = clean || 'partition';
           return base.toLowerCase().endsWith('.pdf') ? base : base + '.pdf';
         }
+        function base64ToPdfBlob(rawBase64) {
+          try {
+            const cleaned = String(rawBase64 || '').trim().replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+            if (!cleaned) return null;
+            const bin = atob(cleaned);
+            if (bin.length < 4) return null;
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            if (!isPdfMagicBytes(bytes.buffer)) return null;
+            return new Blob([bytes], { type: 'application/pdf' });
+          } catch { return null; }
+        }
+        async function fetchPdfViaAppsScript(fileId) {
+          if (!fileId || !APPS_SCRIPT_URL) return { ok: false };
+          try {
+            const r = await fetch(`${APPS_SCRIPT_URL}?action=getPdfBase64&fileId=${encodeURIComponent(fileId)}`, { method: 'GET', redirect: 'follow' });
+            if (!r.ok) return { ok: false, message: `Relais Google Apps Script indisponible (HTTP ${r.status}).` };
+            const text = (await r.text()).trim();
+            if (!text) return { ok: false, message: 'Réponse vide du relais Google Apps Script.' };
+            try {
+              const json = JSON.parse(text);
+              if (json.status === 'error') return { ok: false, message: (json.message && String(json.message).trim()) || 'Erreur du relais Google Apps Script.' };
+              const b64 = (typeof json.base64 === 'string' && json.base64) || (typeof json.pdfBase64 === 'string' && json.pdfBase64) || (typeof json.data === 'string' && json.data) || (typeof json.content === 'string' && json.content) || '';
+              if (b64) {
+                const blob = base64ToPdfBlob(b64);
+                if (blob) return { ok: true, blob };
+                return { ok: false, message: 'Données PDF reçues invalides.' };
+              }
+              return { ok: false, message: 'Le relais Google Apps Script ne renvoie pas encore le PDF en base64.' };
+            } catch {
+              if (/^(?:data:application\/pdf;base64,|JVBERi0)/i.test(text)) {
+                const blob = base64ToPdfBlob(text);
+                if (blob) return { ok: true, blob };
+              }
+              return { ok: false, message: 'Réponse inattendue du relais Google Apps Script.' };
+            }
+          } catch {
+            return { ok: false, message: 'Relais Google Apps Script injoignable.' };
+          }
+        }
         async function fetchVerifiedPdfBlob(rawUrl) {
-          if (!rawUrl || !isSafeUrl(rawUrl)) return { ok: false, canonicalUrl: rawUrl, reason: 'invalid_url', message: 'Lien PDF invalide (https:// requis).' };
+          if (!rawUrl || !isSafeUrl(rawUrl)) return { ok: false, canonicalUrl: rawUrl, fallbackUrl: rawUrl, isDrive: false, reason: 'invalid_url', message: 'Lien PDF invalide (https:// requis).' };
           const info = formatPdfUrl(rawUrl);
           const canonicalUrl = info.directUrl || rawUrl;
+          const fallbackUrl = getExternalPdfFallbackUrl(rawUrl);
+          let relayMsg = '';
+          if (info.isDrive && info.driveId) {
+            const relayRes = await fetchPdfViaAppsScript(info.driveId);
+            if (relayRes.ok && relayRes.blob) return { ok: true, blob: relayRes.blob, canonicalUrl, fallbackUrl, isDrive: true };
+            relayMsg = relayRes.message || '';
+          }
           const candidates = info.isDrive && info.driveId
             ? [`https://drive.google.com/uc?export=download&id=${info.driveId}`, `https://drive.usercontent.google.com/download?id=${info.driveId}&export=download&confirm=t`]
             : [canonicalUrl];
@@ -863,16 +918,18 @@
               }
               const ct = (r.headers.get('content-type') || '').toLowerCase();
               const buf = await r.arrayBuffer();
-              if (isPdfMagicBytes(buf)) return { ok: true, blob: new Blob([buf], { type: 'application/pdf' }), canonicalUrl };
+              if (isPdfMagicBytes(buf)) return { ok: true, blob: new Blob([buf], { type: 'application/pdf' }), canonicalUrl, fallbackUrl, isDrive: info.isDrive };
               if (ct.includes('text/html') && info.isDrive) sawAuth = true;
               else sawNotPdf = true;
             } catch { sawNet = true; }
           }
-          if (sawAuth) return { ok: false, canonicalUrl, reason: 'drive_auth_required', message: 'Google Drive bloque l’accès direct sans authentification. Partagez le fichier en « Tous les utilisateurs disposant du lien » ou utilisez le lien externe.' };
-          if (sawNotPdf) return { ok: false, canonicalUrl, reason: 'not_a_pdf', message: 'Le lien distant ne renvoie pas un fichier PDF lisible.' };
-          if (info.isDrive) return { ok: false, canonicalUrl, reason: 'cors_blocked', message: 'Google Drive bloque la mise en cache directe depuis le navigateur (CORS / authentification). Vérifiez le partage public ou ouvrez le lien externe.' };
-          if (sawNet) return { ok: false, canonicalUrl, reason: 'network_error', message: 'Téléchargement hors ligne bloqué par le serveur distant ou réseau indisponible.' };
-          return { ok: false, canonicalUrl, reason: 'network_error', message: 'Impossible de mettre le PDF en cache hors ligne.' };
+          if (info.isDrive) {
+            const detail = relayMsg ? `Mise en cache via le relais impossible (${relayMsg}).` : 'Mise en cache hors ligne indisponible pour ce fichier Drive.';
+            return { ok: false, canonicalUrl, fallbackUrl, isDrive: true, reason: sawAuth ? 'drive_auth_required' : (relayMsg ? 'relay_error' : 'cors_blocked'), message: `${detail} Vous pouvez l’ouvrir dans Google Drive / navigateur.` };
+          }
+          if (sawNotPdf) return { ok: false, canonicalUrl, fallbackUrl, isDrive: false, reason: 'not_a_pdf', message: 'Le lien distant ne renvoie pas un fichier PDF lisible. Ouvrez-le dans le navigateur.' };
+          if (sawNet) return { ok: false, canonicalUrl, fallbackUrl, isDrive: false, reason: 'network_error', message: 'Téléchargement hors ligne indisponible pour ce lien. Ouvrez-le dans le navigateur.' };
+          return { ok: false, canonicalUrl, fallbackUrl, isDrive: false, reason: 'network_error', message: 'Impossible de mettre le PDF en cache hors ligne.' };
         }
         async function getCachedPdfSet() {
           const out = new Set();
@@ -1297,7 +1354,7 @@
         }
 
         let toastTimer = null;
-        function showToast(message, variant = 'info') {
+        function showToast(message, variant = 'info', action = null) {
           const root = document.getElementById('toast-root');
           if (toastTimer) clearTimeout(toastTimer);
           const bg =
@@ -1305,9 +1362,12 @@
               ? 'bg-emerald-600 text-white'
               : variant === 'error'
               ? 'bg-rose-600 text-white'
-              : 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]';
-          root.innerHTML = `<div role="status" class="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl text-xs font-bold shadow-xl max-w-[92vw] truncate ${bg}">${esc(message)}</div>`;
-          toastTimer = setTimeout(() => { root.innerHTML = ''; }, variant === 'error' ? 4500 : 3200);
+              : 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#1b1b1f] dark:text-[#facc15] border border-[#facc15]/40';
+          const actionHtml = action && action.href && isSafeUrl(action.href)
+            ? `<a href="${esc(action.href)}" target="_blank" rel="noopener noreferrer" class="min-h-[34px] px-3 rounded-lg bg-[#facc15] text-[#0a0a0b] font-bold inline-flex items-center gap-1 whitespace-nowrap">${esc(action.label || 'Ouvrir')} ↗</a>`
+            : '';
+          root.innerHTML = `<div role="status" class="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-xl text-xs font-bold shadow-xl max-w-[92vw] flex flex-wrap items-center justify-center gap-2 ${bg}"><span class="leading-snug">${esc(message)}</span>${actionHtml}</div>`;
+          toastTimer = setTimeout(() => { root.innerHTML = ''; }, action ? 8500 : (variant === 'error' ? 4500 : 3200));
         }
 
         // Derived getters
@@ -2131,7 +2191,8 @@
                         m
                           ? `<button data-action="open-pdf" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(m.label)}" data-url="${esc(m.url)}" class="flex-1 min-h-[44px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold truncate">Ouvrir · ${esc(m.label)}</button>
                              <button data-action="toggle-cache" data-url="${esc(direct || m.url)}" data-cached="${cached ? '1' : '0'}" title="${cached ? 'Téléchargé hors ligne — retirer du cache' : 'Enregistrer en cache pour lecture hors ligne'}" class="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border text-xs font-bold shrink-0 ${cached ? 'border-emerald-400 text-emerald-800 dark:text-emerald-200 bg-emerald-100/80 dark:bg-emerald-950/50' : 'border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent'}">${cached ? '✓' : '☁'}</button>
-                             <button data-action="download-pdf" data-url="${esc(m.url)}" data-filename="${esc(`${String(p.numero).padStart(2, '0')}_${p.titre}_${m.label}`)}" title="Télécharger le fichier PDF sur le téléphone" aria-label="Télécharger le PDF ${esc(p.titre)}" class="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-xs font-bold shrink-0">↓</button>`
+                             <button data-action="download-pdf" data-url="${esc(m.url)}" data-filename="${esc(`${String(p.numero).padStart(2, '0')}_${p.titre}_${m.label}`)}" title="Télécharger le fichier PDF sur le téléphone" aria-label="Télécharger le PDF ${esc(p.titre)}" class="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-xs font-bold shrink-0">↓</button>
+                             <a href="${esc(getExternalPdfFallbackUrl(m.url))}" target="_blank" rel="noopener noreferrer" title="Ouvrir dans Google Drive / navigateur" aria-label="Ouvrir ${esc(p.titre)} dans Google Drive / navigateur" class="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-xs font-bold inline-flex items-center justify-center shrink-0">↗</a>`
                           : `<span class="text-xs ${tc.metaClass} py-2">Aucun PDF renseigné pour ${esc(targetPup)}</span>`
                       }
                     </div>
@@ -2465,7 +2526,7 @@
                     <div>PDF prêts hors ligne : <strong class="${state.cachedUrls.size ? 'text-emerald-700 dark:text-emerald-400' : ''}">${state.cachedUrls.size}</strong>${state.cachedUrls.size ? ' · Hors ligne OK' : ''}</div>
                     ${state.pendingSync.length ? `<div class="text-[#ca8a04] dark:text-[#facc15] font-bold">En attente d’envoi : ${state.pendingSync.length}</div>` : ''}
                   </div>
-                  ${state.offlineMeta && state.offlineMeta.failedCount > 0 ? `<p class="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">${state.offlineMeta.failedCount} PDF non mis en cache : Google Drive bloque souvent l’accès direct sans authentification ou partage public (« Tous les utilisateurs disposant du lien »).</p>` : ''}
+                  ${state.offlineMeta && state.offlineMeta.failedCount > 0 ? `<div class="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 space-y-2 leading-relaxed"><p>${state.offlineMeta.failedCount} PDF non mis en cache via le relais Google Apps Script. Vous pouvez ouvrir vos partitions directement dans Google Drive sans blocage.</p><a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer" class="min-h-[38px] px-3 rounded-lg border border-amber-400/70 dark:border-amber-700 bg-white/80 dark:bg-[#1b1b1f] text-amber-950 dark:text-[#facc15] font-bold inline-flex items-center gap-1.5">Ouvrir dans Google Drive / navigateur ↗</a></div>` : ''}
                   ${state.preloadProgress ? `<div class="text-xs font-mono-num">${state.preloadProgress.done}/${state.preloadProgress.total} PDF traités…</div>` : ''}
                   <button data-action="preload-offline" ${state.isPreloading ? 'disabled' : ''} class="w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">${state.isPreloading ? 'Préchargement…' : 'Tout précharger pour le hors-ligne'}</button>
                   <div class="flex gap-2">
@@ -2928,14 +2989,15 @@
             if (cached) { await uncachePdf(url); showToast('Partition retirée du hors-ligne'); }
             else {
               const res = await cachePdfDetailed(url);
-              showToast(res.ok ? 'Hors ligne OK · PDF enregistré sur l’appareil' : (res.message || 'Mise en cache impossible'), res.ok ? 'success' : 'error');
+              if (res.ok) showToast('Hors ligne OK · PDF enregistré sur l’appareil', 'success');
+              else showToast(res.message || 'Mise en cache indisponible pour ce fichier.', 'info', res.fallbackUrl ? { label: res.isDrive ? 'Ouvrir dans Google Drive / navigateur' : 'Ouvrir dans le navigateur', href: res.fallbackUrl } : null);
             }
             state.cachedUrls = await getCachedPdfSet();
             render();
           } else if (act === 'download-pdf') {
             const res = await downloadPdfFile(btn.dataset.url, btn.dataset.filename || 'partition');
             if (res.ok) showToast('Téléchargement PDF lancé et mis en cache', 'success');
-            else showToast(res.message || 'Téléchargement direct impossible pour ce fichier', 'error');
+            else showToast(res.message || 'Téléchargement direct indisponible pour ce fichier.', 'info', res.fallbackUrl ? { label: res.isDrive ? 'Ouvrir dans Google Drive / navigateur' : 'Ouvrir dans le navigateur', href: res.fallbackUrl } : null);
             state.cachedUrls = await getCachedPdfSet();
             render();
           } else if (act === 'select-set') { state.activeSetIdx = +btn.dataset.idx; render(); }
@@ -3022,7 +3084,7 @@
             for (let i = 0; i < list.length; i++) {
               const res = await cachePdfDetailed(list[i]);
               if (res.ok) ok++;
-              else { fail++; if (res.reason === 'drive_auth_required' || res.reason === 'cors_blocked') blockedByDrive++; }
+              else { fail++; if (res.reason === 'drive_auth_required' || res.reason === 'cors_blocked' || res.reason === 'relay_error') blockedByDrive++; }
               state.preloadProgress = { done: i + 1, total: list.length };
               render();
             }
@@ -3033,8 +3095,8 @@
             state.preloadProgress = null;
             if (!list.length) showToast('Données hors-ligne actualisées');
             else if (fail === 0) showToast(`Hors ligne OK : ${ok}/${list.length} PDF en cache`, 'success');
-            else if (blockedByDrive > 0) showToast(`${ok}/${list.length} PDF en cache · ${blockedByDrive} bloqué(s) par Google Drive (accès direct sans authentification refusé)`, 'error');
-            else showToast(`Préchargement : ${ok}/${list.length} PDF en cache (${fail} échec(s))`, 'error');
+            else if (blockedByDrive > 0) showToast(`${ok}/${list.length} PDF en cache · ${blockedByDrive} fichier(s) Drive non récupéré(s) via le relais.`, 'info', { label: 'Ouvrir dans Google Drive / navigateur', href: 'https://drive.google.com/drive/my-drive' });
+            else showToast(`Préchargement : ${ok}/${list.length} PDF en cache (${fail} échec(s))`, 'info');
             render();
           } else if (act === 'clear-pdfs') {
             if ('caches' in window) await caches.delete(PARTITIONS_CACHE_NAME);
