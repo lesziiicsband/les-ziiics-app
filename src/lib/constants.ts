@@ -149,37 +149,43 @@ export function getMapsUrl(lieu: string, explicitUrl?: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encoded}`;
 }
 
-export function formatPdfEmbedUrl(url: string): { embedUrl: string; directUrl: string; isDrive: boolean } {
+export function formatPdfEmbedUrl(url: string): {
+  embedUrl: string;
+  directUrl: string;
+  isDrive: boolean;
+  driveId: string | null;
+} {
   const trimmed = (url || '').trim();
   if (!trimmed) {
-    return { embedUrl: '', directUrl: '', isDrive: false };
+    return { embedUrl: '', directUrl: '', isDrive: false, driveId: null };
   }
 
-  // Convert Google Drive view links to embeddable /preview URLs
-  const driveFileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
-  if (driveFileMatch) {
-    const id = driveFileMatch[1];
-    return {
-      embedUrl: `https://drive.google.com/file/d/${id}/preview`,
-      directUrl: `https://drive.google.com/uc?export=download&id=${id}`,
-      isDrive: true,
-    };
-  }
-
-  const driveOpenMatch = trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
-  if (driveOpenMatch) {
-    const id = driveOpenMatch[1];
-    return {
-      embedUrl: `https://drive.google.com/file/d/${id}/preview`,
-      directUrl: `https://drive.google.com/uc?export=download&id=${id}`,
-      isDrive: true,
-    };
+  const drivePatterns: RegExp[] = [
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i,
+    /drive\.google\.com\/open\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
+    /drive\.google\.com\/uc\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
+    /drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
+    /drive\.usercontent\.google\.com\/download\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
+    /docs\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i,
+  ];
+  for (const re of drivePatterns) {
+    const match = trimmed.match(re);
+    if (match && match[1]) {
+      const id = match[1];
+      return {
+        embedUrl: `https://drive.google.com/file/d/${id}/preview`,
+        directUrl: `https://drive.google.com/uc?export=download&id=${id}`,
+        isDrive: true,
+        driveId: id,
+      };
+    }
   }
 
   return {
     embedUrl: trimmed,
     directUrl: trimmed,
     isDrive: false,
+    driveId: null,
   };
 }
 

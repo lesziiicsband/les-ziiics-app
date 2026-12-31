@@ -14,8 +14,9 @@ import {
   updateAppBadge,
 } from './lib/nativeNotifications';
 import {
-  cachePdfUrl,
+  cachePdfUrlDetailed,
   clearAllCachedPdfs,
+  downloadPdfToDevice,
   getAllCachedPdfUrls,
   removeCachedPdfUrl,
 } from './lib/pdfCache';
@@ -291,6 +292,10 @@ export default function App() {
                 delete updatedOv.annee;
                 itemChanged = true;
               }
+              if (remote.paroles && remote.paroles.trim() !== '' && updatedOv.paroles !== undefined) {
+                delete updatedOv.paroles;
+                itemChanged = true;
+              }
               if (remote.typeMorceau !== undefined && updatedOv.typeMorceau !== undefined) {
                 delete updatedOv.typeMorceau;
                 itemChanged = true;
@@ -420,6 +425,12 @@ export default function App() {
             : ov.annee !== undefined
               ? ov.annee
               : p.annee,
+        paroles:
+          p.paroles && p.paroles.trim() !== ''
+            ? p.paroles
+            : ov.paroles !== undefined
+              ? ov.paroles
+              : p.paroles,
         typeMorceau: p.typeMorceau !== undefined ? p.typeMorceau : ov.typeMorceau,
         partitions: ov.partitions ? { ...p.partitions, ...ov.partitions } : p.partitions,
       };
@@ -655,9 +666,11 @@ export default function App() {
 
   const handleSaveMorceau = useCallback(
     async (input: SaveMorceauInput) => {
-      const { existingPieceId, Numero, Titre_Morceau, Style, Annee, typeMorceau, pupitre, lienPdf } =
+      const { existingPieceId, Numero, Titre_Morceau, Style, Annee, paroles, typeMorceau, pupitre, lienPdf } =
         input;
       const cleanAnnee = (Annee || '').trim();
+      const rawParoles = (paroles || '').replace(/\r\n/g, '\n');
+      const cleanParoles = rawParoles.trim() ? rawParoles : '';
       const safeType = normalizePieceType(typeMorceau);
       const sheetType = toSheetPieceType(safeType);
       const existing = existingPieceId
@@ -686,6 +699,7 @@ export default function App() {
                     titre: Titre_Morceau,
                     style: Style,
                     annee: cleanAnnee,
+                    paroles: cleanParoles,
                     typeMorceau: safeType,
                     partitions: updatedPartitions,
                   }
@@ -707,6 +721,7 @@ export default function App() {
                       titre: Titre_Morceau,
                       style: Style,
                       annee: cleanAnnee,
+                      paroles: cleanParoles,
                       typeMorceau: safeType,
                       partitions: updatedPartitions,
                     }
@@ -724,6 +739,7 @@ export default function App() {
                 titre: Titre_Morceau,
                 style: Style,
                 annee: cleanAnnee,
+                paroles: cleanParoles,
                 typeMorceau: safeType,
                 partitions: updatedPartitions,
               },
@@ -739,6 +755,7 @@ export default function App() {
           titre: Titre_Morceau,
           style: Style,
           annee: cleanAnnee,
+          paroles: cleanParoles,
           typeMorceau: safeType,
           partitions: updatedPartitions,
           source: 'local',
@@ -755,6 +772,8 @@ export default function App() {
         Titre_Morceau,
         Style,
         Annee: cleanAnnee,
+        paroles: cleanParoles,
+        Paroles: cleanParoles,
         typeMorceau: sheetType,
         Type: sheetType,
         pupitre,
@@ -909,11 +928,29 @@ export default function App() {
         await removeCachedPdfUrl(url);
         showToast('Partition retirée du hors-ligne');
       } else {
-        const ok = await cachePdfUrl(url);
+        const res = await cachePdfUrlDetailed(url);
         showToast(
-          ok
-            ? 'Partition enregistrée hors-ligne'
-            : 'Mise en cache bloquée par le serveur distant'
+          res.ok
+            ? 'Hors ligne OK · PDF enregistré sur l’appareil'
+            : res.message || 'Mise en cache impossible',
+          res.ok ? 'success' : 'error'
+        );
+      }
+      const next = await getAllCachedPdfUrls();
+      setCachedUrls(next);
+    },
+    [showToast]
+  );
+
+  const handleDownloadPdf = useCallback(
+    async (url: string, filename: string) => {
+      const res = await downloadPdfToDevice(url, filename);
+      if (res.ok) {
+        showToast('Téléchargement PDF lancé et mis en cache', 'success');
+      } else {
+        showToast(
+          res.message || 'Téléchargement direct impossible pour ce fichier',
+          'error'
         );
       }
       const next = await getAllCachedPdfUrls();
@@ -938,11 +975,18 @@ export default function App() {
       const urlList = Array.from(urls);
       let okCount = 0;
       let failCount = 0;
+      let blockedByDrive = 0;
       setPreloadProgress({ done: 0, total: urlList.length });
       for (let i = 0; i < urlList.length; i += 1) {
-        const ok = await cachePdfUrl(urlList[i]);
-        if (ok) okCount += 1;
-        else failCount += 1;
+        const res = await cachePdfUrlDetailed(urlList[i]);
+        if (res.ok) {
+          okCount += 1;
+        } else {
+          failCount += 1;
+          if (res.reason === 'drive_auth_required' || res.reason === 'cors_blocked') {
+            blockedByDrive += 1;
+          }
+        }
         setPreloadProgress({ done: i + 1, total: urlList.length });
       }
       const nextCached = await getAllCachedPdfUrls();
@@ -954,11 +998,21 @@ export default function App() {
       };
       setOfflineMeta(meta);
       saveOfflineMeta(meta);
-      showToast(
-        urlList.length > 0
-          ? `Préchargement terminé : ${okCount}/${urlList.length} PDF`
-          : 'Données hors-ligne actualisées'
-      );
+      if (urlList.length === 0) {
+        showToast('Données hors-ligne actualisées');
+      } else if (failCount === 0) {
+        showToast(`Hors ligne OK : ${okCount}/${urlList.length} PDF en cache`, 'success');
+      } else if (blockedByDrive > 0) {
+        showToast(
+          `${okCount}/${urlList.length} PDF en cache · ${blockedByDrive} bloqué(s) par Google Drive (accès direct sans authentification refusé)`,
+          'error'
+        );
+      } else {
+        showToast(
+          `Préchargement : ${okCount}/${urlList.length} PDF en cache (${failCount} échec(s))`,
+          'error'
+        );
+      }
     } finally {
       setIsPreloading(false);
       window.setTimeout(() => setPreloadProgress(null), 1500);
@@ -1062,6 +1116,7 @@ export default function App() {
               sortMode={prefs.repertoireSort}
               cachedUrls={cachedUrls}
               onCacheToggle={handleCacheToggle}
+              onDownloadPdf={handleDownloadPdf}
               onSaveMorceau={handleSaveMorceau}
               onDeleteLocalPiece={handleDeleteLocalPiece}
             />
@@ -1122,7 +1177,7 @@ export default function App() {
         >
           {toast.variant === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
           {toast.variant === 'error' && <AlertCircle className="w-4 h-4 shrink-0" />}
-          <span className="truncate">{toast.message}</span>
+          <span className="leading-snug">{toast.message}</span>
         </div>
       )}
     </div>

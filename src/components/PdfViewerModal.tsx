@@ -12,7 +12,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { PARTITIONS_CACHE_NAME, formatPdfEmbedUrl, isSafeHttpUrl } from '../lib/constants';
+import { formatPdfEmbedUrl, isSafeHttpUrl } from '../lib/constants';
+import { getCachedPdfBuffer } from '../lib/pdfCache';
 import { useWakeLock } from '../lib/useWakeLock';
 
 interface PdfViewerModalProps {
@@ -251,20 +252,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
       try {
         const pdfjsLib = await loadPdfJs();
-        let buffer: ArrayBuffer | null = null;
-
-        if (typeof caches !== 'undefined' && directUrl) {
-          try {
-            const cache = await caches.open(PARTITIONS_CACHE_NAME);
-            const cachedResp =
-              (await cache.match(directUrl)) || (await cache.match(safeUrl));
-            if (cachedResp && cachedResp.ok && cachedResp.type !== 'opaque') {
-              buffer = await cachedResp.arrayBuffer();
-            }
-          } catch {
-            // ignore cache error
-          }
-        }
+        const buffer = await getCachedPdfBuffer(safeUrl);
 
         const loadingTask = buffer
           ? pdfjsLib.getDocument({ data: buffer })
@@ -523,7 +511,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               {isCached && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-[#facc15] font-semibold">Hors-ligne</span>
+                  <span className="text-emerald-400 font-semibold whitespace-nowrap">Hors ligne OK</span>
                 </>
               )}
             </div>

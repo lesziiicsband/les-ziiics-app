@@ -90,6 +90,7 @@ export interface PieceOverride {
   titre?: string;
   style?: string;
   annee?: string;
+  paroles?: string;
   typeMorceau?: PieceType;
   partitions?: Record<string, string>;
 }

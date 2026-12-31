@@ -68,6 +68,7 @@ export interface RepertoirePiece {
   duree?: string;
   tonalite?: string;
   notes?: string;
+  paroles?: string;
   typeMorceau?: PieceType;
   /** Map from pupitre name/group (or 'all' / 'tous') to PDF URL */
   partitions: Record<string, string>;

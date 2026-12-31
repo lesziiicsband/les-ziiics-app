@@ -162,6 +162,11 @@ function normalizePiece(row: RawRow, index: number): RepertoirePiece {
     ['typeMorceau', 'Type_Morceau', 'Type', 'Categorie', 'Couleur'],
     ''
   );
+  const rawParolesVal = row.Paroles ?? row.paroles ?? row.Lyrics ?? row.lyrics;
+  const paroles =
+    rawParolesVal !== undefined && rawParolesVal !== null
+      ? String(rawParolesVal).replace(/\r\n/g, '\n')
+      : '';
 
   return {
     id,
@@ -173,6 +178,7 @@ function normalizePiece(row: RawRow, index: number): RepertoirePiece {
     duree: pickString(row, ['Duree', 'Durée', 'Temps'], ''),
     tonalite: pickString(row, ['Tonalite', 'Tonalité', 'Key', 'Ton'], ''),
     notes: pickString(row, ['Notes', 'Commentaire', 'Indication'], ''),
+    paroles: paroles.trim() ? paroles : '',
     typeMorceau: rawType ? normalizePieceType(rawType) : undefined,
     partitions,
     source: 'api',

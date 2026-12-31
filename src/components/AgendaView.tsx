@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
   CalendarPlus,
@@ -165,7 +165,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   onDeleteLocalContrat,
   onSelectForSetlist,
 }) => {
-  const [selectedId, setSelectedId] = useState<string>(contrats[0]?.id ?? '');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [statutFilter, setStatutFilter] = useState<StatutFilter>('Confirmé');
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingContratId, setEditingContratId] = useState<string | null>(null);
@@ -217,8 +217,8 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   }, [sortedContrats, statutFilter]);
 
   const activeContrat = useMemo(() => {
-    if (filteredContrats.length === 0) return null;
-    return filteredContrats.find((c) => c.id === selectedId) ?? filteredContrats[0];
+    if (!selectedId || filteredContrats.length === 0) return null;
+    return filteredContrats.find((c) => c.id === selectedId) ?? null;
   }, [filteredContrats, selectedId]);
 
   const quorum = useMemo(
@@ -227,6 +227,29 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   );
 
   const myVote = activeMember && activeContrat ? activeContrat.votes[activeMember.ID] : undefined;
+
+  // Lock background page scroll while the contract detail overlay is open
+  useEffect(() => {
+    if (!activeContrat) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [activeContrat]);
+
+  // Allow closing the overlay with Escape when the edit/create modal is not open
+  useEffect(() => {
+    if (!activeContrat || modalMode !== null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeContrat, modalMode]);
 
   const openCreateModal = () => {
     setModalMode('create');
@@ -419,10 +442,8 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         })}
       </div>
 
-      {/* Main Layout */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left: Contract List or Empty State */}
-        <section className="xl:col-span-5 space-y-3">
+      {/* Main Layout: Pure Contract Cards List */}
+      <section className="space-y-3">
           {contrats.length === 0 ? (
             <div className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6">
               <div className="flex items-center gap-3 text-neutral-900 dark:text-white">
@@ -473,11 +494,12 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                     key={c.id}
                     role="button"
                     tabIndex={0}
-                    onClick={() => setSelectedId(c.id)}
+                    aria-expanded={isSelected}
+                    onClick={() => setSelectedId((prev) => (prev === c.id ? null : c.id))}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        setSelectedId(c.id);
+                        setSelectedId((prev) => (prev === c.id ? null : c.id));
                       }
                     }}
                     className={`w-full text-left rounded-2xl p-4 border transition-colors cursor-pointer ${
@@ -581,9 +603,41 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
           )}
         </section>
 
-        {/* Right: Contract Details + Decision + Voting + Quorum Gauge */}
-        <section className="xl:col-span-7 space-y-5">
-          {activeContrat && activeStatutConfig && (
+      {/* Fullscreen Contract Detail Overlay (Mode Scène style) */}
+      {activeContrat && activeStatutConfig && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Détails du contrat #${activeContrat.numero} : ${activeContrat.titre}`}
+          className="fixed inset-0 z-[55] flex flex-col bg-neutral-100 dark:bg-[#0a0a0b]"
+        >
+          {/* Sticky Stage-Style Header */}
+          <header className="flex items-center justify-between gap-3 px-4 min-h-[64px] bg-[#0a0a0b] text-white border-b border-neutral-800 pt-safe shrink-0">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-xs font-mono-num text-[#facc15] font-bold truncate">
+                <span>CONTRAT #{activeContrat.numero}</span>
+                <span aria-hidden="true">·</span>
+                <span>{formatFrenchDate(activeContrat.date)}</span>
+              </div>
+              <h2 className="font-display text-xl sm:text-2xl font-extrabold leading-tight truncate text-white">
+                {activeContrat.titre}
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSelectedId(null)}
+              aria-label="Fermer les détails du contrat"
+              className="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold inline-flex items-center gap-1.5 hover:bg-[#eab308] active:scale-[0.98] transition shrink-0"
+            >
+              <X className="w-4 h-4 stroke-[2.5]" />
+              <span>Quitter</span>
+            </button>
+          </header>
+
+          {/* Scrollable Overlay Content */}
+          <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-5 pb-12">
+            <div className="max-w-3xl mx-auto space-y-5">
             <div className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6 space-y-5">
               {/* Contract Headline + Status Badge + Edit/Delete */}
               <div className="flex items-start justify-between gap-3">
@@ -629,7 +683,10 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                   {activeContrat.source === 'local' && (
                     <button
                       type="button"
-                      onClick={() => onDeleteLocalContrat(activeContrat.id)}
+                      onClick={() => {
+                        onDeleteLocalContrat(activeContrat.id);
+                        setSelectedId(null);
+                      }}
                       aria-label="Supprimer ce contrat local"
                       className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition shrink-0"
                     >
@@ -804,7 +861,11 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 <div className="mt-3 flex justify-end">
                   <button
                     type="button"
-                    onClick={() => onSelectForSetlist(activeContrat.id)}
+                    onClick={() => {
+                      const targetId = activeContrat.id;
+                      setSelectedId(null);
+                      onSelectForSetlist(targetId);
+                    }}
                     className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-bold text-[#ca8a04] dark:text-[#facc15] hover:underline"
                   >
                     <span>Préparer la setlist de ce contrat →</span>
@@ -812,7 +873,6 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 </div>
               </div>
             </div>
-          )}
 
           {/* Quorum Gauge Panel */}
           <div className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6">
@@ -939,13 +999,15 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
               </div>
             )}
           </div>
-        </section>
-      </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Create / Edit Contract Modal */}
       {modalMode !== null && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
+          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
           onClick={closeModal}
         >
           <form

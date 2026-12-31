@@ -1,13 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   Check,
   FileMusic,
   GripVertical,
   Play,
   Plus,
   RotateCcw,
+  ScrollText,
   Search,
   Trash2,
   X,
@@ -18,6 +17,7 @@ import {
   getPieceTypeConfig,
   normalizeText,
 } from '../lib/constants';
+import { LyricsViewerModal } from './LyricsViewerModal';
 import { PdfViewerModal } from './PdfViewerModal';
 import type {
   Contrat,
@@ -97,6 +97,61 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
     pupitreLabel: string;
     url: string;
   } | null>(null);
+  const [activeLyrics, setActiveLyrics] = useState<{
+    title: string;
+    numero: number;
+    paroles: string;
+  } | null>(null);
+
+  const setListRef = useRef<HTMLUListElement | null>(null);
+  const repListRef = useRef<HTMLUListElement | null>(null);
+  const pendingScrollRef = useRef<{
+    pid: string;
+    anchorTop: number | null;
+    repListScrollTop: number | null;
+  } | null>(null);
+  const pointerDragCleanupRef = useRef<(() => void) | null>(null);
+  const currentSetsRef = useRef(currentSets);
+  currentSetsRef.current = currentSets;
+  const activeSetIdxRef = useRef(activeSetIdx);
+  activeSetIdxRef.current = activeSetIdx;
+  const effectiveContratIdRef = useRef(effectiveContratId);
+  effectiveContratIdRef.current = effectiveContratId;
+  const onUpdateSetlistRef = useRef(onUpdateSetlist);
+  onUpdateSetlistRef.current = onUpdateSetlist;
+
+  useEffect(() => {
+    return () => {
+      if (pointerDragCleanupRef.current) {
+        pointerDragCleanupRef.current();
+        pointerDragCleanupRef.current = null;
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const pending = pendingScrollRef.current;
+    if (!pending) return;
+    pendingScrollRef.current = null;
+    if (repListRef.current && pending.repListScrollTop !== null) {
+      repListRef.current.scrollTop = pending.repListScrollTop;
+    }
+    if (pending.anchorTop !== null) {
+      const escapedPid =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(pending.pid)
+          : pending.pid.replace(/["\\]/g, '\\$&');
+      const row = repListRef.current?.querySelector<HTMLElement>(
+        `li[data-rep-pid="${escapedPid}"]`
+      );
+      if (row) {
+        const delta = row.getBoundingClientRect().top - pending.anchorTop;
+        if (Math.abs(delta) > 0.5) {
+          window.scrollBy({ top: delta, behavior: 'auto' });
+        }
+      }
+    }
+  }, [currentSets]);
 
   const safeSetIdx = Math.min(activeSetIdx, currentSets.length - 1);
   const activeSet = currentSets[safeSetIdx];
@@ -160,7 +215,17 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
     onUpdateSetlist(effectiveContratId, nextSets.slice(0, MAX_SETS));
   };
 
-  const addItemToActiveSet = (piece: { id: string; numero: number; titre: string }) => {
+  const addItemToActiveSet = (
+    piece: { id: string; numero: number; titre: string },
+    anchorEl?: HTMLElement | null
+  ) => {
+    if (anchorEl) {
+      pendingScrollRef.current = {
+        pid: piece.id,
+        anchorTop: anchorEl.getBoundingClientRect().top,
+        repListScrollTop: repListRef.current ? repListRef.current.scrollTop : null,
+      };
+    }
     const newItem: SetlistItem = {
       instanceId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       pieceId: piece.id,
@@ -214,6 +279,91 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
     );
     saveSets(next);
   };
+
+  const startPointerDrag = useCallback((e: React.PointerEvent<HTMLElement>, fromIdx: number) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const cardEl = e.currentTarget.closest('li[data-set-item-idx]') as HTMLElement | null;
+    const listEl = setListRef.current;
+    if (!cardEl || !listEl) return;
+
+    e.preventDefault();
+    if (pointerDragCleanupRef.current) {
+      pointerDragCleanupRef.current();
+    }
+
+    const pointerId = e.pointerId;
+    const startY = e.clientY;
+    const startScrollY = window.scrollY;
+    let overIdx = fromIdx;
+    setDragIndex(fromIdx);
+    setDragOverIndex(fromIdx);
+
+    const handleMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      ev.preventDefault();
+      // Gentle edge auto-scroll during touch/mouse drag near viewport edges
+      if (ev.clientY < 80) {
+        window.scrollBy(0, -10);
+      } else if (ev.clientY > window.innerHeight - 80) {
+        window.scrollBy(0, 10);
+      }
+
+      const dy = (ev.clientY - startY) + (window.scrollY - startScrollY);
+      cardEl.style.transform = `translate3d(0, ${dy}px, 0) scale(1.02)`;
+
+      const cards = Array.from(listEl.querySelectorAll<HTMLElement>('li[data-set-item-idx]'));
+      if (cards.length === 0) return;
+      let nextOver = fromIdx;
+      for (let i = 0; i < cards.length; i++) {
+        const rect = cards[i].getBoundingClientRect();
+        const mid = rect.top + rect.height / 2;
+        if (ev.clientY < mid) {
+          nextOver = i;
+          break;
+        }
+        nextOver = i;
+      }
+      if (nextOver !== overIdx) {
+        overIdx = nextOver;
+        setDragOverIndex(nextOver);
+      }
+    };
+
+    const finish = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const shouldCommit = ev.type === 'pointerup' && overIdx !== fromIdx;
+      cleanup();
+      if (shouldCommit) {
+        const setsNow = currentSetsRef.current;
+        const si = Math.min(activeSetIdxRef.current, setsNow.length - 1);
+        const setNow = setsNow[si];
+        if (setNow && overIdx >= 0 && overIdx < setNow.items.length) {
+          const nextItems = [...setNow.items];
+          const [moved] = nextItems.splice(fromIdx, 1);
+          nextItems.splice(overIdx, 0, moved);
+          const nextSets = setsNow.map((s, idx) =>
+            idx === si ? { ...s, items: nextItems } : s
+          );
+          onUpdateSetlistRef.current(effectiveContratIdRef.current, nextSets.slice(0, MAX_SETS));
+        }
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      cardEl.style.transform = '';
+      setDragIndex(null);
+      setDragOverIndex(null);
+      pointerDragCleanupRef.current = null;
+    };
+
+    pointerDragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', handleMove, { passive: false });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  }, []);
 
   const togglePlayed = (instanceId: string) => {
     const next = currentSets.map((s, idx) =>
@@ -283,6 +433,24 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
     return Boolean(
       findPartitionUrlForPupitre(piece.partitions, pupitrePrincipal, pupitreSecondaire)
     );
+  };
+
+  const getLyricsForItem = (item: SetlistItem): string => {
+    const piece =
+      repertoire.find((p) => p.id === item.pieceId) ??
+      repertoire.find((p) => p.numero === item.numero);
+    if (!piece || !piece.paroles || !piece.paroles.trim()) return '';
+    return piece.paroles;
+  };
+
+  const openLyricsForItem = (item: SetlistItem) => {
+    const lyrics = getLyricsForItem(item);
+    if (!lyrics) return;
+    setActiveLyrics({
+      title: resolveItemTitle(item),
+      numero: item.numero,
+      paroles: lyrics,
+    });
   };
 
   const resolveItemTitle = (item: SetlistItem): string => {
@@ -386,6 +554,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           ) : (
             activeSet.items.map((item, idx) => {
               const hasPdf = hasPartitionForItem(item);
+              const hasLyrics = Boolean(getLyricsForItem(item));
               const title = resolveItemTitle(item);
               return (
                 <div
@@ -412,7 +581,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-mono-num text-neutral-400 truncate">
-                        #{idx + 1} · N° {item.numero}
+                        #{idx + 1}
                       </div>
                       <div
                         className={`font-display text-lg sm:text-xl font-extrabold leading-tight line-clamp-2 break-words ${
@@ -424,14 +593,29 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                     </div>
                   </button>
 
+                  {hasLyrics && (
+                    <button
+                      type="button"
+                      onClick={() => openLyricsForItem(item)}
+                      aria-label={`Ouvrir les paroles de ${title}`}
+                      title="Ouvrir les paroles"
+                      className={`w-14 sm:w-16 shrink-0 border-l border-neutral-800 flex flex-col items-center justify-center text-white hover:text-[#facc15] hover:bg-neutral-800 transition ${
+                        !hasPdf ? 'rounded-r-2xl' : ''
+                      }`}
+                    >
+                      <ScrollText className="w-5 h-5 shrink-0" />
+                      <span className="text-[10px] font-bold mt-1">Texte</span>
+                    </button>
+                  )}
+
                   {hasPdf && (
                     <button
                       type="button"
                       onClick={() => openPartitionForItem(item)}
                       aria-label={`Ouvrir la partition ${title}`}
-                      className="w-16 sm:w-20 shrink-0 rounded-r-2xl border-l border-neutral-800 flex flex-col items-center justify-center text-[#facc15] hover:bg-neutral-800 transition"
+                      className="w-14 sm:w-16 shrink-0 rounded-r-2xl border-l border-neutral-800 flex flex-col items-center justify-center text-[#facc15] hover:bg-neutral-800 transition"
                     >
-                      <FileMusic className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+                      <FileMusic className="w-5 h-5 shrink-0" />
                       <span className="text-[10px] font-bold mt-1">PDF</span>
                     </button>
                   )}
@@ -454,6 +638,15 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
             }
             onCacheToggle={onCacheToggle}
             onClose={() => setActivePdf(null)}
+          />
+        )}
+
+        {activeLyrics && (
+          <LyricsViewerModal
+            title={activeLyrics.title}
+            numero={activeLyrics.numero}
+            paroles={activeLyrics.paroles}
+            onClose={() => setActiveLyrics(null)}
           />
         )}
       </div>
@@ -638,44 +831,44 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
               </p>
             </div>
           ) : (
-            <ul className="space-y-2">
+            <ul ref={setListRef} className="space-y-2 relative">
               {activeSet.items.map((item, idx) => {
+                const piece =
+                  repertoire.find((p) => p.id === item.pieceId) ??
+                  repertoire.find((p) => p.numero === item.numero);
+                const typeConfig = getPieceTypeConfig(piece?.typeMorceau);
+                const isStandard = typeConfig.value === 'standard';
                 const hasPdf = hasPartitionForItem(item);
-                const isDragOver = dragOverIndex === idx && dragIndex !== idx;
+                const hasLyrics = Boolean(getLyricsForItem(item));
+                const isDragging = dragIndex === idx;
+                const isDragOver = dragOverIndex === idx && dragIndex !== null && dragIndex !== idx;
                 return (
                   <li
                     key={item.instanceId}
-                    draggable
-                    onDragStart={() => setDragIndex(idx)}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragOverIndex(idx);
-                    }}
-                    onDragLeave={() => setDragOverIndex(null)}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      if (dragIndex !== null) moveItem(dragIndex, idx);
-                      setDragIndex(null);
-                      setDragOverIndex(null);
-                    }}
-                    onDragEnd={() => {
-                      setDragIndex(null);
-                      setDragOverIndex(null);
-                    }}
-                    className={`flex items-center gap-2 rounded-xl border p-2 transition ${
-                      isDragOver
-                        ? 'border-[#facc15] bg-[#facc15]/10'
+                    data-set-item-idx={idx}
+                    className={`flex items-center gap-2 w-full max-w-full min-w-0 box-border overflow-hidden rounded-xl border p-2 select-none ${
+                      isDragging
+                        ? 'relative z-30 shadow-xl ring-2 ring-[#facc15] border-[#facc15] opacity-95 ' + typeConfig.cardClass
+                        : isDragOver
+                        ? 'border-[#facc15] ring-2 ring-[#facc15]/50 bg-[#facc15]/10 transition'
                         : item.played
-                        ? 'border-neutral-200 dark:border-neutral-800 bg-neutral-100/70 dark:bg-[#0e0e10] opacity-70'
-                        : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f]'
+                        ? `${typeConfig.cardClass} opacity-60 transition`
+                        : `${typeConfig.cardClass} transition`
                     }`}
                   >
-                    <span
-                      title="Glisser pour réorganiser"
-                      className="hidden sm:flex min-h-[40px] w-7 items-center justify-center text-neutral-400 cursor-grab active:cursor-grabbing shrink-0"
+                    <button
+                      type="button"
+                      onPointerDown={(e) => startPointerDrag(e, idx)}
+                      title="Maintenir et glisser pour réorganiser"
+                      aria-label="Glisser pour réorganiser"
+                      className={`min-h-[44px] w-7 -ml-0.5 flex items-center justify-center rounded-lg cursor-grab active:cursor-grabbing touch-none select-none shrink-0 transition ${
+                        isStandard
+                          ? 'text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                          : 'text-neutral-600/80 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white'
+                      }`}
                     >
-                      <GripVertical className="w-4 h-4" />
-                    </span>
+                      <GripVertical className="w-4 h-4 pointer-events-none" />
+                    </button>
 
                     <button
                       type="button"
@@ -684,61 +877,74 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                       className={`min-w-[44px] h-[44px] rounded-lg font-mono-num text-sm font-bold flex items-center justify-center shrink-0 transition ${
                         item.played
                           ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
-                          : 'bg-white dark:bg-[#121215] border border-neutral-300 dark:border-neutral-700 text-neutral-950 dark:text-white'
+                          : isStandard
+                          ? 'bg-neutral-50 dark:bg-[#1b1b1f] border border-neutral-300 dark:border-neutral-700 text-neutral-950 dark:text-white'
+                          : 'bg-white/85 dark:bg-[#121215]/85 border border-black/15 dark:border-white/20 text-neutral-950 dark:text-white'
                       }`}
                     >
                       {item.played ? <Check className="w-4 h-4 stroke-[3]" /> : item.numero}
                     </button>
 
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 overflow-hidden pr-1">
                       <div
-                        className={`text-sm font-bold truncate ${
+                        className={`text-sm font-bold leading-snug truncate ${
                           item.played
-                            ? 'line-through text-neutral-500'
+                            ? 'line-through text-neutral-500 dark:text-neutral-400'
                             : 'text-neutral-950 dark:text-white'
                         }`}
                       >
                         {resolveItemTitle(item)}
                       </div>
-                      <div className="text-[11px] font-mono-num text-neutral-500 dark:text-neutral-400">
-                        Position {idx + 1} · N° {item.numero}
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className={`text-[11px] font-mono-num font-medium shrink-0 ${typeConfig.metaClass}`}>
+                          #{idx + 1}
+                        </span>
+                        {typeConfig.badgeLabel && (
+                          <span
+                            className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-none ${typeConfig.badgeClass}`}
+                          >
+                            {typeConfig.badgeLabel}
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={!hasLyrics}
+                        onClick={() => openLyricsForItem(item)}
+                        aria-label={
+                          hasLyrics
+                            ? `Voir les paroles de ${resolveItemTitle(item)}`
+                            : 'Aucune parole renseignée'
+                        }
+                        title={hasLyrics ? 'Voir les paroles' : 'Aucune parole'}
+                        className={`min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg shrink-0 transition ${
+                          hasLyrics
+                            ? 'text-neutral-800 dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800'
+                            : 'text-neutral-400 opacity-25 cursor-default'
+                        }`}
+                      >
+                        <ScrollText className="w-4 h-4" />
+                      </button>
                       {hasPdf && (
                         <button
                           type="button"
                           onClick={() => openPartitionForItem(item)}
                           aria-label={`Ouvrir la partition ${resolveItemTitle(item)}`}
-                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#ca8a04] dark:text-[#facc15] hover:bg-neutral-200 dark:hover:bg-neutral-800 transition"
+                          title="Ouvrir la partition"
+                          className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-[#ca8a04] dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0"
                         >
                           <FileMusic className="w-4 h-4" />
                         </button>
                       )}
                       <button
                         type="button"
-                        onClick={() => moveItem(idx, idx - 1)}
-                        disabled={idx === 0}
-                        aria-label="Monter"
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-800 disabled:opacity-30 transition"
-                      >
-                        <ArrowUp className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveItem(idx, idx + 1)}
-                        disabled={idx === activeSet.items.length - 1}
-                        aria-label="Descendre"
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-800 disabled:opacity-30 transition"
-                      >
-                        <ArrowDown className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => removeItem(item.instanceId)}
                         aria-label="Retirer de la setlist"
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-neutral-200 dark:hover:bg-neutral-800 transition"
+                        title="Retirer de la setlist"
+                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -779,7 +985,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                 : 'Aucun morceau ne correspond au filtre.'}
             </p>
           ) : (
-            <ul className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
+            <ul ref={repListRef} className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
               {sortedRepertoire.map((p) => {
                 const placedLabels = getPlacedPartLabels(p);
                 const isPlaced = placedLabels.length > 0;
@@ -788,6 +994,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                 return (
                   <li
                     key={p.id}
+                    data-rep-pid={p.id}
                     className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 transition ${typeConfig.cardClass}`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -830,8 +1037,11 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        addItemToActiveSet({ id: p.id, numero: p.numero, titre: p.titre })
+                      onClick={(e) =>
+                        addItemToActiveSet(
+                          { id: p.id, numero: p.numero, titre: p.titre },
+                          e.currentTarget.closest('li[data-rep-pid]') as HTMLElement | null
+                        )
                       }
                       title={
                         isPlaced
@@ -874,6 +1084,15 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           }
           onCacheToggle={onCacheToggle}
           onClose={() => setActivePdf(null)}
+        />
+      )}
+
+      {activeLyrics && (
+        <LyricsViewerModal
+          title={activeLyrics.title}
+          numero={activeLyrics.numero}
+          paroles={activeLyrics.paroles}
+          onClose={() => setActiveLyrics(null)}
         />
       )}
     </div>

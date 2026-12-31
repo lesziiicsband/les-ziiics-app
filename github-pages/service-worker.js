@@ -58,20 +58,28 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // PDF partitions: Cache-first
+  // PDF partitions (including direct Google Drive export links): Cache-first without caching opaque HTML responses
   if (
     url.pathname.toLowerCase().endsWith('.pdf') ||
+    (url.hostname.includes('drive.google.com') && url.searchParams.get('export') === 'download') ||
+    (url.hostname.includes('drive.usercontent.google.com') && url.searchParams.get('export') === 'download') ||
     (request.headers.get('accept') || '').includes('application/pdf')
   ) {
     event.respondWith(
       caches.open(PARTITIONS_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
-        if (cached) return cached;
-        const response = await fetch(request);
-        if (response && (response.ok || response.type === 'opaque')) {
-          cache.put(request, response.clone());
+        if (cached && cached.ok && cached.type !== 'opaque') return cached;
+        try {
+          const response = await fetch(request);
+          const ct = (response.headers.get('content-type') || '').toLowerCase();
+          if (response && response.ok && response.type !== 'opaque' && !ct.includes('text/html')) {
+            cache.put(request, response.clone());
+          }
+          return response;
+        } catch (err) {
+          if (cached) return cached;
+          throw err;
         }
-        return response;
       })
     );
     return;
