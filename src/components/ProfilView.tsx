@@ -466,8 +466,18 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
             </div>
 
             {offlineMeta.failedCount > 0 && (
-              <div className="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
-                {offlineMeta.failedCount} PDF non mis en cache via le relais Google Apps Script.
+              <div className="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2 leading-relaxed">
+                <span>
+                  {offlineMeta.failedCount} PDF non préchargé(s) automatiquement.
+                </span>
+                <a
+                  href="https://drive.google.com/drive/my-drive"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-bold underline underline-offset-2 text-amber-950 dark:text-[#facc15] whitespace-nowrap"
+                >
+                  Ouvrir Drive ↗
+                </a>
               </div>
             )}
 

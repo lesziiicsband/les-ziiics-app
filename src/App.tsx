@@ -951,8 +951,14 @@ export default function App() {
           );
         } else {
           showToast(
-            res.message || 'Enregistrement hors ligne indisponible pour ce fichier.',
-            'info'
+            'Mise en cache indisponible pour ce fichier.',
+            'info',
+            res.fallbackUrl
+              ? {
+                  label: res.isDrive ? 'Télécharger via Drive' : 'Ouvrir le PDF',
+                  href: res.fallbackUrl,
+                }
+              : undefined
           );
         }
       }
@@ -973,8 +979,14 @@ export default function App() {
         );
       } else {
         showToast(
-          res.message || 'Enregistrement hors ligne indisponible pour ce fichier.',
-          'info'
+          'Téléchargement direct via Google Drive disponible.',
+          'info',
+          res.fallbackUrl
+            ? {
+                label: res.isDrive ? 'Télécharger via Drive' : 'Ouvrir le PDF',
+                href: res.fallbackUrl,
+              }
+            : undefined
         );
       }
       await refreshCachedUrls();
@@ -1035,8 +1047,12 @@ export default function App() {
         showToast(`Hors ligne OK : ${okCount}/${targets.length} PDF enregistrés`, 'success');
       } else if (blockedByDrive > 0) {
         showToast(
-          `${okCount}/${targets.length} PDF enregistrés · ${blockedByDrive} fichier(s) Drive non récupéré(s) via le relais.`,
-          'info'
+          `${okCount}/${targets.length} PDF enregistrés · ouvrez les autres depuis Google Drive.`,
+          'info',
+          {
+            label: 'Ouvrir Drive',
+            href: 'https://drive.google.com/drive/my-drive',
+          }
         );
       } else {
         showToast(

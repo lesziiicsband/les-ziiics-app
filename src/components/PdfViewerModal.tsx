@@ -117,8 +117,7 @@ type ViewerRenderMode =
   | 'canvas'
   | 'blob_iframe'
   | 'iframe'
-  | 'offline_missing'
-  | 'drive_relay_failed';
+  | 'offline_missing';
 
 export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   title,
@@ -152,7 +151,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const [renderMode, setRenderMode] = useState<ViewerRenderMode>('loading');
   const [localBlobUrl, setLocalBlobUrl] = useState<string>('');
   const [isLoadedLocally, setIsLoadedLocally] = useState<boolean>(false);
-  const [relayErrorMsg, setRelayErrorMsg] = useState<string>('');
   const [currentPage, setCurrentPage] = useState(1);
   const [numPages, setNumPages] = useState(0);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
@@ -297,7 +295,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       revokeObjectUrl();
       setLocalBlobUrl('');
       setIsLoadedLocally(false);
-      setRelayErrorMsg('');
       setCurrentPage(1);
       setNumPages(0);
 
@@ -333,7 +330,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         return;
       }
 
-      // Step 3: Online & Google Drive -> fetch via Google Apps Script relay FIRST to avoid Google account prompts
+      // Step 3: Online & Google Drive -> try Apps Script relay first; on failure open Drive preview normally inside the viewer
       if (isDrive && driveId) {
         const relayRes = await fetchPdfViaAppsScript(driveId);
         if (cancelled) return;
@@ -345,10 +342,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           await renderFromLocalBlob(relayRes.blob);
           return;
         }
-        setRelayErrorMsg(
-          relayRes.message || 'Impossible de récupérer ce fichier via le relais Google Apps Script.'
-        );
-        setRenderMode('drive_relay_failed');
+        setRenderMode('iframe');
         return;
       }
 
@@ -751,34 +745,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               >
                 Fermer
               </button>
-            </div>
-          ) : renderMode === 'drive_relay_failed' ? (
-            <div className="m-auto max-w-sm p-6 text-center space-y-3">
-              <p className="font-display text-2xl font-bold text-white leading-tight">
-                Lecture directe indisponible
-              </p>
-              <p className="text-sm text-neutral-300 leading-relaxed">
-                {relayErrorMsg ||
-                  'Le relais Google Apps Script n’a pas encore renvoyé ce PDF.'}
-              </p>
-              <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => setRenderMode('iframe')}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-xs font-bold hover:bg-[#eab308] transition"
-                >
-                  Essayer l’aperçu Drive
-                </button>
-                <a
-                  href={externalFallbackUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[44px] px-4 rounded-xl border border-neutral-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[#facc15] transition"
-                >
-                  <span>Ouvrir dans le navigateur</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              </div>
             </div>
           ) : renderMode === 'canvas' ? (
             <canvas

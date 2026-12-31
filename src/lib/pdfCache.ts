@@ -343,11 +343,14 @@ export async function fetchPdfViaAppsScript(fileId: string): Promise<{
     try {
       const json = JSON.parse(text) as Record<string, unknown>;
       if (json.status === 'error') {
-        const msg =
-          typeof json.message === 'string' && json.message.trim()
-            ? json.message.trim()
-            : 'Erreur du relais Google Apps Script.';
-        return { ok: false, message: msg };
+        const rawMsg = typeof json.message === 'string' ? json.message.trim() : '';
+        const isAuthError = /DriveApp|autoris|permission|auth|scope/i.test(rawMsg);
+        return {
+          ok: false,
+          message: isAuthError
+            ? 'Autorisation Google Drive requise côté script.'
+            : 'Relais indisponible pour le moment.',
+        };
       }
       const b64Candidate =
         (typeof json.base64 === 'string' && json.base64) ||
@@ -362,17 +365,17 @@ export async function fetchPdfViaAppsScript(fileId: string): Promise<{
       }
       return {
         ok: false,
-        message: 'Le relais Google Apps Script ne renvoie pas encore le PDF en base64.',
+        message: 'Relais indisponible pour ce fichier.',
       };
     } catch {
       if (/^(?:data:application\/pdf;base64,|JVBERi0)/i.test(text)) {
         const blob = base64ToPdfBlob(text);
         if (blob) return { ok: true, blob };
       }
-      return { ok: false, message: 'Réponse inattendue du relais Google Apps Script.' };
+      return { ok: false, message: 'Relais indisponible pour ce fichier.' };
     }
   } catch {
-    return { ok: false, message: 'Relais Google Apps Script injoignable.' };
+    return { ok: false, message: 'Relais indisponible pour le moment.' };
   }
 }
 
@@ -400,23 +403,21 @@ export async function fetchVerifiedPdfBlob(rawUrl: string): Promise<{
 
   const { canonicalUrl, candidates, isDrive, driveId, fallbackUrl } = getCandidateDownloadUrls(rawUrl);
 
-  // 1. For Google Drive files, use Google Apps Script relay FIRST to avoid browser CORS / Google account chooser prompts
+  // 1. For Google Drive files, try Google Apps Script relay first; if unauthorized/unavailable, provide direct Drive link
   if (isDrive && driveId) {
     const relayRes = await fetchPdfViaAppsScript(driveId);
     if (relayRes.ok && relayRes.blob) {
       return { ok: true, blob: relayRes.blob, canonicalUrl, fallbackUrl, isDrive: true, driveId };
     }
-    const detail = relayRes.message
-      ? `Enregistrement hors ligne impossible (${relayRes.message}).`
-      : 'Enregistrement hors ligne indisponible pour ce fichier Drive.';
+    const isAuth = /autoris|permission|drive/i.test(relayRes.message || '');
     return {
       ok: false,
       canonicalUrl,
-      fallbackUrl,
+      fallbackUrl: canonicalUrl || fallbackUrl,
       isDrive: true,
       driveId,
-      reason: 'relay_error',
-      message: detail,
+      reason: isAuth ? 'drive_auth_required' : 'relay_error',
+      message: 'Enregistrement direct via Google Drive disponible.',
     };
   }
 
