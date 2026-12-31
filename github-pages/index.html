@@ -145,6 +145,7 @@
           defaultTab: 'agenda',
           repertoireSort: 'numero',
           notificationsEnabled: false,
+          notificationCategories: { contrat: true, partition: true, setlist: true },
         };
 
         // -------------------------------------------------------------------
@@ -1174,7 +1175,19 @@
         // STATE
         // -------------------------------------------------------------------
         const state = {
-          prefs: { ...DEFAULT_PREFS, ...readJson(STORAGE_KEYS.prefs, {}) },
+          prefs: (() => {
+            const saved = readJson(STORAGE_KEYS.prefs, {});
+            const sc = saved && saved.notificationCategories ? saved.notificationCategories : {};
+            return {
+              ...DEFAULT_PREFS,
+              ...saved,
+              notificationCategories: {
+                contrat: sc.contrat !== false,
+                partition: sc.partition !== false,
+                setlist: sc.setlist !== false,
+              },
+            };
+          })(),
           activeTab: 'agenda',
           apiData: readJson(STORAGE_KEYS.apiCache, { membres: [], contrats: [], repertoire: [], setlists: [], syncedAt: '' }),
           localContrats: readJson(STORAGE_KEYS.localContrats, []),
@@ -1981,6 +1994,9 @@
         }
 
         function pushNotification(category, title) {
+          const cats = state.prefs.notificationCategories || {};
+          const categoryAllowed = cats[category] !== false;
+          if (!categoryAllowed) return;
           const member = getActiveMember();
           const author = member && member.Nom ? member.Nom : '';
           const item = {
@@ -1993,7 +2009,7 @@
           state.notifications = [item, ...state.notifications].slice(0, 100);
           writeJson(STORAGE_KEYS.notifications, state.notifications);
           updateAppBadge(getUnreadNotifCount());
-          if (state.prefs.notificationsEnabled === true && getNotifPermissionState() === 'granted') {
+          if (state.prefs.notificationsEnabled === true && categoryAllowed && getNotifPermissionState() === 'granted') {
             showNativeNotification(item);
           }
           if (navigator.onLine) {
@@ -2544,12 +2560,13 @@
                   return `<article class="rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${tc.cardClass}">
                     <div class="flex items-start gap-3">
                       <div class="font-mono-num text-base font-bold bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] min-w-[44px] h-[44px] px-2 rounded-xl flex items-center justify-center shrink-0">${String(p.numero).padStart(2, '0')}</div>
-                      <div class="min-w-0 flex-1">
-                        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-                          <h3 class="font-display text-xl font-bold leading-tight truncate max-w-full">${esc(p.titre)}</h3>
-                          ${tc.badgeLabel ? `<span class="text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${tc.badgeClass}">${esc(tc.badgeLabel)}</span>` : ''}
+                      <div class="min-w-0 flex-1 space-y-0.5">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                          <h3 class="font-display text-lg sm:text-xl font-bold leading-tight truncate min-w-0 flex-1">${esc(p.titre)}</h3>
+                          ${tc.badgeLabel ? `<span class="text-[10px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${tc.badgeClass}">${esc(tc.badgeLabel)}</span>` : ''}
                         </div>
-                        <div class="mt-0.5 text-xs ${tc.metaClass}">${[p.style, p.annee, p.source === 'local' ? 'Local' : ''].filter(Boolean).map(esc).join(' · ') || 'Répertoire'}</div>
+                        <div class="text-xs leading-snug truncate min-w-0 min-h-[1rem] ${tc.metaClass}">${p.style ? esc(p.style) : '<span class="opacity-45">—</span>'}</div>
+                        <div class="text-xs font-mono-num leading-snug truncate min-w-0 min-h-[1rem] ${tc.metaClass}">${p.annee ? esc(p.annee) : '<span class="opacity-45">—</span>'}${p.source === 'local' ? ' · Local' : ''}</div>
                       </div>
                       <button data-action="open-edit-piece" data-id="${esc(p.id)}" class="min-h-[40px] min-w-[40px] rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0" title="Modifier">✎</button>
                     </div>
@@ -2897,6 +2914,28 @@
                       <span class="inline-block w-2 h-2 rounded-full shrink-0 ${dotCls}"></span>
                       <span class="${txtCls}">État : ${esc(statusLabel)}</span>
                     </div>
+                    ${(() => {
+                      const cats = state.prefs.notificationCategories || {};
+                      const rows = [
+                        { key: 'contrat', label: 'Menu Agenda', desc: 'Ajout ou modification d’un contrat / sondage' },
+                        { key: 'partition', label: 'Menu Partitions', desc: 'Ajout ou modification d’une partition / morceau' },
+                        { key: 'setlist', label: 'Menu Setlists', desc: 'Ajout, modification ou validation d’une setlist' },
+                      ];
+                      return `<div class="pt-2 border-t border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200/80 dark:divide-neutral-800/80 ${isActive ? '' : 'opacity-70'}">
+                        ${rows.map((r) => {
+                          const on = cats[r.key] !== false;
+                          return `<div class="py-2.5 first:pt-1 last:pb-0 flex items-center justify-between gap-3">
+                            <div class="min-w-0">
+                              <div class="text-xs font-bold text-neutral-900 dark:text-neutral-100">${esc(r.label)}</div>
+                              <div class="text-[11px] text-neutral-500 dark:text-neutral-400 leading-snug">${esc(r.desc)}</div>
+                            </div>
+                            <button type="button" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="Notifications ${esc(r.label)}" data-action="toggle-notif-category" data-cat="${r.key}" class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${on ? 'bg-[#facc15] border-[#eab308]' : 'bg-neutral-200 dark:bg-neutral-700 border-neutral-300 dark:border-neutral-600'}">
+                              <span class="inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : 'translate-x-1'}"></span>
+                            </button>
+                          </div>`;
+                        }).join('')}
+                      </div>`;
+                    })()}
                     ${perm === 'denied' ? `<p class="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">Les notifications sont bloquées par votre navigateur ou votre téléphone. Réautorisez-les dans les paramètres du navigateur pour <b>Les Ziiics</b>.</p>` : ''}
                     ${!isActive && perm !== 'denied' && perm !== 'unsupported' ? `<p class="text-[11px] text-neutral-500 dark:text-neutral-400">L’historique reste consultable dans la cloche de l’en-tête même si les bannières du téléphone sont désactivées.</p>` : ''}
                   </section>`;
@@ -3090,7 +3129,7 @@
           }
           if (state.contratModal) {
             const cm = state.contratModal;
-            const c = cm.contrat || { numero: '', titre: '', date: '', heureRdv: '', plageHoraire: '', lieu: '', tenue: 'Jaune & Noir', tarif: '', statut: 'Proposition', notes: '' };
+            const c = cm.contrat || { numero: '', titre: '', date: '', heureRdv: '', plageHoraire: '', lieu: '', tenue: 'Jaune & Noir', tarif: '800', statut: 'Proposition', notes: '' };
             root.innerHTML = `<div data-action="close-modal" class="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
               <form id="contrat-form" data-mode="${cm.mode}" data-id="${esc(c.id || '')}" onclick="event.stopPropagation()" class="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 space-y-3">
                 <div class="flex justify-between items-center"><h2 class="font-display text-2xl font-bold">${cm.mode === 'edit' ? 'Modifier le contrat' : 'Nouveau contrat'}</h2><button type="button" data-action="close-modal" class="min-h-[44px] min-w-[44px]">✕</button></div>
@@ -3103,7 +3142,7 @@
                 <input name="titre" value="${esc(c.titre)}" placeholder="Titre / Événement" class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
                 <div class="grid grid-cols-2 gap-3">
                   <input type="date" name="date" value="${esc(c.date)}" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
-                  <input name="tarif" value="${esc(getEffectiveTarif(c.tarif, c.statut))}" inputmode="decimal" placeholder="Tarif (€)" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                  <input name="tarif" value="${esc(getEffectiveTarif(c.tarif, c.statut) || DEFAULT_CANCELLED_TARIF)}" inputmode="decimal" placeholder="800" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
                 </div>
                 <div class="grid grid-cols-2 gap-3">
                   <input name="heureRdv" value="${esc(c.heureRdv)}" placeholder="Heure de RDV" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
@@ -3588,6 +3627,17 @@
             } catch {
               updatePrefs({ notificationsEnabled: false });
             }
+          }
+          else if (act === 'toggle-notif-category') {
+            const cat = btn.dataset.cat;
+            if (!cat) return;
+            const prevCats = state.prefs.notificationCategories || { contrat: true, partition: true, setlist: true };
+            updatePrefs({
+              notificationCategories: {
+                ...prevCats,
+                [cat]: !(prevCats[cat] !== false),
+              },
+            });
           }
           else if (act === 'toggle-notif-read') {
             const id = btn.dataset.id;

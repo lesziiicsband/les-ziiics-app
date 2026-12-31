@@ -110,6 +110,11 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   defaultTab: 'agenda',
   repertoireSort: 'numero',
   notificationsEnabled: false,
+  notificationCategories: {
+    contrat: true,
+    partition: true,
+    setlist: true,
+  },
 };
 
 export function normalizeText(value: string): string {

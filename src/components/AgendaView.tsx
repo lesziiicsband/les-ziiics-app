@@ -261,7 +261,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     setPlageHoraire('');
     setLieu('');
     setTenue('Jaune & Noir');
-    setTarif('');
+    setTarif(DEFAULT_CANCELLED_TARIF);
     setStatut('Proposition');
     setNotes('');
     setFormError('');
@@ -277,7 +277,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     setPlageHoraire(contrat.plageHoraire);
     setLieu(contrat.lieu);
     setTenue(contrat.tenue);
-    setTarif(getEffectiveTarif(contrat.tarif, contrat.statut));
+    setTarif(getEffectiveTarif(contrat.tarif, contrat.statut) || DEFAULT_CANCELLED_TARIF);
     setStatut(contrat.statut);
     setNotes(contrat.notes || '');
     setFormError('');
@@ -1112,7 +1112,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                   inputMode="decimal"
                   value={tarif}
                   onChange={(e) => setTarif(e.target.value)}
-                  placeholder="1200"
+                  placeholder="800"
                   className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-mono-num text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
                 />
               </label>

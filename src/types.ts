@@ -107,6 +107,7 @@ export interface UserPreferences {
   defaultTab: TabId;
   repertoireSort: RepertoireSort;
   notificationsEnabled: boolean;
+  notificationCategories: Record<NotificationCategory, boolean>;
 }
 
 export interface PendingSyncAction {

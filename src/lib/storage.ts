@@ -41,6 +41,11 @@ export function loadPreferences(): UserPreferences {
     ...saved,
     pdfZoom: safeZoom,
     notificationsEnabled: saved.notificationsEnabled === true,
+    notificationCategories: {
+      contrat: saved.notificationCategories?.contrat !== false,
+      partition: saved.notificationCategories?.partition !== false,
+      setlist: saved.notificationCategories?.setlist !== false,
+    },
   };
 }
 

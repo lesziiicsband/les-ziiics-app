@@ -468,51 +468,29 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                   <div className="font-mono-num text-base font-bold bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] min-w-[44px] h-[44px] px-2 rounded-xl flex items-center justify-center shrink-0">
                     {String(piece.numero).padStart(2, '0')}
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      <h3 className="font-display text-xl font-bold tracking-tight text-neutral-950 dark:text-white leading-tight truncate max-w-full">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h3 className="font-display text-lg sm:text-xl font-bold tracking-tight text-neutral-950 dark:text-white leading-tight truncate min-w-0 flex-1">
                         {piece.titre}
                       </h3>
                       {typeConfig.badgeLabel && (
                         <span
-                          className={`text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${typeConfig.badgeClass}`}
+                          className={`text-[10px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${typeConfig.badgeClass}`}
                         >
                           {typeConfig.badgeLabel}
                         </span>
                       )}
                     </div>
                     <div
-                      className={`mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${typeConfig.metaClass}`}
+                      className={`text-xs leading-snug truncate min-w-0 min-h-[1rem] ${typeConfig.metaClass}`}
                     >
-                      {piece.style && <span>{piece.style}</span>}
-                      {piece.annee && (
-                        <>
-                          {piece.style && <span aria-hidden="true">·</span>}
-                          <span className="font-mono-num">{piece.annee}</span>
-                        </>
-                      )}
-                      {piece.tonalite && (
-                        <>
-                          {(piece.style || piece.annee) && <span aria-hidden="true">·</span>}
-                          <span>Ton : {piece.tonalite}</span>
-                        </>
-                      )}
-                      {piece.duree && (
-                        <>
-                          {(piece.style || piece.annee || piece.tonalite) && (
-                            <span aria-hidden="true">·</span>
-                          )}
-                          <span className="font-mono-num">{piece.duree}</span>
-                        </>
-                      )}
-                      {piece.source === 'local' && (
-                        <>
-                          {(piece.style || piece.annee || piece.tonalite || piece.duree) && (
-                            <span aria-hidden="true">·</span>
-                          )}
-                          <span>Local</span>
-                        </>
-                      )}
+                      {piece.style ? piece.style : <span className="opacity-45">—</span>}
+                    </div>
+                    <div
+                      className={`text-xs font-mono-num leading-snug truncate min-w-0 min-h-[1rem] ${typeConfig.metaClass}`}
+                    >
+                      {piece.annee ? piece.annee : <span className="opacity-45">—</span>}
+                      {piece.source === 'local' ? ' · Local' : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">

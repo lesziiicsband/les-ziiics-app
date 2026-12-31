@@ -573,6 +573,74 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
               </span>
             </div>
 
+            <div
+              className={`pt-2 border-t border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200/80 dark:divide-neutral-800/80 ${
+                notifActive ? '' : 'opacity-70'
+              }`}
+            >
+              {(
+                [
+                  {
+                    key: 'contrat',
+                    label: 'Menu Agenda',
+                    desc: 'Ajout ou modification d’un contrat / sondage',
+                  },
+                  {
+                    key: 'partition',
+                    label: 'Menu Partitions',
+                    desc: 'Ajout ou modification d’une partition / morceau',
+                  },
+                  {
+                    key: 'setlist',
+                    label: 'Menu Setlists',
+                    desc: 'Ajout, modification ou validation d’une setlist',
+                  },
+                ] as const
+              ).map((item) => {
+                const enabled = prefs.notificationCategories?.[item.key] !== false;
+                return (
+                  <div
+                    key={item.key}
+                    className="py-2.5 first:pt-1 last:pb-0 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100">
+                        {item.label}
+                      </div>
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-snug">
+                        {item.desc}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      aria-label={`Notifications ${item.label}`}
+                      onClick={() =>
+                        onUpdatePrefs({
+                          notificationCategories: {
+                            ...prefs.notificationCategories,
+                            [item.key]: !enabled,
+                          },
+                        })
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#facc15] focus:ring-offset-2 focus:ring-offset-white dark:focus:ring-offset-[#121215] ${
+                        enabled
+                          ? 'bg-[#facc15] border-[#eab308]'
+                          : 'bg-neutral-200 dark:bg-neutral-700 border-neutral-300 dark:border-neutral-600'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          enabled ? 'translate-x-5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
             {notifPermission === 'denied' && (
               <p className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
                 Les notifications sont bloquées par votre navigateur ou votre téléphone. Pour les réactiver, ouvrez les paramètres du site / de l’application et autorisez les notifications pour <strong>Les Ziiics</strong>.

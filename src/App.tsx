@@ -149,6 +149,7 @@ export default function App() {
   const setlistsRef = React.useRef<Record<string, ContractSetlist>>(setlists);
   const contratsRef = React.useRef<Contrat[]>([]);
   const notificationsEnabledRef = React.useRef<boolean>(prefs.notificationsEnabled);
+  const notificationCategoriesRef = React.useRef(prefs.notificationCategories);
 
   useEffect(() => {
     setlistsRef.current = setlists;
@@ -156,7 +157,8 @@ export default function App() {
 
   useEffect(() => {
     notificationsEnabledRef.current = prefs.notificationsEnabled;
-  }, [prefs.notificationsEnabled]);
+    notificationCategoriesRef.current = prefs.notificationCategories;
+  }, [prefs.notificationsEnabled, prefs.notificationCategories]);
 
   // Keep PWA home-screen / launcher badge synchronized with unread count
   useEffect(() => {
@@ -547,6 +549,8 @@ export default function App() {
   }, [allContrats]);
 
   const pushNotification = useCallback((category: NotificationCategory, title: string) => {
+    const categoryAllowed = notificationCategoriesRef.current?.[category] !== false;
+    if (!categoryAllowed) return;
     const author = activeMemberNameRef.current || undefined;
     const item: AppNotification = {
       id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -560,8 +564,12 @@ export default function App() {
       saveNotifications(next);
       return next;
     });
-    // Native device notification only when enabled in Profil and permitted by the system
-    if (notificationsEnabledRef.current && getNotificationPermissionState() === 'granted') {
+    // Native device notification only when master switch and menu switch are both enabled and permitted
+    if (
+      notificationsEnabledRef.current &&
+      categoryAllowed &&
+      getNotificationPermissionState() === 'granted'
+    ) {
       void showNativeNotification(item);
     }
     // Best-effort sync to Google Sheet if online (never blocks or alters existing sheet flows)
