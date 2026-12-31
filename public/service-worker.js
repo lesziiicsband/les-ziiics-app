@@ -8,6 +8,8 @@ const APP_SHELL = [
   '/manifest.json',
   '/logo.png',
   '/assets/aistudio/LZB_-_Logo_2026_HD_c4bace25.png',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -41,8 +43,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Google Apps Script API: Network-first with API cache fallback
+  // Google Apps Script API: Network-first with API cache fallback (skip large getPdfBase64 payloads; stored in IndexedDB)
   if (url.hostname.includes('script.google.com') || url.hostname.includes('script.googleusercontent.com')) {
+    if (url.searchParams.get('action') === 'getPdfBase64') return;
     event.respondWith(
       fetch(request)
         .then((response) => {

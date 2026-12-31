@@ -2,7 +2,14 @@ const SHELL_CACHE = 'les-ziiics-ghp-shell-v1';
 const API_CACHE = 'les-ziiics-ghp-api-v1';
 const PARTITIONS_CACHE = 'les-ziiics-partitions-v1';
 
-const APP_SHELL = ['./', './index.html', './manifest.json', './logo.png'];
+const APP_SHELL = [
+  './',
+  './index.html',
+  './manifest.json',
+  './logo.png',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -39,11 +46,12 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Google Apps Script API: Network-first with cache fallback
+  // Google Apps Script API: Network-first with cache fallback (skip large getPdfBase64 payloads; stored in IndexedDB)
   if (
     url.hostname.includes('script.google.com') ||
     url.hostname.includes('script.googleusercontent.com')
   ) {
+    if (url.searchParams.get('action') === 'getPdfBase64') return;
     event.respondWith(
       fetch(request)
         .then((response) => {

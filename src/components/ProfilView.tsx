@@ -466,19 +466,8 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
             </div>
 
             {offlineMeta.failedCount > 0 && (
-              <div className="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 space-y-2 leading-relaxed">
-                <p>
-                  {offlineMeta.failedCount} PDF non mis en cache via le relais Google Apps Script. Vous pouvez ouvrir vos partitions directement dans Google Drive sans blocage.
-                </p>
-                <a
-                  href="https://drive.google.com/drive/my-drive"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[38px] px-3 rounded-lg border border-amber-400/70 dark:border-amber-700 bg-white/80 dark:bg-[#1b1b1f] text-amber-950 dark:text-[#facc15] font-bold inline-flex items-center gap-1.5 hover:border-[#eab308] transition"
-                >
-                  <span>Ouvrir dans Google Drive / navigateur</span>
-                  <span aria-hidden="true">↗</span>
-                </a>
+              <div className="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                {offlineMeta.failedCount} PDF non mis en cache via le relais Google Apps Script.
               </div>
             )}
 

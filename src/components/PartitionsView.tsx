@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   Download,
   ExternalLink,
   FileMusic,
@@ -13,12 +14,12 @@ import {
   ALL_PUPITRES,
   PIECE_TYPES,
   findPartitionUrlForPupitre,
-  formatPdfEmbedUrl,
   getPieceTypeConfig,
   normalizeDriveShareUrl,
   normalizePieceType,
   normalizeText,
 } from '../lib/constants';
+import { isPdfCachedInSet, type PdfCacheMeta } from '../lib/pdfCache';
 import { PdfViewerModal } from './PdfViewerModal';
 import type { PieceType, RepertoirePiece, RepertoireSort } from '../types';
 
@@ -41,24 +42,15 @@ interface PartitionsViewProps {
   pdfZoom: number;
   sortMode: RepertoireSort;
   cachedUrls: Set<string>;
-  onCacheToggle: (url: string, currentlyCached: boolean) => Promise<void>;
+  onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
+  onDownloadPdf?: (url: string, filename: string, meta?: PdfCacheMeta) => Promise<void>;
+  onPdfCached?: () => Promise<void> | void;
   onSaveMorceau: (input: SaveMorceauInput) => void;
   onDeleteLocalPiece: (pieceId: string) => void;
 }
 
 type FilterMode = 'principal' | 'secondaire' | 'tous';
 type TypeFilterMode = 'tous' | PieceType;
-
-function sanitizePdfFilename(rawName: string): string {
-  const cleaned = rawName
-    .replace(/\.pdf$/i, '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 80);
-  return `${cleaned || 'partition'}.pdf`;
-}
 
 export const PartitionsView: React.FC<PartitionsViewProps> = ({
   repertoire,
@@ -68,6 +60,8 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   sortMode,
   cachedUrls,
   onCacheToggle,
+  onDownloadPdf,
+  onPdfCached,
   onSaveMorceau,
   onDeleteLocalPiece,
 }) => {
@@ -76,9 +70,11 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   const [search, setSearch] = useState('');
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingPiece, setEditingPiece] = useState<RepertoirePiece | null>(null);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [activePdf, setActivePdf] = useState<{
     title: string;
     numero: number;
+    pieceId: string;
     pupitreLabel: string;
     url: string;
   } | null>(null);
@@ -453,7 +449,13 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                     filterMode === 'principal' ? pupitreSecondaire : undefined
                   );
 
-            const { directUrl } = matched ? formatPdfEmbedUrl(matched.url) : { directUrl: '' };
+            const isCached = Boolean(
+              matched &&
+                isPdfCachedInSet(cachedUrls, matched.url, {
+                  pieceId: piece.id,
+                  pupitre: matched.matchedLabel,
+                })
+            );
             const allEntries = Object.entries(piece.partitions).filter(([, u]) => Boolean(u));
             const typeConfig = getPieceTypeConfig(piece.typeMorceau);
 
@@ -547,6 +549,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                           setActivePdf({
                             title: piece.titre,
                             numero: piece.numero,
+                            pieceId: piece.id,
                             pupitreLabel: label,
                             url,
                           })
@@ -569,6 +572,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                           setActivePdf({
                             title: piece.titre,
                             numero: piece.numero,
+                            pieceId: piece.id,
                             pupitreLabel: matched.matchedLabel,
                             url: matched.url,
                           })
@@ -577,20 +581,48 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                       >
                         Ouvrir · {matched.matchedLabel}
                       </button>
-                      <a
-                        href={directUrl || matched.url}
-                        download={sanitizePdfFilename(
-                          `${String(piece.numero).padStart(2, '0')}_${piece.titre}_${matched.matchedLabel}`
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Télécharger le fichier PDF sur le téléphone"
-                        aria-label={`Télécharger ${piece.titre}`}
-                        className="min-h-[44px] px-3.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-neutral-900 dark:text-white hover:border-[#eab308] inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap transition shrink-0"
+                      <button
+                        type="button"
+                        disabled={downloadingKey === `${piece.id}::${matched.matchedLabel}`}
+                        onClick={async () => {
+                          if (!onDownloadPdf) return;
+                          const dlKey = `${piece.id}::${matched.matchedLabel}`;
+                          setDownloadingKey(dlKey);
+                          try {
+                            await onDownloadPdf(
+                              matched.url,
+                              `${String(piece.numero).padStart(2, '0')}_${piece.titre}_${matched.matchedLabel}`,
+                              { pieceId: piece.id, pupitre: matched.matchedLabel }
+                            );
+                          } finally {
+                            setDownloadingKey(null);
+                          }
+                        }}
+                        title={
+                          isCached
+                            ? 'Enregistré hors ligne — cliquer pour télécharger le fichier sur le téléphone'
+                            : 'Enregistrer hors ligne et télécharger le PDF'
+                        }
+                        aria-label={
+                          isCached
+                            ? `Télécharger ${piece.titre} (déjà enregistré hors ligne)`
+                            : `Télécharger ${piece.titre}`
+                        }
+                        className={`min-h-[44px] px-3.5 rounded-xl border inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap transition shrink-0 disabled:opacity-60 ${
+                          isCached
+                            ? 'border-emerald-400/80 dark:border-emerald-600/80 bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 hover:border-emerald-500'
+                            : 'border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-neutral-900 dark:text-white hover:border-[#eab308]'
+                        }`}
                       >
-                        <Download className="w-4 h-4 shrink-0" />
-                        <span>Télécharger</span>
-                      </a>
+                        {downloadingKey === `${piece.id}::${matched.matchedLabel}` ? (
+                          <span className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin shrink-0" />
+                        ) : isCached ? (
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <Download className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{isCached ? 'Hors ligne' : 'Télécharger'}</span>
+                      </button>
                     </>
                   ) : (
                     <span className={`text-xs py-2 ${typeConfig.metaClass}`}>
@@ -849,14 +881,16 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
         <PdfViewerModal
           title={activePdf.title}
           numero={activePdf.numero}
+          pieceId={activePdf.pieceId}
           pupitreLabel={activePdf.pupitreLabel}
           url={activePdf.url}
           initialZoom={pdfZoom}
-          isCached={
-            cachedUrls.has(formatPdfEmbedUrl(activePdf.url).directUrl) ||
-            cachedUrls.has(activePdf.url)
-          }
+          isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
+            pieceId: activePdf.pieceId,
+            pupitre: activePdf.pupitreLabel,
+          })}
           onCacheToggle={onCacheToggle}
+          onPdfCached={onPdfCached}
           onClose={() => setActivePdf(null)}
         />
       )}

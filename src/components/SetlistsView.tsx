@@ -13,10 +13,10 @@ import {
 } from 'lucide-react';
 import {
   findPartitionUrlForPupitre,
-  formatPdfEmbedUrl,
   getPieceTypeConfig,
   normalizeText,
 } from '../lib/constants';
+import { isPdfCachedInSet, type PdfCacheMeta } from '../lib/pdfCache';
 import { LyricsViewerModal } from './LyricsViewerModal';
 import { PdfViewerModal } from './PdfViewerModal';
 import type {
@@ -41,7 +41,8 @@ interface SetlistsViewProps {
   pdfZoom: number;
   sortMode: RepertoireSort;
   cachedUrls: Set<string>;
-  onCacheToggle: (url: string, currentlyCached: boolean) => Promise<void>;
+  onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
+  onPdfCached?: () => Promise<void> | void;
 }
 
 const FREE_SESSION_ID = '__session_libre__';
@@ -65,6 +66,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   sortMode,
   cachedUrls,
   onCacheToggle,
+  onPdfCached,
 }) => {
   const effectiveContratId =
     selectedContratId && (selectedContratId === FREE_SESSION_ID || contrats.some((c) => c.id === selectedContratId))
@@ -94,6 +96,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   const [activePdf, setActivePdf] = useState<{
     title: string;
     numero: number;
+    pieceId: string;
     pupitreLabel: string;
     url: string;
   } | null>(null);
@@ -420,6 +423,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
     setActivePdf({
       title: piece.titre,
       numero: piece.numero,
+      pieceId: piece.id,
       pupitreLabel: match.matchedLabel,
       url: match.url,
     });
@@ -629,14 +633,16 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           <PdfViewerModal
             title={activePdf.title}
             numero={activePdf.numero}
+            pieceId={activePdf.pieceId}
             pupitreLabel={activePdf.pupitreLabel}
             url={activePdf.url}
             initialZoom={pdfZoom}
-            isCached={
-              cachedUrls.has(formatPdfEmbedUrl(activePdf.url).directUrl) ||
-              cachedUrls.has(activePdf.url)
-            }
+            isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
+              pieceId: activePdf.pieceId,
+              pupitre: activePdf.pupitreLabel,
+            })}
             onCacheToggle={onCacheToggle}
+            onPdfCached={onPdfCached}
             onClose={() => setActivePdf(null)}
           />
         )}
@@ -1075,14 +1081,16 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         <PdfViewerModal
           title={activePdf.title}
           numero={activePdf.numero}
+          pieceId={activePdf.pieceId}
           pupitreLabel={activePdf.pupitreLabel}
           url={activePdf.url}
           initialZoom={pdfZoom}
-          isCached={
-            cachedUrls.has(formatPdfEmbedUrl(activePdf.url).directUrl) ||
-            cachedUrls.has(activePdf.url)
-          }
+          isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
+            pieceId: activePdf.pieceId,
+            pupitre: activePdf.pupitreLabel,
+          })}
           onCacheToggle={onCacheToggle}
+          onPdfCached={onPdfCached}
           onClose={() => setActivePdf(null)}
         />
       )}

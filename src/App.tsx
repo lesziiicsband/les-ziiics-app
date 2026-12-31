@@ -16,8 +16,11 @@ import {
 import {
   cachePdfUrlDetailed,
   clearAllCachedPdfs,
+  countUniqueCachedPdfs,
+  downloadPdfToDevice,
   getAllCachedPdfUrls,
   removeCachedPdfUrl,
+  type PdfCacheMeta,
 } from './lib/pdfCache';
 import {
   enqueuePendingSync,
@@ -927,57 +930,82 @@ export default function App() {
     [buildSetlistApiPayload, pushNotification, showToast]
   );
 
+  const refreshCachedUrls = useCallback(async () => {
+    const next = await getAllCachedPdfUrls();
+    setCachedUrls(next);
+  }, []);
+
   const handleCacheToggle = useCallback(
-    async (url: string, currentlyCached: boolean) => {
+    async (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => {
       if (currentlyCached) {
-        await removeCachedPdfUrl(url);
+        await removeCachedPdfUrl(url, meta);
         showToast('Partition retirée du hors-ligne');
       } else {
-        const res = await cachePdfUrlDetailed(url);
+        const res = await cachePdfUrlDetailed(url, meta);
         if (res.ok) {
-          showToast('Hors ligne OK · PDF enregistré sur l’appareil', 'success');
+          showToast(
+            res.alreadyCached
+              ? 'Déjà enregistré hors ligne sur cet appareil'
+              : 'Hors ligne OK · PDF enregistré sur l’appareil',
+            'success'
+          );
         } else {
           showToast(
-            res.message || 'Mise en cache indisponible pour ce fichier.',
-            'info',
-            res.fallbackUrl
-              ? {
-                  label: res.isDrive
-                    ? 'Ouvrir dans Google Drive / navigateur'
-                    : 'Ouvrir dans le navigateur',
-                  href: res.fallbackUrl,
-                }
-              : undefined
+            res.message || 'Enregistrement hors ligne indisponible pour ce fichier.',
+            'info'
           );
         }
       }
-      const next = await getAllCachedPdfUrls();
-      setCachedUrls(next);
+      await refreshCachedUrls();
     },
-    [showToast]
+    [refreshCachedUrls, showToast]
   );
 
+  const handleDownloadPdf = useCallback(
+    async (url: string, filename: string, meta?: PdfCacheMeta) => {
+      const res = await downloadPdfToDevice(url, filename, meta);
+      if (res.ok) {
+        showToast(
+          res.alreadyCached
+            ? 'PDF déjà prêt hors ligne · téléchargement lancé'
+            : 'PDF enregistré hors ligne et téléchargé',
+          'success'
+        );
+      } else {
+        showToast(
+          res.message || 'Enregistrement hors ligne indisponible pour ce fichier.',
+          'info'
+        );
+      }
+      await refreshCachedUrls();
+    },
+    [refreshCachedUrls, showToast]
+  );
 
   const handlePreloadOffline = useCallback(async () => {
     setIsPreloading(true);
     try {
       await refreshData(true);
-      const urls = new Set<string>();
+      const targets: Array<{ url: string; meta: PdfCacheMeta }> = [];
+      const seenKeys = new Set<string>();
       for (const piece of allRepertoire) {
-        for (const u of Object.values(piece.partitions)) {
-          if (u) {
-            const { directUrl } = formatPdfEmbedUrl(u);
-            if (directUrl) urls.add(directUrl);
+        for (const [pupitre, u] of Object.entries(piece.partitions)) {
+          if (!u) continue;
+          const { directUrl } = formatPdfEmbedUrl(u);
+          const resolved = directUrl || u;
+          const dedupKey = `${resolved}::${piece.id}::${pupitre}`;
+          if (resolved && !seenKeys.has(dedupKey)) {
+            seenKeys.add(dedupKey);
+            targets.push({ url: u, meta: { pieceId: piece.id, pupitre } });
           }
         }
       }
-      const urlList = Array.from(urls);
       let okCount = 0;
       let failCount = 0;
       let blockedByDrive = 0;
-      setPreloadProgress({ done: 0, total: urlList.length });
-      for (let i = 0; i < urlList.length; i += 1) {
-        const res = await cachePdfUrlDetailed(urlList[i]);
+      setPreloadProgress({ done: 0, total: targets.length });
+      for (let i = 0; i < targets.length; i += 1) {
+        const res = await cachePdfUrlDetailed(targets[i].url, targets[i].meta);
         if (res.ok) {
           okCount += 1;
         } else {
@@ -990,7 +1018,7 @@ export default function App() {
             blockedByDrive += 1;
           }
         }
-        setPreloadProgress({ done: i + 1, total: urlList.length });
+        setPreloadProgress({ done: i + 1, total: targets.length });
       }
       const nextCached = await getAllCachedPdfUrls();
       setCachedUrls(nextCached);
@@ -1001,22 +1029,18 @@ export default function App() {
       };
       setOfflineMeta(meta);
       saveOfflineMeta(meta);
-      if (urlList.length === 0) {
+      if (targets.length === 0) {
         showToast('Données hors-ligne actualisées');
       } else if (failCount === 0) {
-        showToast(`Hors ligne OK : ${okCount}/${urlList.length} PDF en cache`, 'success');
+        showToast(`Hors ligne OK : ${okCount}/${targets.length} PDF enregistrés`, 'success');
       } else if (blockedByDrive > 0) {
         showToast(
-          `${okCount}/${urlList.length} PDF en cache · ${blockedByDrive} fichier(s) Drive non récupéré(s) via le relais.`,
-          'info',
-          {
-            label: 'Ouvrir dans Google Drive / navigateur',
-            href: 'https://drive.google.com/drive/my-drive',
-          }
+          `${okCount}/${targets.length} PDF enregistrés · ${blockedByDrive} fichier(s) Drive non récupéré(s) via le relais.`,
+          'info'
         );
       } else {
         showToast(
-          `Préchargement : ${okCount}/${urlList.length} PDF en cache (${failCount} échec(s))`,
+          `Préchargement : ${okCount}/${targets.length} PDF enregistrés (${failCount} échec(s))`,
           'info'
         );
       }
@@ -1031,6 +1055,8 @@ export default function App() {
     setCachedUrls(new Set());
     showToast('Cache PDF vidé');
   }, [showToast]);
+
+  const cachedPdfCount = useMemo(() => countUniqueCachedPdfs(cachedUrls), [cachedUrls]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f6f6f2] dark:bg-[#0a0a0b] text-neutral-950 dark:text-[#f5f5f0]">
@@ -1123,6 +1149,8 @@ export default function App() {
               sortMode={prefs.repertoireSort}
               cachedUrls={cachedUrls}
               onCacheToggle={handleCacheToggle}
+              onDownloadPdf={handleDownloadPdf}
+              onPdfCached={refreshCachedUrls}
               onSaveMorceau={handleSaveMorceau}
               onDeleteLocalPiece={handleDeleteLocalPiece}
             />
@@ -1143,6 +1171,7 @@ export default function App() {
               sortMode={prefs.repertoireSort}
               cachedUrls={cachedUrls}
               onCacheToggle={handleCacheToggle}
+              onPdfCached={refreshCachedUrls}
             />
           )}
 
@@ -1155,7 +1184,7 @@ export default function App() {
               effectivePupitreSecondaire={effectivePupitreSecondaire}
               lastSyncedAt={apiData.syncedAt}
               pendingCount={pendingSync.length}
-              cachedPdfCount={cachedUrls.size}
+              cachedPdfCount={cachedPdfCount}
               offlineMeta={offlineMeta}
               isPreloading={isPreloading}
               preloadProgress={preloadProgress}

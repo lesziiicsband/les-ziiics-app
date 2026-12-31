@@ -4,6 +4,7 @@ import {
   formatPdfEmbedUrl,
   getExternalPdfFallbackUrl,
   isSafeHttpUrl,
+  normalizeText,
 } from './constants';
 
 const IDB_NAME = 'les-ziiics-pdfs-v1';
@@ -17,8 +18,14 @@ export type PdfCacheFailureReason =
   | 'network_error'
   | 'invalid_url';
 
+export interface PdfCacheMeta {
+  pieceId?: string;
+  pupitre?: string;
+}
+
 export interface PdfCacheResult {
   ok: boolean;
+  alreadyCached?: boolean;
   reason?: PdfCacheFailureReason;
   message?: string;
   sizeBytes?: number;
@@ -31,6 +38,49 @@ interface StoredPdfEntry {
   url: string;
   blob: Blob;
   cachedAt: string;
+  rawUrl?: string;
+  driveId?: string | null;
+  pieceId?: string;
+  pupitre?: string;
+  pupitreKey?: string;
+}
+
+export function buildPiecePupitreCacheKey(pieceId?: string, pupitre?: string): string | null {
+  const pid = (pieceId || '').trim();
+  const pup = normalizeText(pupitre || '');
+  if (!pid || !pup) return null;
+  return `piece:${pid}::${pup}`;
+}
+
+export function buildDriveCacheKey(driveId?: string | null): string | null {
+  const id = (driveId || '').trim();
+  return id ? `drive:${id}` : null;
+}
+
+export function isPdfCachedInSet(
+  cachedKeys: Set<string>,
+  url?: string,
+  meta?: PdfCacheMeta
+): boolean {
+  if (!cachedKeys || cachedKeys.size === 0) return false;
+  if (url) {
+    const { directUrl, driveId } = formatPdfEmbedUrl(url);
+    if (directUrl && cachedKeys.has(directUrl)) return true;
+    if (cachedKeys.has(url)) return true;
+    const driveKey = buildDriveCacheKey(driveId);
+    if (driveKey && cachedKeys.has(driveKey)) return true;
+  }
+  const pieceKey = buildPiecePupitreCacheKey(meta?.pieceId, meta?.pupitre);
+  if (pieceKey && cachedKeys.has(pieceKey)) return true;
+  return false;
+}
+
+export function countUniqueCachedPdfs(cachedKeys: Set<string>): number {
+  let count = 0;
+  cachedKeys.forEach((k) => {
+    if (/^https?:\/\//i.test(k)) count += 1;
+  });
+  return count;
 }
 
 function openPdfDb(): Promise<IDBDatabase | null> {
@@ -52,15 +102,50 @@ function openPdfDb(): Promise<IDBDatabase | null> {
   });
 }
 
-async function idbPutPdf(url: string, blob: Blob): Promise<boolean> {
+async function idbPutPdf(
+  url: string,
+  blob: Blob,
+  extras?: { rawUrl?: string; driveId?: string | null; pieceId?: string; pupitre?: string }
+): Promise<boolean> {
   const db = await openPdfDb();
   if (!db) return false;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite');
       const store = tx.objectStore(IDB_STORE);
-      const entry: StoredPdfEntry = { url, blob, cachedAt: new Date().toISOString() };
-      store.put(entry);
+      const getReq = store.get(url);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as StoredPdfEntry | undefined;
+        const pieceId = (extras?.pieceId || existing?.pieceId || '').trim() || undefined;
+        const pupitre = (extras?.pupitre || existing?.pupitre || '').trim() || undefined;
+        const pupitreKey = pupitre ? normalizeText(pupitre) : existing?.pupitreKey;
+        const entry: StoredPdfEntry = {
+          url,
+          blob,
+          cachedAt: new Date().toISOString(),
+          rawUrl: extras?.rawUrl || existing?.rawUrl,
+          driveId: extras?.driveId ?? existing?.driveId ?? formatPdfEmbedUrl(url).driveId,
+          pieceId,
+          pupitre,
+          pupitreKey,
+        };
+        store.put(entry);
+      };
+      getReq.onerror = () => {
+        const pieceId = (extras?.pieceId || '').trim() || undefined;
+        const pupitre = (extras?.pupitre || '').trim() || undefined;
+        const entry: StoredPdfEntry = {
+          url,
+          blob,
+          cachedAt: new Date().toISOString(),
+          rawUrl: extras?.rawUrl,
+          driveId: extras?.driveId ?? formatPdfEmbedUrl(url).driveId,
+          pieceId,
+          pupitre,
+          pupitreKey: pupitre ? normalizeText(pupitre) : undefined,
+        };
+        store.put(entry);
+      };
       tx.oncomplete = () => {
         db.close();
         resolve(true);
@@ -99,6 +184,28 @@ async function idbGetPdf(url: string): Promise<Blob | null> {
   });
 }
 
+async function idbGetAllEntries(): Promise<StoredPdfEntry[]> {
+  const db = await openPdfDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => {
+        db.close();
+        resolve(Array.isArray(req.result) ? (req.result as StoredPdfEntry[]) : []);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve([]);
+      };
+    } catch {
+      db.close();
+      resolve([]);
+    }
+  });
+}
+
 async function idbDeletePdf(url: string): Promise<boolean> {
   const db = await openPdfDb();
   if (!db) return false;
@@ -117,28 +224,6 @@ async function idbDeletePdf(url: string): Promise<boolean> {
     } catch {
       db.close();
       resolve(false);
-    }
-  });
-}
-
-async function idbGetAllKeys(): Promise<string[]> {
-  const db = await openPdfDb();
-  if (!db) return [];
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).getAllKeys();
-      req.onsuccess = () => {
-        db.close();
-        resolve(Array.isArray(req.result) ? req.result.map(String) : []);
-      };
-      req.onerror = () => {
-        db.close();
-        resolve([]);
-      };
-    } catch {
-      db.close();
-      resolve([]);
     }
   });
 }
@@ -168,7 +253,6 @@ async function idbClearAll(): Promise<void> {
 function hasPdfMagicBytes(buffer: ArrayBuffer): boolean {
   if (buffer.byteLength < 4) return false;
   const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024));
-  // Search first 1KB for "%PDF" (some servers prepend a BOM or whitespace)
   for (let i = 0; i <= bytes.length - 4; i += 1) {
     if (
       bytes[i] === 0x25 && // %
@@ -234,7 +318,7 @@ function base64ToPdfBlob(rawBase64: string): Blob | null {
   }
 }
 
-async function fetchPdfViaAppsScript(fileId: string): Promise<{
+export async function fetchPdfViaAppsScript(fileId: string): Promise<{
   ok: boolean;
   blob?: Blob;
   message?: string;
@@ -256,7 +340,6 @@ async function fetchPdfViaAppsScript(fileId: string): Promise<{
       return { ok: false, message: 'Réponse vide du relais Google Apps Script.' };
     }
 
-    // Try JSON payload first (standard Apps Script response)
     try {
       const json = JSON.parse(text) as Record<string, unknown>;
       if (json.status === 'error') {
@@ -282,7 +365,6 @@ async function fetchPdfViaAppsScript(fileId: string): Promise<{
         message: 'Le relais Google Apps Script ne renvoie pas encore le PDF en base64.',
       };
     } catch {
-      // Fallback: raw base64 string (e.g. "JVBERi0..." or "data:application/pdf;base64,...")
       if (/^(?:data:application\/pdf;base64,|JVBERi0)/i.test(text)) {
         const blob = base64ToPdfBlob(text);
         if (blob) return { ok: true, blob };
@@ -294,12 +376,13 @@ async function fetchPdfViaAppsScript(fileId: string): Promise<{
   }
 }
 
-async function fetchVerifiedPdfBlob(rawUrl: string): Promise<{
+export async function fetchVerifiedPdfBlob(rawUrl: string): Promise<{
   ok: boolean;
   blob?: Blob;
   canonicalUrl: string;
   fallbackUrl: string;
   isDrive: boolean;
+  driveId: string | null;
   reason?: PdfCacheFailureReason;
   message?: string;
 }> {
@@ -309,6 +392,7 @@ async function fetchVerifiedPdfBlob(rawUrl: string): Promise<{
       canonicalUrl: rawUrl,
       fallbackUrl: rawUrl,
       isDrive: false,
+      driveId: null,
       reason: 'invalid_url',
       message: 'Lien PDF invalide (https:// requis).',
     };
@@ -316,18 +400,27 @@ async function fetchVerifiedPdfBlob(rawUrl: string): Promise<{
 
   const { canonicalUrl, candidates, isDrive, driveId, fallbackUrl } = getCandidateDownloadUrls(rawUrl);
 
-  // 1. For Google Drive files, try Google Apps Script relay FIRST to bypass browser CORS/auth blocks
-  let relayMessage = '';
+  // 1. For Google Drive files, use Google Apps Script relay FIRST to avoid browser CORS / Google account chooser prompts
   if (isDrive && driveId) {
     const relayRes = await fetchPdfViaAppsScript(driveId);
     if (relayRes.ok && relayRes.blob) {
-      return { ok: true, blob: relayRes.blob, canonicalUrl, fallbackUrl, isDrive: true };
+      return { ok: true, blob: relayRes.blob, canonicalUrl, fallbackUrl, isDrive: true, driveId };
     }
-    relayMessage = relayRes.message || '';
+    const detail = relayRes.message
+      ? `Enregistrement hors ligne impossible (${relayRes.message}).`
+      : 'Enregistrement hors ligne indisponible pour ce fichier Drive.';
+    return {
+      ok: false,
+      canonicalUrl,
+      fallbackUrl,
+      isDrive: true,
+      driveId,
+      reason: 'relay_error',
+      message: detail,
+    };
   }
 
-  // 2. Direct CORS fetch (non-Drive PDFs, or fallback if Apps Script relay isn't active yet)
-  let sawAuthHtml = false;
+  // 2. Direct CORS fetch for non-Drive PDFs
   let sawNotPdf = false;
   let sawCorsOrNetwork = false;
 
@@ -341,76 +434,30 @@ async function fetchVerifiedPdfBlob(rawUrl: string): Promise<{
       });
 
       if (!response.ok || response.type === 'opaque') {
-        if (response.status === 401 || response.status === 403) {
-          sawAuthHtml = true;
-        } else {
-          sawCorsOrNetwork = true;
-        }
+        sawCorsOrNetwork = true;
         continue;
       }
 
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
       const buffer = await response.arrayBuffer();
       if (hasPdfMagicBytes(buffer)) {
         const pdfBlob = new Blob([buffer], { type: 'application/pdf' });
-        return { ok: true, blob: pdfBlob, canonicalUrl, fallbackUrl, isDrive };
+        return { ok: true, blob: pdfBlob, canonicalUrl, fallbackUrl, isDrive: false, driveId: null };
       }
-
-      if (contentType.includes('text/html')) {
-        const snippet = new TextDecoder('utf-8', { fatal: false }).decode(
-          buffer.slice(0, Math.min(buffer.byteLength, 2048))
-        );
-        if (
-          isDrive &&
-          /servicelogin|accounts\.google\.com|sign in|connexion|acces refuse|request access/i.test(
-            snippet
-          )
-        ) {
-          sawAuthHtml = true;
-        } else if (isDrive) {
-          sawAuthHtml = true;
-        } else {
-          sawNotPdf = true;
-        }
-      } else {
-        sawNotPdf = true;
-      }
+      sawNotPdf = true;
     } catch {
       sawCorsOrNetwork = true;
     }
   }
 
-  if (isDrive) {
-    const detail = relayMessage
-      ? `Mise en cache via le relais impossible (${relayMessage}).`
-      : 'Mise en cache hors ligne indisponible pour ce fichier Drive.';
-    return {
-      ok: false,
-      canonicalUrl,
-      fallbackUrl,
-      isDrive: true,
-      reason: sawAuthHtml ? 'drive_auth_required' : relayMessage ? 'relay_error' : 'cors_blocked',
-      message: `${detail} Vous pouvez l’ouvrir dans Google Drive / navigateur.`,
-    };
-  }
   if (sawNotPdf) {
     return {
       ok: false,
       canonicalUrl,
       fallbackUrl,
       isDrive: false,
+      driveId: null,
       reason: 'not_a_pdf',
-      message: 'Le lien distant ne renvoie pas un fichier PDF lisible. Ouvrez-le dans le navigateur.',
-    };
-  }
-  if (sawCorsOrNetwork) {
-    return {
-      ok: false,
-      canonicalUrl,
-      fallbackUrl,
-      isDrive: false,
-      reason: 'network_error',
-      message: 'Téléchargement hors ligne indisponible pour ce lien. Ouvrez-le dans le navigateur.',
+      message: 'Le lien distant ne renvoie pas un fichier PDF lisible.',
     };
   }
   return {
@@ -418,13 +465,14 @@ async function fetchVerifiedPdfBlob(rawUrl: string): Promise<{
     canonicalUrl,
     fallbackUrl,
     isDrive: false,
-    reason: 'network_error',
-    message: 'Impossible de mettre le PDF en cache hors ligne.',
+    driveId: null,
+    reason: sawCorsOrNetwork ? 'network_error' : 'cors_blocked',
+    message: 'Impossible de télécharger ce PDF hors ligne.',
   };
 }
 
-export async function isPdfCached(url: string): Promise<boolean> {
-  const blob = await getCachedPdfBlob(url);
+export async function isPdfCached(url: string, meta?: PdfCacheMeta): Promise<boolean> {
+  const blob = await getCachedPdfBlob(url, meta);
   return Boolean(blob);
 }
 
@@ -436,26 +484,35 @@ export async function getAllCachedPdfUrls(): Promise<Set<string>> {
       const keys = await cache.keys();
       for (const req of keys) {
         const match = await cache.match(req);
-        // Only count real readable non-opaque responses as cached offline
         if (match && match.ok && match.type !== 'opaque') {
           result.add(req.url);
+          const dk = buildDriveCacheKey(formatPdfEmbedUrl(req.url).driveId);
+          if (dk) result.add(dk);
         }
       }
     } catch {
       // Cache API unavailable
     }
   }
-  const idbKeys = await idbGetAllKeys();
-  idbKeys.forEach((k) => result.add(k));
+  const entries = await idbGetAllEntries();
+  for (const entry of entries) {
+    if (!entry || !(entry.blob instanceof Blob)) continue;
+    if (entry.url) result.add(entry.url);
+    if (entry.rawUrl) result.add(entry.rawUrl);
+    const dk = buildDriveCacheKey(entry.driveId || formatPdfEmbedUrl(entry.url).driveId);
+    if (dk) result.add(dk);
+    const pk = buildPiecePupitreCacheKey(entry.pieceId, entry.pupitre || entry.pupitreKey);
+    if (pk) result.add(pk);
+  }
   return result;
 }
 
-export async function getCachedPdfBlob(url: string): Promise<Blob | null> {
-  if (!url) return null;
-  const { directUrl } = formatPdfEmbedUrl(url);
+export async function getCachedPdfBlob(url: string, meta?: PdfCacheMeta): Promise<Blob | null> {
+  const { directUrl, driveId } = formatPdfEmbedUrl(url || '');
   const candidates = Array.from(new Set([directUrl, url].filter(Boolean)));
 
-  if (typeof caches !== 'undefined') {
+  // 1. Exact lookup in Cache Storage
+  if (candidates.length > 0 && typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(PARTITIONS_CACHE_NAME);
       for (const key of candidates) {
@@ -472,12 +529,42 @@ export async function getCachedPdfBlob(url: string): Promise<Blob | null> {
     }
   }
 
+  // 2. Exact lookup in IndexedDB
   for (const key of candidates) {
     const blob = await idbGetPdf(key);
     if (blob) {
       const buf = await blob.arrayBuffer();
       if (hasPdfMagicBytes(buf)) {
-        return blob;
+        return blob.type === 'application/pdf'
+          ? blob
+          : new Blob([buf], { type: 'application/pdf' });
+      }
+    }
+  }
+
+  // 3. Fallback metadata lookup in IndexedDB (pieceId + pupitre, or Google Drive fileId)
+  const targetPieceId = (meta?.pieceId || '').trim();
+  const targetPupitreKey = normalizeText(meta?.pupitre || '');
+  if (driveId || (targetPieceId && targetPupitreKey)) {
+    const entries = await idbGetAllEntries();
+    for (const entry of entries) {
+      if (!(entry?.blob instanceof Blob)) continue;
+      const entryDriveId = entry.driveId || formatPdfEmbedUrl(entry.url).driveId;
+      const matchesDrive = Boolean(driveId && entryDriveId && entryDriveId === driveId);
+      const entryPupKey = entry.pupitreKey || normalizeText(entry.pupitre || '');
+      const matchesPiece = Boolean(
+        targetPieceId &&
+          targetPupitreKey &&
+          entry.pieceId === targetPieceId &&
+          entryPupKey === targetPupitreKey
+      );
+      if (matchesDrive || matchesPiece) {
+        const buf = await entry.blob.arrayBuffer();
+        if (hasPdfMagicBytes(buf)) {
+          return entry.blob.type === 'application/pdf'
+            ? entry.blob
+            : new Blob([buf], { type: 'application/pdf' });
+        }
       }
     }
   }
@@ -485,17 +572,26 @@ export async function getCachedPdfBlob(url: string): Promise<Blob | null> {
   return null;
 }
 
-export async function getCachedPdfBuffer(url: string): Promise<ArrayBuffer | null> {
-  const blob = await getCachedPdfBlob(url);
+export async function getCachedPdfBuffer(url: string, meta?: PdfCacheMeta): Promise<ArrayBuffer | null> {
+  const blob = await getCachedPdfBlob(url, meta);
   return blob ? blob.arrayBuffer() : null;
 }
 
-async function storeVerifiedPdfBlob(canonicalUrl: string, rawUrl: string, blob: Blob): Promise<void> {
+export async function storeVerifiedPdfBlob(
+  canonicalUrl: string,
+  rawUrl: string,
+  blob: Blob,
+  meta?: PdfCacheMeta
+): Promise<void> {
+  const pdfBlob =
+    blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+  const { driveId } = formatPdfEmbedUrl(canonicalUrl || rawUrl);
   let savedAny = false;
+
   if (typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(PARTITIONS_CACHE_NAME);
-      const response = new Response(blob, {
+      const response = new Response(pdfBlob, {
         status: 200,
         statusText: 'OK',
         headers: { 'Content-Type': 'application/pdf' },
@@ -506,10 +602,15 @@ async function storeVerifiedPdfBlob(canonicalUrl: string, rawUrl: string, blob: 
       // Fallback to IndexedDB below
     }
   }
-  const idbOk = await idbPutPdf(canonicalUrl, blob);
+
+  const idbOk = await idbPutPdf(canonicalUrl, pdfBlob, {
+    rawUrl,
+    driveId,
+    pieceId: meta?.pieceId,
+    pupitre: meta?.pupitre,
+  });
   if (idbOk) savedAny = true;
 
-  // Clean up any legacy broken opaque entry keyed by the raw Drive /view URL
   if (!savedAny) return;
   if (rawUrl && rawUrl !== canonicalUrl && typeof caches !== 'undefined') {
     try {
@@ -524,7 +625,34 @@ async function storeVerifiedPdfBlob(canonicalUrl: string, rawUrl: string, blob: 
   }
 }
 
-export async function cachePdfUrlDetailed(url: string): Promise<PdfCacheResult> {
+export async function cachePdfUrlDetailed(
+  url: string,
+  meta?: PdfCacheMeta
+): Promise<PdfCacheResult> {
+  const { directUrl, isDrive, driveId } = formatPdfEmbedUrl(url || '');
+  const canonicalUrl = directUrl || url;
+
+  // If already stored locally, attach pieceId/pupitre metadata without refetching
+  const existingBlob = await getCachedPdfBlob(url, meta);
+  if (existingBlob) {
+    if (meta?.pieceId || meta?.pupitre) {
+      await idbPutPdf(canonicalUrl, existingBlob, {
+        rawUrl: url,
+        driveId,
+        pieceId: meta.pieceId,
+        pupitre: meta.pupitre,
+      });
+    }
+    return {
+      ok: true,
+      alreadyCached: true,
+      sizeBytes: existingBlob.size,
+      resolvedUrl: canonicalUrl,
+      fallbackUrl: getExternalPdfFallbackUrl(url),
+      isDrive,
+    };
+  }
+
   const res = await fetchVerifiedPdfBlob(url);
   if (!res.ok || !res.blob) {
     return {
@@ -536,7 +664,7 @@ export async function cachePdfUrlDetailed(url: string): Promise<PdfCacheResult> 
       isDrive: res.isDrive,
     };
   }
-  await storeVerifiedPdfBlob(res.canonicalUrl, url, res.blob);
+  await storeVerifiedPdfBlob(res.canonicalUrl, url, res.blob, meta);
   return {
     ok: true,
     sizeBytes: res.blob.size,
@@ -546,8 +674,8 @@ export async function cachePdfUrlDetailed(url: string): Promise<PdfCacheResult> 
   };
 }
 
-export async function cachePdfUrl(url: string): Promise<boolean> {
-  const res = await cachePdfUrlDetailed(url);
+export async function cachePdfUrl(url: string, meta?: PdfCacheMeta): Promise<boolean> {
+  const res = await cachePdfUrlDetailed(url, meta);
   return res.ok;
 }
 
@@ -563,7 +691,11 @@ function triggerBrowserDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
 }
 
-export async function downloadPdfToDevice(url: string, filename: string): Promise<PdfCacheResult> {
+export async function downloadPdfToDevice(
+  url: string,
+  filename: string,
+  meta?: PdfCacheMeta
+): Promise<PdfCacheResult> {
   if (!url || !isSafeHttpUrl(url)) {
     return {
       ok: false,
@@ -572,15 +704,43 @@ export async function downloadPdfToDevice(url: string, filename: string): Promis
     };
   }
 
-  // Prefer already cached verified blob so downloads work even offline!
-  const cachedBlob = await getCachedPdfBlob(url);
+  const { directUrl, isDrive, driveId } = formatPdfEmbedUrl(url);
+  const canonicalUrl = directUrl || url;
+
+  // Prefer already-cached verified blob so downloads work offline with zero blocking error
+  const cachedBlob = await getCachedPdfBlob(url, meta);
   if (cachedBlob) {
-    triggerBrowserDownload(cachedBlob, filename);
+    if (meta?.pieceId || meta?.pupitre) {
+      await idbPutPdf(canonicalUrl, cachedBlob, {
+        rawUrl: url,
+        driveId,
+        pieceId: meta.pieceId,
+        pupitre: meta.pupitre,
+      });
+    }
+    try {
+      triggerBrowserDownload(cachedBlob, filename);
+    } catch {
+      // Non-blocking: file is already safely stored offline in IndexedDB
+    }
     return {
       ok: true,
+      alreadyCached: true,
       sizeBytes: cachedBlob.size,
-      resolvedUrl: formatPdfEmbedUrl(url).directUrl || url,
+      resolvedUrl: canonicalUrl,
       fallbackUrl: getExternalPdfFallbackUrl(url),
+      isDrive,
+    };
+  }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      reason: 'network_error',
+      message: 'Appareil hors ligne : ce PDF n’a pas encore été téléchargé.',
+      resolvedUrl: canonicalUrl,
+      fallbackUrl: getExternalPdfFallbackUrl(url),
+      isDrive,
     };
   }
 
@@ -596,8 +756,12 @@ export async function downloadPdfToDevice(url: string, filename: string): Promis
     };
   }
 
-  await storeVerifiedPdfBlob(fetched.canonicalUrl, url, fetched.blob);
-  triggerBrowserDownload(fetched.blob, filename);
+  await storeVerifiedPdfBlob(fetched.canonicalUrl, url, fetched.blob, meta);
+  try {
+    triggerBrowserDownload(fetched.blob, filename);
+  } catch {
+    // Non-blocking: file is safely stored in IndexedDB & Cache Storage for offline viewing
+  }
   return {
     ok: true,
     sizeBytes: fetched.blob.size,
@@ -607,11 +771,31 @@ export async function downloadPdfToDevice(url: string, filename: string): Promis
   };
 }
 
-export async function removeCachedPdfUrl(url: string): Promise<boolean> {
-  if (!url) return false;
-  const { directUrl } = formatPdfEmbedUrl(url);
-  const keys = Array.from(new Set([directUrl, url].filter(Boolean)));
+export async function removeCachedPdfUrl(url: string, meta?: PdfCacheMeta): Promise<boolean> {
+  if (!url && !meta?.pieceId) return false;
+  const { directUrl, driveId } = formatPdfEmbedUrl(url || '');
+  const keys = new Set([directUrl, url].filter(Boolean));
   let removed = false;
+
+  const targetPieceId = (meta?.pieceId || '').trim();
+  const targetPupitreKey = normalizeText(meta?.pupitre || '');
+  if (driveId || (targetPieceId && targetPupitreKey)) {
+    const entries = await idbGetAllEntries();
+    for (const entry of entries) {
+      const entryDriveId = entry.driveId || formatPdfEmbedUrl(entry.url).driveId;
+      const entryPupKey = entry.pupitreKey || normalizeText(entry.pupitre || '');
+      if (
+        (driveId && entryDriveId === driveId) ||
+        (targetPieceId &&
+          targetPupitreKey &&
+          entry.pieceId === targetPieceId &&
+          entryPupKey === targetPupitreKey)
+      ) {
+        keys.add(entry.url);
+      }
+    }
+  }
+
   if (typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(PARTITIONS_CACHE_NAME);

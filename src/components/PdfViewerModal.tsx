@@ -10,20 +10,28 @@ import {
   Minus,
   Plus,
   Trash2,
+  WifiOff,
   X,
 } from 'lucide-react';
-import { formatPdfEmbedUrl, isSafeHttpUrl } from '../lib/constants';
-import { getCachedPdfBuffer } from '../lib/pdfCache';
+import { formatPdfEmbedUrl, getExternalPdfFallbackUrl, isSafeHttpUrl } from '../lib/constants';
+import {
+  fetchPdfViaAppsScript,
+  getCachedPdfBlob,
+  storeVerifiedPdfBlob,
+  type PdfCacheMeta,
+} from '../lib/pdfCache';
 import { useWakeLock } from '../lib/useWakeLock';
 
 interface PdfViewerModalProps {
   title: string;
   numero?: number;
+  pieceId?: string;
   pupitreLabel: string;
   url: string;
   initialZoom: number;
   isCached: boolean;
-  onCacheToggle: (url: string, currentlyCached: boolean) => Promise<void>;
+  onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
+  onPdfCached?: () => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -104,14 +112,24 @@ function clampZoom(val: number): number {
   return Math.max(60, Math.min(200, Math.round(num)));
 }
 
+type ViewerRenderMode =
+  | 'loading'
+  | 'canvas'
+  | 'blob_iframe'
+  | 'iframe'
+  | 'offline_missing'
+  | 'drive_relay_failed';
+
 export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   title,
   numero,
+  pieceId,
   pupitreLabel,
   url,
   initialZoom,
   isCached,
   onCacheToggle,
+  onPdfCached,
   onClose,
 }) => {
   // Keep device screen awake while viewing a partition PDF
@@ -121,6 +139,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<PdfDocumentProxy | null>(null);
   const renderTaskRef = useRef<PdfRenderTask | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
   const flashTimerRef = useRef<number | null>(null);
   const resizeTimerRef = useRef<number | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number; t: number } | null>(null);
@@ -130,8 +149,10 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const [barsHidden, setBarsHidden] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // pdf.js rendering state
-  const [renderMode, setRenderMode] = useState<'loading' | 'canvas' | 'iframe'>('loading');
+  const [renderMode, setRenderMode] = useState<ViewerRenderMode>('loading');
+  const [localBlobUrl, setLocalBlobUrl] = useState<string>('');
+  const [isLoadedLocally, setIsLoadedLocally] = useState<boolean>(false);
+  const [relayErrorMsg, setRelayErrorMsg] = useState<string>('');
   const [currentPage, setCurrentPage] = useState(1);
   const [numPages, setNumPages] = useState(0);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
@@ -141,14 +162,22 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const [tapFeedback, setTapFeedback] = useState<'prev' | 'next' | null>(null);
 
   const safeUrl = isSafeHttpUrl(url) ? url : '';
-  const { embedUrl, directUrl, isDrive } = formatPdfEmbedUrl(safeUrl);
+  const { embedUrl, directUrl, isDrive, driveId } = formatPdfEmbedUrl(safeUrl);
+  const externalFallbackUrl = getExternalPdfFallbackUrl(safeUrl);
+  const effectiveCached = isCached || isLoadedLocally;
+
+  const revokeObjectUrl = useCallback(() => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, []);
 
   // Apply Profil default zoom whenever opening a new partition
   useEffect(() => {
     setZoom(clampZoom(initialZoom));
   }, [initialZoom, url]);
 
-  // Measure outer stage box using getBoundingClientRect (immune to scrollbar toggling loops!)
   const measureStage = useCallback(() => {
     const el = stageRef.current;
     if (!el) return;
@@ -158,7 +187,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     if (nextW <= 0 || nextH <= 0) return;
 
     setStageSize((prev) => {
-      // Ignore sub-2px jitter so the PDF never vibrates/oscillates
       if (Math.abs(prev.width - nextW) < 2 && Math.abs(prev.height - nextH) < 2) {
         return prev;
       }
@@ -166,7 +194,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     });
   }, []);
 
-  // Measure synchronously on mount and whenever bars are shown/hidden (plus one rAF for settled flex layout)
   useLayoutEffect(() => {
     measureStage();
     const raf = window.requestAnimationFrame(measureStage);
@@ -176,7 +203,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     return () => window.cancelAnimationFrame(raf);
   }, [measureStage, barsHidden, zoom]);
 
-  // Reset scroll to top on new PDF open or page turn
   useLayoutEffect(() => {
     if (stageRef.current) {
       stageRef.current.scrollTop = 0;
@@ -184,7 +210,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     }
   }, [url, currentPage]);
 
-  // Debounced window resize & orientation change listener only
   useEffect(() => {
     const onResize = () => {
       if (resizeTimerRef.current) window.clearTimeout(resizeTimerRef.current);
@@ -221,23 +246,58 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const goToNextPage = useCallback(() => {
     setCurrentPage((prev) => {
       if (numPages > 0 && prev >= numPages) return prev;
-      if (numPages === 0 && isDrive) return prev;
+      if (numPages === 0 && isDrive && !isLoadedLocally) return prev;
       triggerTapFeedback('next');
       return prev + 1;
     });
-  }, [isDrive, numPages, triggerTapFeedback]);
+  }, [isDrive, isLoadedLocally, numPages, triggerTapFeedback]);
 
-  // Load PDF document via pdf.js (offline Cache API first, seamless iframe fallback on CORS)
+  // Unified offline-first PDF loader:
+  // 1) Local IndexedDB / Cache Storage blob -> URL.createObjectURL(blob) -> pdf.js canvas (or local blob iframe)
+  // 2) If offline & missing -> clear offline message (NO Drive prompt / iframe)
+  // 3) If online & Drive -> fetch via Google Apps Script ?action=getPdfBase64&fileId=... -> cache locally -> render blob!
+  // 4) Never automatically redirect to Google Drive / "Sélectionner un compte"
   useEffect(() => {
     let cancelled = false;
 
-    const loadDocument = async () => {
-      if (!safeUrl) {
-        setRenderMode('iframe');
+    const renderFromLocalBlob = async (blob: Blob): Promise<void> => {
+      const pdfBlob =
+        blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+      const objUrl = URL.createObjectURL(pdfBlob);
+      if (cancelled) {
+        URL.revokeObjectURL(objUrl);
         return;
       }
+      revokeObjectUrl();
+      objectUrlRef.current = objUrl;
+      setLocalBlobUrl(objUrl);
+      setIsLoadedLocally(true);
 
-      setRenderMode('loading');
+      // Prefer pdf.js canvas rendering (pinch-zoom, crisp DPI, edge page turns)
+      try {
+        const [pdfjsLib, buffer] = await Promise.all([loadPdfJs(), pdfBlob.arrayBuffer()]);
+        if (cancelled) return;
+        const doc = await pdfjsLib.getDocument({ data: buffer }).promise;
+        if (cancelled) {
+          await doc.destroy();
+          return;
+        }
+        pdfDocRef.current = doc;
+        setNumPages(doc.numPages);
+        setRenderMode('canvas');
+      } catch {
+        // Offline before pdf.js CDN was cached, or pdf.js failed: render local blob URL directly in the same viewer!
+        if (!cancelled) {
+          setRenderMode('blob_iframe');
+        }
+      }
+    };
+
+    const loadDocument = async () => {
+      revokeObjectUrl();
+      setLocalBlobUrl('');
+      setIsLoadedLocally(false);
+      setRelayErrorMsg('');
       setCurrentPage(1);
       setNumPages(0);
 
@@ -250,15 +310,52 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         pdfDocRef.current = null;
       }
 
+      if (!safeUrl) {
+        setRenderMode('iframe');
+        return;
+      }
+
+      setRenderMode('loading');
+
+      const meta: PdfCacheMeta = { pieceId, pupitre: pupitreLabel };
+
+      // Step 1: Check local IndexedDB / Cache Storage FIRST (same experience online & offline)
+      const cachedBlob = await getCachedPdfBlob(safeUrl, meta);
+      if (cancelled) return;
+      if (cachedBlob) {
+        await renderFromLocalBlob(cachedBlob);
+        return;
+      }
+
+      // Step 2: Offline & not cached locally -> show clean message (no Drive iframe / account chooser)
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setRenderMode('offline_missing');
+        return;
+      }
+
+      // Step 3: Online & Google Drive -> fetch via Google Apps Script relay FIRST to avoid Google account prompts
+      if (isDrive && driveId) {
+        const relayRes = await fetchPdfViaAppsScript(driveId);
+        if (cancelled) return;
+        if (relayRes.ok && relayRes.blob) {
+          await storeVerifiedPdfBlob(directUrl || safeUrl, safeUrl, relayRes.blob, meta);
+          if (onPdfCached) {
+            void onPdfCached();
+          }
+          await renderFromLocalBlob(relayRes.blob);
+          return;
+        }
+        setRelayErrorMsg(
+          relayRes.message || 'Impossible de récupérer ce fichier via le relais Google Apps Script.'
+        );
+        setRenderMode('drive_relay_failed');
+        return;
+      }
+
+      // Step 4: Online non-Drive PDF -> try pdf.js direct, else iframe
       try {
         const pdfjsLib = await loadPdfJs();
-        const buffer = await getCachedPdfBuffer(safeUrl);
-
-        const loadingTask = buffer
-          ? pdfjsLib.getDocument({ data: buffer })
-          : pdfjsLib.getDocument(directUrl || safeUrl);
-
-        const doc = await loadingTask.promise;
+        const doc = await pdfjsLib.getDocument(directUrl || safeUrl).promise;
         if (cancelled) {
           await doc.destroy();
           return;
@@ -267,7 +364,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         setNumPages(doc.numPages);
         setRenderMode('canvas');
       } catch {
-        // Fallback to iframe (e.g. Google Drive CORS restriction)
         if (!cancelled) {
           setRenderMode('iframe');
         }
@@ -287,11 +383,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         renderTaskRef.current = null;
       }
     };
-  }, [safeUrl, directUrl]);
+  }, [safeUrl, directUrl, isDrive, driveId, pieceId, pupitreLabel, onPdfCached, revokeObjectUrl]);
 
-  // Clean up pdf.js doc & timers on unmount
+  // Clean up pdf.js doc, blob URL & timers on unmount
   useEffect(() => {
     return () => {
+      revokeObjectUrl();
       if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
       if (resizeTimerRef.current) window.clearTimeout(resizeTimerRef.current);
       if (pdfDocRef.current) {
@@ -303,7 +400,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         pdfDocRef.current = null;
       }
     };
-  }, []);
+  }, [revokeObjectUrl]);
 
   // Render active page on high-DPI canvas with stable adaptive centering & real zoom
   useEffect(() => {
@@ -329,7 +426,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         if (cancelled || !canvasRef.current) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
-        // Fit-to-width edge-to-edge (0–2px side margin) on smartphone, tablet, and PC
         const fitScale = Math.max(10, stageSize.width - 2) / baseViewport.width;
         const appliedScale = fitScale * (zoom / 100);
         const dpr = Math.min(window.devicePixelRatio || 1, 3);
@@ -384,16 +480,18 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   }, [barsHidden, goToNextPage, goToPrevPage, onClose]);
 
   const handleToggleOffline = async () => {
-    if (!directUrl) return;
+    if (!safeUrl) return;
     setBusy(true);
     try {
-      await onCacheToggle(directUrl, isCached);
+      await onCacheToggle(safeUrl, effectiveCached, { pieceId, pupitre: pupitreLabel });
+      if (effectiveCached) {
+        setIsLoadedLocally(false);
+      }
     } finally {
       setBusy(false);
     }
   };
 
-  // Edge tap/click handlers that ignore drags/scrolls
   const handleEdgePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     pointerDownRef.current = { x: e.clientX, y: e.clientY, t: Date.now() };
   };
@@ -414,7 +512,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     }
   };
 
-  // Two-finger pinch-to-zoom (canvas & iframe stage)
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 2) return;
     const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -436,14 +533,21 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     pinchStartRef.current = null;
   };
 
-  const iframeSrc = isDrive
-    ? embedUrl
-    : `${embedUrl}#page=${currentPage}&view=FitH&toolbar=0&navpanes=0&scrollbar=1`;
+  const activeIframeSrc =
+    renderMode === 'blob_iframe' && localBlobUrl
+      ? `${localBlobUrl}#page=${currentPage}&view=FitH&toolbar=0&navpanes=0&scrollbar=1`
+      : isDrive
+      ? embedUrl
+      : `${embedUrl}#page=${currentPage}&view=FitH&toolbar=0&navpanes=0&scrollbar=1`;
 
   const scale = zoom / 100;
+  const isIframeLike = renderMode === 'iframe' || renderMode === 'blob_iframe';
   const isScaledIframe = zoom !== 100 && stageSize.width > 0 && stageSize.height > 0;
   const isMultiPage = numPages > 1;
-  const showEdgeZones = safeUrl && renderMode !== 'loading' && (numPages > 1 || (!isDrive && renderMode === 'iframe'));
+  const showEdgeZones =
+    safeUrl &&
+    (renderMode === 'canvas' || (renderMode === 'iframe' && !isDrive)) &&
+    (numPages > 1 || (!isDrive && renderMode === 'iframe'));
 
   return (
     <div
@@ -452,7 +556,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       aria-modal="true"
       aria-label={`Lecteur PDF : ${title}`}
     >
-      {/* Thin outer marginal strip when bars are hidden (NEVER overlaps sheet music staves) */}
+      {/* Thin outer marginal strip when bars are hidden */}
       {barsHidden && (
         <div
           key="pdf-mini-bar"
@@ -488,7 +592,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         </div>
       )}
 
-      {/* Top Toolbar (hidden cleanly when barsHidden is true) */}
+      {/* Top Toolbar */}
       {!barsHidden && (
         <div
           key="pdf-top-bar"
@@ -508,10 +612,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                   </span>
                 </>
               )}
-              {isCached && (
+              {effectiveCached && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-emerald-400 font-semibold whitespace-nowrap">Hors ligne OK</span>
+                  <span className="text-emerald-400 font-semibold whitespace-nowrap">
+                    Hors ligne OK
+                  </span>
                 </>
               )}
             </div>
@@ -544,21 +650,25 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             <button
               type="button"
               onClick={handleToggleOffline}
-              disabled={busy || !directUrl}
-              aria-label={isCached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}
-              title={isCached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}
+              disabled={busy || !safeUrl}
+              aria-label={effectiveCached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}
+              title={effectiveCached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}
               className={`min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl ${
-                isCached
+                effectiveCached
                   ? 'text-[#facc15] hover:bg-neutral-800'
                   : 'text-neutral-300 hover:bg-neutral-800'
               }`}
             >
-              {isCached ? <CheckCircle2 className="w-5 h-5" /> : <Download className="w-5 h-5" />}
+              {effectiveCached ? (
+                <CheckCircle2 className="w-5 h-5" />
+              ) : (
+                <Download className="w-5 h-5" />
+              )}
             </button>
 
-            {safeUrl && (
+            {safeUrl && !isLoadedLocally && (
               <a
-                href={safeUrl}
+                href={externalFallbackUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Ouvrir le PDF dans un nouvel onglet"
@@ -569,7 +679,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               </a>
             )}
 
-            {/* Replace diagonal fullscreen button with Hide/Show Bars button */}
             <button
               type="button"
               onClick={() => setBarsHidden(true)}
@@ -592,7 +701,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         </div>
       )}
 
-      {/* Edge-to-edge Width PDF Stage (0–2px side margin, smooth vertical scroll, always centered when shorter than viewport) */}
+      {/* Edge-to-edge Width PDF Stage */}
       <div
         key="pdf-stage"
         ref={stageRef}
@@ -605,7 +714,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       >
         <div
           className={
-            renderMode === 'iframe' && zoom <= 100
+            isIframeLike && zoom <= 100
               ? 'w-full h-full flex p-0 m-0'
               : 'min-w-full min-h-full flex p-0 m-0'
           }
@@ -623,6 +732,53 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             <div className="m-auto flex flex-col items-center gap-3 text-neutral-300">
               <div className="w-8 h-8 rounded-full border-2 border-[#facc15] border-t-transparent animate-spin" />
               <span className="text-xs font-medium">Chargement de la partition…</span>
+            </div>
+          ) : renderMode === 'offline_missing' ? (
+            <div className="m-auto max-w-sm p-6 text-center space-y-3">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-neutral-800 border border-neutral-700 flex items-center justify-center text-[#facc15]">
+                <WifiOff className="w-7 h-7" />
+              </div>
+              <p className="font-display text-2xl font-bold text-white leading-tight">
+                PDF non disponible hors ligne
+              </p>
+              <p className="text-sm text-neutral-300 leading-relaxed">
+                Ce PDF n’a pas encore été téléchargé avant de passer hors ligne. Reconnectez-vous puis appuyez sur « Télécharger » ou « Tout précharger » dans Profil.
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="mt-2 min-h-[44px] px-5 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] transition"
+              >
+                Fermer
+              </button>
+            </div>
+          ) : renderMode === 'drive_relay_failed' ? (
+            <div className="m-auto max-w-sm p-6 text-center space-y-3">
+              <p className="font-display text-2xl font-bold text-white leading-tight">
+                Lecture directe indisponible
+              </p>
+              <p className="text-sm text-neutral-300 leading-relaxed">
+                {relayErrorMsg ||
+                  'Le relais Google Apps Script n’a pas encore renvoyé ce PDF.'}
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRenderMode('iframe')}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-xs font-bold hover:bg-[#eab308] transition"
+                >
+                  Essayer l’aperçu Drive
+                </button>
+                <a
+                  href={externalFallbackUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-4 rounded-xl border border-neutral-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-[#facc15] transition"
+                >
+                  <span>Ouvrir dans le navigateur</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
             </div>
           ) : renderMode === 'canvas' ? (
             <canvas
@@ -644,8 +800,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               }
             >
               <iframe
-                key={iframeSrc}
-                src={iframeSrc}
+                key={activeIframeSrc}
+                src={activeIframeSrc}
                 title={`Partition ${title} - ${pupitreLabel}`}
                 className="border-0 bg-white block"
                 style={
@@ -667,7 +823,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           )}
         </div>
 
-        {/* Edge-only tactile page turn zones (never block center scrolling or toolbar menus) */}
+        {/* Edge-only tactile page turn zones */}
         {showEdgeZones && (
           <>
             <button
@@ -716,7 +872,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         )}
       </div>
 
-      {/* Compact Mobile Zoom & Page Bar (hidden when barsHidden is true) */}
+      {/* Compact Mobile Zoom & Page Bar */}
       {!barsHidden && (
         <div
           key="pdf-bottom-bar"
@@ -772,14 +928,14 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             <button
               type="button"
               onClick={handleToggleOffline}
-              disabled={busy || !directUrl}
+              disabled={busy || !safeUrl}
               className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 ${
-                isCached
+                effectiveCached
                   ? 'bg-neutral-800 text-red-400 border border-neutral-700'
                   : 'bg-[#facc15] text-[#0a0a0b]'
               }`}
             >
-              {isCached ? (
+              {effectiveCached ? (
                 <>
                   <Trash2 className="w-4 h-4" />
                   <span>Retirer</span>

@@ -777,13 +777,71 @@
             } catch { resolve(null); }
           });
         }
-        async function idbPutPdfBlob(url, blob) {
+        function buildPiecePupitreCacheKey(pieceId, pupitre) {
+          const pid = String(pieceId || '').trim();
+          const pup = normalizeText(pupitre || '');
+          return (pid && pup) ? `piece:${pid}::${pup}` : null;
+        }
+        function buildDriveCacheKey(driveId) {
+          const id = String(driveId || '').trim();
+          return id ? `drive:${id}` : null;
+        }
+        function isPdfCachedInSet(cachedSet, url, meta) {
+          if (!cachedSet || !cachedSet.size) return false;
+          if (url) {
+            const info = formatPdfUrl(url);
+            if (info.directUrl && cachedSet.has(info.directUrl)) return true;
+            if (cachedSet.has(url)) return true;
+            const dk = buildDriveCacheKey(info.driveId);
+            if (dk && cachedSet.has(dk)) return true;
+          }
+          const pk = buildPiecePupitreCacheKey(meta && meta.pieceId, meta && meta.pupitre);
+          return Boolean(pk && cachedSet.has(pk));
+        }
+        function countUniqueCachedPdfs(cachedSet) {
+          let n = 0;
+          if (cachedSet) cachedSet.forEach((k) => { if (/^https?:\/\//i.test(k)) n++; });
+          return n;
+        }
+        async function idbPutPdfBlob(url, blob, extras) {
           const db = await openPdfIdb();
           if (!db) return false;
           return new Promise((resolve) => {
             try {
               const tx = db.transaction(PDF_IDB_STORE, 'readwrite');
-              tx.objectStore(PDF_IDB_STORE).put({ url, blob, cachedAt: new Date().toISOString() });
+              const store = tx.objectStore(PDF_IDB_STORE);
+              const getReq = store.get(url);
+              getReq.onsuccess = () => {
+                const existing = getReq.result || {};
+                const pieceId = String((extras && extras.pieceId) || existing.pieceId || '').trim() || undefined;
+                const pupitre = String((extras && extras.pupitre) || existing.pupitre || '').trim() || undefined;
+                const pupitreKey = pupitre ? normalizeText(pupitre) : existing.pupitreKey;
+                const driveId = (extras && extras.driveId) || existing.driveId || formatPdfUrl(url).driveId || null;
+                store.put({
+                  url,
+                  blob,
+                  cachedAt: new Date().toISOString(),
+                  rawUrl: (extras && extras.rawUrl) || existing.rawUrl,
+                  driveId,
+                  pieceId,
+                  pupitre,
+                  pupitreKey,
+                });
+              };
+              getReq.onerror = () => {
+                const pieceId = String((extras && extras.pieceId) || '').trim() || undefined;
+                const pupitre = String((extras && extras.pupitre) || '').trim() || undefined;
+                store.put({
+                  url,
+                  blob,
+                  cachedAt: new Date().toISOString(),
+                  rawUrl: extras && extras.rawUrl,
+                  driveId: (extras && extras.driveId) || formatPdfUrl(url).driveId || null,
+                  pieceId,
+                  pupitre,
+                  pupitreKey: pupitre ? normalizeText(pupitre) : undefined,
+                });
+              };
               tx.oncomplete = () => { db.close(); resolve(true); };
               tx.onerror = () => { db.close(); resolve(false); };
             } catch { db.close(); resolve(false); }
@@ -799,6 +857,18 @@
               req.onsuccess = () => { db.close(); resolve(req.result && req.result.blob instanceof Blob ? req.result.blob : null); };
               req.onerror = () => { db.close(); resolve(null); };
             } catch { db.close(); resolve(null); }
+          });
+        }
+        async function idbGetAllPdfEntries() {
+          const db = await openPdfIdb();
+          if (!db) return [];
+          return new Promise((resolve) => {
+            try {
+              const tx = db.transaction(PDF_IDB_STORE, 'readonly');
+              const req = tx.objectStore(PDF_IDB_STORE).getAll();
+              req.onsuccess = () => { db.close(); resolve(Array.isArray(req.result) ? req.result : []); };
+              req.onerror = () => { db.close(); resolve([]); };
+            } catch { db.close(); resolve([]); }
           });
         }
         async function idbDelPdfBlob(url) {
@@ -899,37 +969,24 @@
           const info = formatPdfUrl(rawUrl);
           const canonicalUrl = info.directUrl || rawUrl;
           const fallbackUrl = getExternalPdfFallbackUrl(rawUrl);
-          let relayMsg = '';
           if (info.isDrive && info.driveId) {
             const relayRes = await fetchPdfViaAppsScript(info.driveId);
-            if (relayRes.ok && relayRes.blob) return { ok: true, blob: relayRes.blob, canonicalUrl, fallbackUrl, isDrive: true };
-            relayMsg = relayRes.message || '';
+            if (relayRes.ok && relayRes.blob) return { ok: true, blob: relayRes.blob, canonicalUrl, fallbackUrl, isDrive: true, driveId: info.driveId };
+            const detail = relayRes.message ? `Enregistrement hors ligne impossible (${relayRes.message}).` : 'Enregistrement hors ligne indisponible pour ce fichier Drive.';
+            return { ok: false, canonicalUrl, fallbackUrl, isDrive: true, driveId: info.driveId, reason: 'relay_error', message: detail };
           }
-          const candidates = info.isDrive && info.driveId
-            ? [`https://drive.google.com/uc?export=download&id=${info.driveId}`, `https://drive.usercontent.google.com/download?id=${info.driveId}&export=download&confirm=t`]
-            : [canonicalUrl];
-          let sawAuth = false, sawNotPdf = false, sawNet = false;
-          for (const c of candidates) {
-            try {
-              const r = await fetch(c, { method: 'GET', mode: 'cors', credentials: 'omit', redirect: 'follow' });
-              if (!r.ok || r.type === 'opaque') {
-                if (r.status === 401 || r.status === 403) sawAuth = true; else sawNet = true;
-                continue;
-              }
-              const ct = (r.headers.get('content-type') || '').toLowerCase();
+          let sawNotPdf = false, sawNet = false;
+          try {
+            const r = await fetch(canonicalUrl, { method: 'GET', mode: 'cors', credentials: 'omit', redirect: 'follow' });
+            if (!r.ok || r.type === 'opaque') sawNet = true;
+            else {
               const buf = await r.arrayBuffer();
-              if (isPdfMagicBytes(buf)) return { ok: true, blob: new Blob([buf], { type: 'application/pdf' }), canonicalUrl, fallbackUrl, isDrive: info.isDrive };
-              if (ct.includes('text/html') && info.isDrive) sawAuth = true;
-              else sawNotPdf = true;
-            } catch { sawNet = true; }
-          }
-          if (info.isDrive) {
-            const detail = relayMsg ? `Mise en cache via le relais impossible (${relayMsg}).` : 'Mise en cache hors ligne indisponible pour ce fichier Drive.';
-            return { ok: false, canonicalUrl, fallbackUrl, isDrive: true, reason: sawAuth ? 'drive_auth_required' : (relayMsg ? 'relay_error' : 'cors_blocked'), message: `${detail} Vous pouvez l’ouvrir dans Google Drive / navigateur.` };
-          }
-          if (sawNotPdf) return { ok: false, canonicalUrl, fallbackUrl, isDrive: false, reason: 'not_a_pdf', message: 'Le lien distant ne renvoie pas un fichier PDF lisible. Ouvrez-le dans le navigateur.' };
-          if (sawNet) return { ok: false, canonicalUrl, fallbackUrl, isDrive: false, reason: 'network_error', message: 'Téléchargement hors ligne indisponible pour ce lien. Ouvrez-le dans le navigateur.' };
-          return { ok: false, canonicalUrl, fallbackUrl, isDrive: false, reason: 'network_error', message: 'Impossible de mettre le PDF en cache hors ligne.' };
+              if (isPdfMagicBytes(buf)) return { ok: true, blob: new Blob([buf], { type: 'application/pdf' }), canonicalUrl, fallbackUrl, isDrive: false, driveId: null };
+              sawNotPdf = true;
+            }
+          } catch { sawNet = true; }
+          if (sawNotPdf) return { ok: false, canonicalUrl, fallbackUrl, isDrive: false, driveId: null, reason: 'not_a_pdf', message: 'Le lien distant ne renvoie pas un fichier PDF lisible.' };
+          return { ok: false, canonicalUrl, fallbackUrl, isDrive: false, driveId: null, reason: sawNet ? 'network_error' : 'cors_blocked', message: 'Impossible de télécharger ce PDF hors ligne.' };
         }
         async function getCachedPdfSet() {
           const out = new Set();
@@ -939,19 +996,30 @@
               const keys = await cache.keys();
               for (const req of keys) {
                 const match = await cache.match(req);
-                if (match && match.ok && match.type !== 'opaque') out.add(req.url);
+                if (match && match.ok && match.type !== 'opaque') {
+                  out.add(req.url);
+                  const dk = buildDriveCacheKey(formatPdfUrl(req.url).driveId);
+                  if (dk) out.add(dk);
+                }
               }
             } catch {}
           }
-          const idbKeys = await idbGetAllPdfKeys();
-          idbKeys.forEach((k) => out.add(k));
+          const entries = await idbGetAllPdfEntries();
+          for (const entry of entries) {
+            if (!entry || !(entry.blob instanceof Blob)) continue;
+            if (entry.url) out.add(entry.url);
+            if (entry.rawUrl) out.add(entry.rawUrl);
+            const dk = buildDriveCacheKey(entry.driveId || formatPdfUrl(entry.url).driveId);
+            if (dk) out.add(dk);
+            const pk = buildPiecePupitreCacheKey(entry.pieceId, entry.pupitre || entry.pupitreKey);
+            if (pk) out.add(pk);
+          }
           return out;
         }
-        async function getCachedPdfBlob(url) {
-          if (!url) return null;
-          const { directUrl } = formatPdfUrl(url);
-          const keys = Array.from(new Set([directUrl, url].filter(Boolean)));
-          if ('caches' in window) {
+        async function getCachedPdfBlob(url, meta) {
+          const info = formatPdfUrl(url || '');
+          const keys = Array.from(new Set([info.directUrl, url].filter(Boolean)));
+          if (keys.length && 'caches' in window) {
             try {
               const cache = await caches.open(PARTITIONS_CACHE_NAME);
               for (const k of keys) {
@@ -967,39 +1035,63 @@
             const blob = await idbGetPdfBlob(k);
             if (blob) {
               const buf = await blob.arrayBuffer();
-              if (isPdfMagicBytes(buf)) return blob;
+              if (isPdfMagicBytes(buf)) return blob.type === 'application/pdf' ? blob : new Blob([buf], { type: 'application/pdf' });
+            }
+          }
+          const targetPid = String((meta && meta.pieceId) || '').trim();
+          const targetPupKey = normalizeText((meta && meta.pupitre) || '');
+          if (info.driveId || (targetPid && targetPupKey)) {
+            const entries = await idbGetAllPdfEntries();
+            for (const entry of entries) {
+              if (!entry || !(entry.blob instanceof Blob)) continue;
+              const entryDriveId = entry.driveId || formatPdfUrl(entry.url).driveId;
+              const entryPupKey = entry.pupitreKey || normalizeText(entry.pupitre || '');
+              const matchDrive = Boolean(info.driveId && entryDriveId && entryDriveId === info.driveId);
+              const matchPiece = Boolean(targetPid && targetPupKey && entry.pieceId === targetPid && entryPupKey === targetPupKey);
+              if (matchDrive || matchPiece) {
+                const buf = await entry.blob.arrayBuffer();
+                if (isPdfMagicBytes(buf)) return entry.blob.type === 'application/pdf' ? entry.blob : new Blob([buf], { type: 'application/pdf' });
+              }
             }
           }
           return null;
         }
-        async function storeVerifiedPdf(canonicalUrl, rawUrl, blob) {
+        async function storeVerifiedPdf(canonicalUrl, rawUrl, blob, meta) {
+          const pdfBlob = blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+          const driveId = formatPdfUrl(canonicalUrl || rawUrl).driveId || null;
           if ('caches' in window) {
             try {
               const cache = await caches.open(PARTITIONS_CACHE_NAME);
-              await cache.put(canonicalUrl, new Response(blob, { status: 200, statusText: 'OK', headers: { 'Content-Type': 'application/pdf' } }));
+              await cache.put(canonicalUrl, new Response(pdfBlob, { status: 200, statusText: 'OK', headers: { 'Content-Type': 'application/pdf' } }));
               if (rawUrl && rawUrl !== canonicalUrl) {
                 const old = await cache.match(rawUrl);
                 if (old && old.type === 'opaque') await cache.delete(rawUrl);
               }
             } catch {}
           }
-          await idbPutPdfBlob(canonicalUrl, blob);
+          await idbPutPdfBlob(canonicalUrl, pdfBlob, {
+            rawUrl,
+            driveId,
+            pieceId: meta && meta.pieceId,
+            pupitre: meta && meta.pupitre,
+          });
         }
-        async function cachePdfDetailed(url) {
+        async function cachePdfDetailed(url, meta) {
+          const info = formatPdfUrl(url || '');
+          const canonicalUrl = info.directUrl || url;
+          const existing = await getCachedPdfBlob(url, meta);
+          if (existing) {
+            if (meta && (meta.pieceId || meta.pupitre)) {
+              await idbPutPdfBlob(canonicalUrl, existing, { rawUrl: url, driveId: info.driveId, pieceId: meta.pieceId, pupitre: meta.pupitre });
+            }
+            return { ok: true, alreadyCached: true, canonicalUrl, sizeBytes: existing.size };
+          }
           const res = await fetchVerifiedPdfBlob(url);
           if (!res.ok || !res.blob) return res;
-          await storeVerifiedPdf(res.canonicalUrl, url, res.blob);
+          await storeVerifiedPdf(res.canonicalUrl, url, res.blob, meta);
           return { ok: true, canonicalUrl: res.canonicalUrl, sizeBytes: res.blob.size };
         }
-        async function downloadPdfFile(url, filename) {
-          if (!url || !isSafeUrl(url)) return { ok: false, message: 'Lien PDF invalide (https:// requis).' };
-          let blob = await getCachedPdfBlob(url);
-          if (!blob) {
-            const res = await fetchVerifiedPdfBlob(url);
-            if (!res.ok || !res.blob) return res;
-            blob = res.blob;
-            await storeVerifiedPdf(res.canonicalUrl, url, blob);
-          }
+        function triggerBlobDownload(blob, filename) {
           const objectUrl = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = objectUrl;
@@ -1009,12 +1101,44 @@
           a.click();
           document.body.removeChild(a);
           setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+        }
+        async function downloadPdfFile(url, filename, meta) {
+          if (!url || !isSafeUrl(url)) return { ok: false, message: 'Lien PDF invalide (https:// requis).' };
+          const info = formatPdfUrl(url);
+          const canonicalUrl = info.directUrl || url;
+          const cached = await getCachedPdfBlob(url, meta);
+          if (cached) {
+            if (meta && (meta.pieceId || meta.pupitre)) {
+              await idbPutPdfBlob(canonicalUrl, cached, { rawUrl: url, driveId: info.driveId, pieceId: meta.pieceId, pupitre: meta.pupitre });
+            }
+            try { triggerBlobDownload(cached, filename); } catch {}
+            return { ok: true, alreadyCached: true };
+          }
+          if (!navigator.onLine) {
+            return { ok: false, message: 'Appareil hors ligne : ce PDF n’a pas encore été téléchargé.' };
+          }
+          const res = await fetchVerifiedPdfBlob(url);
+          if (!res.ok || !res.blob) return res;
+          await storeVerifiedPdf(res.canonicalUrl, url, res.blob, meta);
+          try { triggerBlobDownload(res.blob, filename); } catch {}
           return { ok: true };
         }
-        async function uncachePdf(url) {
-          if (!url) return false;
-          const { directUrl } = formatPdfUrl(url);
-          const keys = Array.from(new Set([directUrl, url].filter(Boolean)));
+        async function uncachePdf(url, meta) {
+          if (!url && !(meta && meta.pieceId)) return false;
+          const info = formatPdfUrl(url || '');
+          const keys = new Set([info.directUrl, url].filter(Boolean));
+          const targetPid = String((meta && meta.pieceId) || '').trim();
+          const targetPupKey = normalizeText((meta && meta.pupitre) || '');
+          if (info.driveId || (targetPid && targetPupKey)) {
+            const entries = await idbGetAllPdfEntries();
+            for (const entry of entries) {
+              const entryDriveId = entry.driveId || formatPdfUrl(entry.url).driveId;
+              const entryPupKey = entry.pupitreKey || normalizeText(entry.pupitre || '');
+              if ((info.driveId && entryDriveId === info.driveId) || (targetPid && targetPupKey && entry.pieceId === targetPid && entryPupKey === targetPupKey)) {
+                keys.add(entry.url);
+              }
+            }
+          }
           let removed = false;
           if ('caches' in window) {
             try {
@@ -1164,6 +1288,13 @@
           try { await s.release(); } catch {}
         }
 
+        let pdfModalObjectUrl = null;
+        function revokePdfModalObjectUrl() {
+          if (pdfModalObjectUrl) {
+            URL.revokeObjectURL(pdfModalObjectUrl);
+            pdfModalObjectUrl = null;
+          }
+        }
         function cleanupPdfRuntime() {
           pdfLoadToken++;
           if (pdfControlsTimer) { clearTimeout(pdfControlsTimer); pdfControlsTimer = null; }
@@ -1176,6 +1307,7 @@
             try { pdfDocInstance.destroy(); } catch {}
             pdfDocInstance = null;
           }
+          revokePdfModalObjectUrl();
           releasePdfWakeLock();
         }
 
@@ -1313,12 +1445,13 @@
           }
         }
 
-        async function loadPdfDocumentForModal(url) {
+        async function loadPdfDocumentForModal(url, meta) {
           const token = ++pdfLoadToken;
           if (pdfDocInstance) {
             try { await pdfDocInstance.destroy(); } catch {}
             pdfDocInstance = null;
           }
+          revokePdfModalObjectUrl();
           const safeUrl = isSafeUrl(url) ? url : '';
           if (!safeUrl) {
             if (state.pdfModal && token === pdfLoadToken) {
@@ -1327,15 +1460,75 @@
             }
             return;
           }
-          const { directUrl } = formatPdfUrl(safeUrl);
+          const info = formatPdfUrl(safeUrl);
+          const renderFromLocalBlob = async (blob) => {
+            const pdfBlob = blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+            const objUrl = URL.createObjectURL(pdfBlob);
+            if (token !== pdfLoadToken || !state.pdfModal) {
+              URL.revokeObjectURL(objUrl);
+              return;
+            }
+            revokePdfModalObjectUrl();
+            pdfModalObjectUrl = objUrl;
+            state.pdfModal.localBlobUrl = objUrl;
+            state.pdfModal.loadedLocally = true;
+            try {
+              const [pdfjsLib, buffer] = await Promise.all([loadPdfJs(), pdfBlob.arrayBuffer()]);
+              if (token !== pdfLoadToken || !state.pdfModal) return;
+              const doc = await pdfjsLib.getDocument({ data: buffer }).promise;
+              if (token !== pdfLoadToken || !state.pdfModal) {
+                try { await doc.destroy(); } catch {}
+                return;
+              }
+              pdfDocInstance = doc;
+              state.pdfModal.numPages = doc.numPages;
+              state.pdfModal.renderMode = 'canvas';
+              renderModals();
+              requestAnimationFrame(() => renderPdfCanvas());
+            } catch {
+              if (token === pdfLoadToken && state.pdfModal) {
+                state.pdfModal.renderMode = 'blob_iframe';
+                renderModals();
+              }
+            }
+          };
+
+          // 1. Check local IndexedDB / Cache Storage FIRST (identical online & offline)
+          const cachedBlob = await getCachedPdfBlob(safeUrl, meta);
+          if (token !== pdfLoadToken || !state.pdfModal) return;
+          if (cachedBlob) {
+            await renderFromLocalBlob(cachedBlob);
+            return;
+          }
+
+          // 2. Offline & not downloaded yet -> clear message, zero Drive account prompt
+          if (!navigator.onLine) {
+            state.pdfModal.renderMode = 'offline_missing';
+            renderModals();
+            return;
+          }
+
+          // 3. Online & Google Drive -> fetch via Apps Script relay FIRST (no account chooser prompt)
+          if (info.isDrive && info.driveId) {
+            const relayRes = await fetchPdfViaAppsScript(info.driveId);
+            if (token !== pdfLoadToken || !state.pdfModal) return;
+            if (relayRes.ok && relayRes.blob) {
+              await storeVerifiedPdf(info.directUrl || safeUrl, safeUrl, relayRes.blob, meta);
+              state.cachedUrls = await getCachedPdfSet();
+              render();
+              await renderFromLocalBlob(relayRes.blob);
+              return;
+            }
+            state.pdfModal.relayErrorMsg = relayRes.message || 'Impossible de récupérer ce fichier via le relais Google Apps Script.';
+            state.pdfModal.renderMode = 'drive_relay_failed';
+            renderModals();
+            return;
+          }
+
+          // 4. Online non-Drive PDF
           try {
             const pdfjsLib = await loadPdfJs();
-            const cachedBlob = await getCachedPdfBlob(safeUrl);
-            const buffer = cachedBlob ? await cachedBlob.arrayBuffer() : null;
-            const loadingTask = buffer
-              ? pdfjsLib.getDocument({ data: buffer })
-              : pdfjsLib.getDocument(directUrl || safeUrl);
-            const doc = await loadingTask.promise;
+            const doc = await pdfjsLib.getDocument(info.directUrl || safeUrl).promise;
             if (token !== pdfLoadToken || !state.pdfModal) {
               try { await doc.destroy(); } catch {}
               return;
@@ -2163,7 +2356,7 @@
                 .map((p) => {
                   const entries = Object.entries(p.partitions || {}).filter(([, u]) => Boolean(u));
                   const m = state.partFilter === 'tous' ? (entries[0] ? { url: entries[0][1], label: entries[0][0] } : null) : findPartitionForPupitre(p.partitions, targetPup, state.partFilter === 'principal' ? ps : '');
-                  const direct = m ? formatPdfUrl(m.url).directUrl : '';
+                  const isCached = Boolean(m && isPdfCachedInSet(state.cachedUrls, m.url, { pieceId: p.id, pupitre: m.label }));
                   const tc = getPieceTypeConfig(p.typeMorceau);
                   return `<article class="rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${tc.cardClass}">
                     <div class="flex items-start gap-3">
@@ -2180,15 +2373,15 @@
                     ${
                       state.partFilter === 'tous' && entries.length
                         ? `<div class="flex flex-wrap gap-1.5">${entries
-                            .map(([lbl, u]) => `<button data-action="open-pdf" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(lbl)}" data-url="${esc(u)}" class="min-h-[36px] px-2.5 rounded-lg border border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-xs font-semibold">${esc(lbl)}</button>`)
+                            .map(([lbl, u]) => `<button data-action="open-pdf" data-pid="${esc(p.id)}" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(lbl)}" data-url="${esc(u)}" class="min-h-[36px] px-2.5 rounded-lg border border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-xs font-semibold">${esc(lbl)}</button>`)
                             .join('')}</div>`
                         : ''
                     }
                     <div class="flex items-center gap-2 pt-2 border-t ${tc.dividerClass}">
                       ${
                         m
-                          ? `<button data-action="open-pdf" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(m.label)}" data-url="${esc(m.url)}" class="flex-1 min-h-[44px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold truncate">Ouvrir · ${esc(m.label)}</button>
-                             <a href="${esc(direct || m.url)}" download="${esc(sanitizePdfFilename(`${String(p.numero).padStart(2, '0')}_${p.titre}_${m.label}`))}" target="_blank" rel="noopener noreferrer" title="Télécharger le fichier PDF sur le téléphone" aria-label="Télécharger ${esc(p.titre)}" class="min-h-[44px] px-3.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-neutral-900 dark:text-white hover:border-[#eab308] inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap transition shrink-0"><svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Télécharger</span></a>`
+                          ? `<button data-action="open-pdf" data-pid="${esc(p.id)}" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(m.label)}" data-url="${esc(m.url)}" class="flex-1 min-h-[44px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold truncate">Ouvrir · ${esc(m.label)}</button>
+                             <button type="button" data-action="download-pdf" data-pid="${esc(p.id)}" data-label="${esc(m.label)}" data-url="${esc(m.url)}" data-filename="${esc(`${String(p.numero).padStart(2, '0')}_${p.titre}_${m.label}`)}" title="${isCached ? 'Enregistré hors ligne — cliquer pour télécharger le fichier' : 'Enregistrer hors ligne et télécharger le PDF'}" aria-label="Télécharger ${esc(p.titre)}" class="min-h-[44px] px-3.5 rounded-xl border inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap transition shrink-0 ${isCached ? 'border-emerald-400/80 dark:border-emerald-600/80 bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 hover:border-emerald-500' : 'border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-neutral-900 dark:text-white hover:border-[#eab308]'}">${isCached ? '<span>✓ Hors ligne</span>' : `<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Télécharger</span>`}</button>`
                           : `<span class="text-xs ${tc.metaClass} py-2">Aucun PDF renseigné pour ${esc(targetPup)}</span>`
                       }
                     </div>
@@ -2274,7 +2467,7 @@
                         </div>
                       </button>
                       ${hasLyrics ? `<button data-action="open-lyrics" data-pid="${esc(piece.id)}" data-num="${it.numero}" data-title="${esc(title)}" aria-label="Ouvrir les paroles de ${esc(title)}" title="Ouvrir les paroles" class="w-14 sm:w-16 shrink-0 border-l border-neutral-800 flex flex-col items-center justify-center text-white hover:text-[#facc15] hover:bg-neutral-800 transition ${!pdf ? 'rounded-r-2xl' : ''}"><svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg><span class="text-[10px] font-bold mt-1">Texte</span></button>` : ''}
-                      ${pdf ? `<button data-action="open-pdf" data-title="${esc(title)}" data-num="${it.numero}" data-label="${esc(pdf.label)}" data-url="${esc(pdf.url)}" aria-label="Ouvrir la partition ${esc(title)}" class="w-14 sm:w-16 shrink-0 rounded-r-2xl border-l border-neutral-800 flex flex-col items-center justify-center text-[#facc15] hover:bg-neutral-800 transition"><span class="text-xs font-bold">PDF</span></button>` : ''}
+                      ${pdf ? `<button data-action="open-pdf" data-pid="${esc(piece ? piece.id : it.pieceId)}" data-title="${esc(title)}" data-num="${it.numero}" data-label="${esc(pdf.label)}" data-url="${esc(pdf.url)}" aria-label="Ouvrir la partition ${esc(title)}" class="w-14 sm:w-16 shrink-0 rounded-r-2xl border-l border-neutral-800 flex flex-col items-center justify-center text-[#facc15] hover:bg-neutral-800 transition"><span class="text-xs font-bold">PDF</span></button>` : ''}
                     </div>`;
                   })
                   .join('')}
@@ -2348,7 +2541,7 @@
                             </div>
                             <div class="flex items-center gap-0.5 shrink-0">
                               <button type="button" ${hasLyrics ? `data-action="open-lyrics" data-pid="${esc(piece.id)}" data-num="${it.numero}" data-title="${esc(title)}"` : 'disabled'} title="${hasLyrics ? 'Voir les paroles' : 'Aucune parole'}" aria-label="${hasLyrics ? `Voir les paroles de ${esc(title)}` : 'Aucune parole renseignée'}" class="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg shrink-0 transition ${hasLyrics ? 'text-neutral-800 dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800' : 'text-neutral-400 opacity-25 cursor-default'}"><svg class="w-4 h-4 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg></button>
-                              ${pdf ? `<button data-action="open-pdf" data-title="${esc(title)}" data-num="${it.numero}" data-label="${esc(pdf.label)}" data-url="${esc(pdf.url)}" title="Ouvrir la partition" aria-label="Ouvrir la partition ${esc(title)}" class="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-[#ca8a04] dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 font-bold text-xs shrink-0">PDF</button>` : ''}
+                              ${pdf ? `<button data-action="open-pdf" data-pid="${esc(piece ? piece.id : it.pieceId)}" data-title="${esc(title)}" data-num="${it.numero}" data-label="${esc(pdf.label)}" data-url="${esc(pdf.url)}" title="Ouvrir la partition" aria-label="Ouvrir la partition ${esc(title)}" class="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-[#ca8a04] dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 font-bold text-xs shrink-0">PDF</button>` : ''}
                               <button data-action="remove-item" data-cid="${esc(effCid)}" data-iid="${esc(it.instanceId)}" title="Retirer de la setlist" aria-label="Retirer de la setlist" class="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-500 hover:bg-black/5 dark:hover:bg-neutral-800 shrink-0">✕</button>
                             </div>
                           </li>`;
@@ -2519,15 +2712,15 @@
                   <h2 class="font-display text-2xl font-bold">Hors-ligne &amp; Installation</h2>
                   <div class="text-xs font-mono-num text-neutral-500 space-y-1">
                     <div>Dernière synchro API : ${esc(formatSyncTime(state.apiData.syncedAt))}</div>
-                    <div>PDF prêts hors ligne : <strong class="${state.cachedUrls.size ? 'text-emerald-700 dark:text-emerald-400' : ''}">${state.cachedUrls.size}</strong>${state.cachedUrls.size ? ' · Hors ligne OK' : ''}</div>
+                    <div>PDF prêts hors ligne : <strong class="${countUniqueCachedPdfs(state.cachedUrls) ? 'text-emerald-700 dark:text-emerald-400' : ''}">${countUniqueCachedPdfs(state.cachedUrls)}</strong>${countUniqueCachedPdfs(state.cachedUrls) ? ' · Hors ligne OK' : ''}</div>
                     ${state.pendingSync.length ? `<div class="text-[#ca8a04] dark:text-[#facc15] font-bold">En attente d’envoi : ${state.pendingSync.length}</div>` : ''}
                   </div>
-                  ${state.offlineMeta && state.offlineMeta.failedCount > 0 ? `<div class="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 space-y-2 leading-relaxed"><p>${state.offlineMeta.failedCount} PDF non mis en cache via le relais Google Apps Script. Vous pouvez ouvrir vos partitions directement dans Google Drive sans blocage.</p><a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer" class="min-h-[38px] px-3 rounded-lg border border-amber-400/70 dark:border-amber-700 bg-white/80 dark:bg-[#1b1b1f] text-amber-950 dark:text-[#facc15] font-bold inline-flex items-center gap-1.5">Ouvrir dans Google Drive / navigateur ↗</a></div>` : ''}
+                  ${state.offlineMeta && state.offlineMeta.failedCount > 0 ? `<div class="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">${state.offlineMeta.failedCount} PDF non mis en cache via le relais Google Apps Script.</div>` : ''}
                   ${state.preloadProgress ? `<div class="text-xs font-mono-num">${state.preloadProgress.done}/${state.preloadProgress.total} PDF traités…</div>` : ''}
                   <button data-action="preload-offline" ${state.isPreloading ? 'disabled' : ''} class="w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">${state.isPreloading ? 'Préchargement…' : 'Tout précharger pour le hors-ligne'}</button>
                   <div class="flex gap-2">
                     <button data-action="refresh" class="flex-1 min-h-[44px] rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold">Synchroniser</button>
-                    ${state.cachedUrls.size ? `<button data-action="clear-pdfs" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold text-rose-500">Vider PDF</button>` : ''}
+                    ${countUniqueCachedPdfs(state.cachedUrls) ? `<button data-action="clear-pdfs" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold text-rose-500">Vider PDF</button>` : ''}
                   </div>
                   ${installHtml}
                 </section>
@@ -2587,15 +2780,19 @@
             const pm = state.pdfModal;
             const safeUrl = isSafeUrl(pm.url) ? pm.url : '';
             const { embedUrl, directUrl, isDrive } = formatPdfUrl(safeUrl);
-            const iframeSrc = isDrive
+            const extFallback = getExternalPdfFallbackUrl(safeUrl);
+            const isIframeLike = pm.renderMode === 'iframe' || pm.renderMode === 'blob_iframe';
+            const iframeSrc = pm.renderMode === 'blob_iframe' && pm.localBlobUrl
+              ? `${pm.localBlobUrl}#page=${pm.page || 1}&view=FitH&toolbar=0&navpanes=0&scrollbar=1`
+              : isDrive
               ? embedUrl
               : `${embedUrl}#page=${pm.page || 1}&view=FitH&toolbar=0&navpanes=0&scrollbar=1`;
-            const cached = state.cachedUrls.has(directUrl) || state.cachedUrls.has(safeUrl);
+            const cached = Boolean(pm.loadedLocally || isPdfCachedInSet(state.cachedUrls, safeUrl, { pieceId: pm.pieceId, pupitre: pm.label }));
             const isMultiPage = pm.numPages > 1;
             const pageLabel = pm.numPages > 0 ? `Page ${pm.page} / ${pm.numPages}` : `Page ${pm.page}`;
             const canPrev = pm.page > 1;
             const canNext = pm.numPages > 0 ? pm.page < pm.numPages : (!isDrive && pm.renderMode === 'iframe');
-            const showEdgeZones = safeUrl && pm.renderMode !== 'loading' && (pm.numPages > 1 || (!isDrive && pm.renderMode === 'iframe'));
+            const showEdgeZones = safeUrl && (pm.renderMode === 'canvas' || (pm.renderMode === 'iframe' && !isDrive)) && (pm.numPages > 1 || (!isDrive && pm.renderMode === 'iframe'));
             const barsHidden = Boolean(pm.fs);
             const fitZoom = (Number(pm.zoom) || 100) <= 100;
             root.innerHTML = `<div id="pdf-fs-root" class="fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none" role="dialog" aria-modal="true" aria-label="Lecteur PDF : ${esc(pm.title)}">
@@ -2622,8 +2819,8 @@
                   <button data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="hidden sm:flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl hover:bg-neutral-800">−</button>
                   <span data-pdf-zoom-label class="hidden sm:inline-block font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
                   <button data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="hidden sm:flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl hover:bg-neutral-800">+</button>
-                  <button data-action="toggle-cache" data-url="${esc(directUrl || safeUrl)}" data-cached="${cached ? '1' : '0'}" aria-label="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" title="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl ${cached ? 'text-[#facc15]' : ''} hover:bg-neutral-800">${cached ? '✓' : '↓'}</button>
-                  ${safeUrl ? `<a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir le PDF dans un nouvel onglet" title="Ouvrir dans un nouvel onglet" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800 hover:text-[#facc15]"><svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>` : ''}
+                  <button data-action="toggle-cache" data-pid="${esc(pm.pieceId || '')}" data-label="${esc(pm.label || '')}" data-url="${esc(safeUrl || directUrl)}" data-cached="${cached ? '1' : '0'}" aria-label="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" title="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl ${cached ? 'text-[#facc15]' : ''} hover:bg-neutral-800">${cached ? '✓' : '↓'}</button>
+                  ${safeUrl && !pm.loadedLocally ? `<a href="${esc(extFallback)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir le PDF dans un nouvel onglet" title="Ouvrir dans un nouvel onglet" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800 hover:text-[#facc15]"><svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>` : ''}
                   <button data-action="pdf-toggle-bars" aria-label="Masquer les barres" title="Masquer les barres" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-[#facc15] hover:bg-neutral-800">
                     <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
                   </button>
@@ -2631,11 +2828,15 @@
                 </div>
               </div>`}
               <div id="pdf-stage" class="relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${fitZoom ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'}">
-                <div class="${pm.renderMode === 'iframe' && fitZoom ? 'w-full h-full' : 'min-w-full min-h-full'} flex p-0 m-0">
+                <div class="${isIframeLike && fitZoom ? 'w-full h-full' : 'min-w-full min-h-full'} flex p-0 m-0">
                   ${!safeUrl
                     ? `<div class="m-auto p-6 text-center"><p class="font-display text-2xl font-bold">URL de partition invalide</p><p class="mt-2 text-sm text-neutral-400">Vérifiez le lien PDF (https://) dans votre Google Sheet.</p></div>`
                     : pm.renderMode === 'loading'
                     ? `<div class="m-auto flex flex-col items-center gap-3 text-neutral-300"><div class="w-8 h-8 rounded-full border-2 border-[#facc15] border-t-transparent spin-anim"></div><span class="text-xs font-medium">Chargement de la partition…</span></div>`
+                    : pm.renderMode === 'offline_missing'
+                    ? `<div class="m-auto max-w-sm p-6 text-center space-y-3"><p class="font-display text-2xl font-bold">PDF non disponible hors ligne</p><p class="text-sm text-neutral-300 leading-relaxed">Ce PDF n’a pas encore été téléchargé avant de passer hors ligne. Reconnectez-vous puis appuyez sur « Télécharger » ou « Tout précharger » dans Profil.</p><button type="button" data-action="close-modal" class="min-h-[44px] px-5 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">Fermer</button></div>`
+                    : pm.renderMode === 'drive_relay_failed'
+                    ? `<div class="m-auto max-w-sm p-6 text-center space-y-3"><p class="font-display text-2xl font-bold">Lecture directe indisponible</p><p class="text-sm text-neutral-300 leading-relaxed">${esc(pm.relayErrorMsg || 'Le relais Google Apps Script n’a pas encore renvoyé ce PDF.')}</p><div class="flex flex-col sm:flex-row gap-2 justify-center pt-1"><button type="button" data-action="pdf-try-drive-iframe" class="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-xs font-bold">Essayer l’aperçu Drive</button><a href="${esc(extFallback)}" target="_blank" rel="noopener noreferrer" class="min-h-[44px] px-4 rounded-xl border border-neutral-600 text-white text-xs font-bold inline-flex items-center justify-center">Ouvrir dans le navigateur ↗</a></div></div>`
                     : pm.renderMode === 'canvas'
                     ? `<canvas id="pdf-canvas" class="block m-auto bg-white shrink-0 ${fitZoom ? 'max-w-full' : ''}"></canvas>`
                     : `<div id="pdf-iframe-spacer" class="m-auto relative shrink-0 w-full h-full"><iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="w-full h-full border-0 bg-white block" allow="autoplay"></iframe></div>`}
@@ -2659,13 +2860,13 @@
                     <button type="button" data-action="pdf-next" ${canNext ? '' : 'disabled'} aria-label="Page suivante" class="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-xl bg-neutral-800 text-white disabled:opacity-35">›</button>
                   </div>
                 ` : `
-                  <button type="button" data-action="toggle-cache" data-url="${esc(directUrl || safeUrl)}" data-cached="${cached ? '1' : '0'}" class="min-h-[42px] px-3.5 rounded-xl text-xs font-bold ${cached ? 'bg-neutral-800 text-rose-400 border border-neutral-700' : 'bg-[#facc15] text-[#0a0a0b]'}">${cached ? 'Retirer' : 'Hors-ligne'}</button>
+                  <button type="button" data-action="toggle-cache" data-pid="${esc(pm.pieceId || '')}" data-label="${esc(pm.label || '')}" data-url="${esc(safeUrl || directUrl)}" data-cached="${cached ? '1' : '0'}" class="min-h-[42px] px-3.5 rounded-xl text-xs font-bold ${cached ? 'bg-neutral-800 text-rose-400 border border-neutral-700' : 'bg-[#facc15] text-[#0a0a0b]'}">${cached ? 'Retirer' : 'Hors-ligne'}</button>
                 `}
               </div>` : ''}
             </div>`;
             if (pm.renderMode === 'canvas') {
               requestAnimationFrame(() => renderPdfCanvas());
-            } else if (pm.renderMode === 'iframe') {
+            } else if (isIframeLike) {
               requestAnimationFrame(() => applyPdfIframeScale());
             }
             return;
@@ -2927,7 +3128,9 @@
               renderModals();
             }
           } else if (act === 'open-pdf') {
+            const meta = { pieceId: btn.dataset.pid || '', pupitre: btn.dataset.label || '' };
             state.pdfModal = {
+              pieceId: meta.pieceId,
               title: btn.dataset.title,
               numero: +btn.dataset.num,
               label: btn.dataset.label,
@@ -2937,11 +3140,14 @@
               page: 1,
               numPages: 0,
               renderMode: 'loading',
+              localBlobUrl: '',
+              loadedLocally: false,
+              relayErrorMsg: '',
               controlsVisible: true,
             };
             renderModals();
             requestPdfWakeLock();
-            loadPdfDocumentForModal(btn.dataset.url);
+            loadPdfDocumentForModal(btn.dataset.url, meta);
           } else if (act === 'pdf-zoom' && state.pdfModal) {
             const nextZoom = Math.max(60, Math.min(200, state.pdfModal.zoom + Number(btn.dataset.d)));
             const crossedThreshold =
@@ -2979,17 +3185,39 @@
           } else if (act === 'pdf-fs' && state.pdfModal) {
             state.pdfModal.fs = !state.pdfModal.fs;
             renderModals();
+          } else if (act === 'pdf-try-drive-iframe' && state.pdfModal) {
+            state.pdfModal.renderMode = 'iframe';
+            renderModals();
           } else if (act === 'toggle-cache') {
             const url = btn.dataset.url;
             const cached = btn.dataset.cached === '1';
-            if (cached) { await uncachePdf(url); showToast('Partition retirée du hors-ligne'); }
-            else {
-              const res = await cachePdfDetailed(url);
-              if (res.ok) showToast('Hors ligne OK · PDF enregistré sur l’appareil', 'success');
-              else showToast(res.message || 'Mise en cache indisponible pour ce fichier.', 'info', res.fallbackUrl ? { label: res.isDrive ? 'Ouvrir dans Google Drive / navigateur' : 'Ouvrir dans le navigateur', href: res.fallbackUrl } : null);
+            const meta = { pieceId: btn.dataset.pid || (state.pdfModal && state.pdfModal.pieceId) || '', pupitre: btn.dataset.label || (state.pdfModal && state.pdfModal.label) || '' };
+            if (cached) {
+              await uncachePdf(url, meta);
+              if (state.pdfModal) state.pdfModal.loadedLocally = false;
+              showToast('Partition retirée du hors-ligne');
+            } else {
+              const res = await cachePdfDetailed(url, meta);
+              if (res.ok) showToast(res.alreadyCached ? 'Déjà enregistré hors ligne sur cet appareil' : 'Hors ligne OK · PDF enregistré sur l’appareil', 'success');
+              else showToast(res.message || 'Enregistrement hors ligne indisponible pour ce fichier.', 'info');
             }
             state.cachedUrls = await getCachedPdfSet();
             render();
+            if (state.pdfModal) renderModals();
+          } else if (act === 'download-pdf') {
+            const meta = { pieceId: btn.dataset.pid || '', pupitre: btn.dataset.label || '' };
+            btn.disabled = true;
+            btn.classList.add('opacity-60');
+            try {
+              const res = await downloadPdfFile(btn.dataset.url, btn.dataset.filename || 'partition', meta);
+              if (res.ok) showToast(res.alreadyCached ? 'PDF déjà prêt hors ligne · téléchargement lancé' : 'PDF enregistré hors ligne et téléchargé', 'success');
+              else showToast(res.message || 'Enregistrement hors ligne indisponible pour ce fichier.', 'info');
+              state.cachedUrls = await getCachedPdfSet();
+              render();
+            } finally {
+              btn.disabled = false;
+              btn.classList.remove('opacity-60');
+            }
           } else if (act === 'select-set') { state.activeSetIdx = +btn.dataset.idx; render(); }
           else if (act === 'toggle-stage') { state.stageMode = !state.stageMode; render(); }
           else if (act === 'validate-setlist') { validateSetlist(btn.dataset.cid); }
@@ -3065,17 +3293,24 @@
             state.isPreloading = true;
             render();
             await refreshData(true);
-            const urls = new Set();
-            getRepertoire().forEach((p) => Object.values(p.partitions || {}).forEach((u) => { const d = formatPdfUrl(u).directUrl; if (d) urls.add(d); }));
-            const list = Array.from(urls);
+            const targets = [];
+            const seenKeys = new Set();
+            getRepertoire().forEach((p) => {
+              Object.entries(p.partitions || {}).forEach(([pup, u]) => {
+                if (!u) return;
+                const d = formatPdfUrl(u).directUrl || u;
+                const dk = `${d}::${p.id}::${pup}`;
+                if (d && !seenKeys.has(dk)) { seenKeys.add(dk); targets.push({ url: u, meta: { pieceId: p.id, pupitre: pup } }); }
+              });
+            });
             let ok = 0, fail = 0, blockedByDrive = 0;
-            state.preloadProgress = { done: 0, total: list.length };
+            state.preloadProgress = { done: 0, total: targets.length };
             render();
-            for (let i = 0; i < list.length; i++) {
-              const res = await cachePdfDetailed(list[i]);
+            for (let i = 0; i < targets.length; i++) {
+              const res = await cachePdfDetailed(targets[i].url, targets[i].meta);
               if (res.ok) ok++;
               else { fail++; if (res.reason === 'drive_auth_required' || res.reason === 'cors_blocked' || res.reason === 'relay_error') blockedByDrive++; }
-              state.preloadProgress = { done: i + 1, total: list.length };
+              state.preloadProgress = { done: i + 1, total: targets.length };
               render();
             }
             state.cachedUrls = await getCachedPdfSet();
@@ -3083,10 +3318,10 @@
             writeJson(STORAGE_KEYS.offlineMeta, state.offlineMeta);
             state.isPreloading = false;
             state.preloadProgress = null;
-            if (!list.length) showToast('Données hors-ligne actualisées');
-            else if (fail === 0) showToast(`Hors ligne OK : ${ok}/${list.length} PDF en cache`, 'success');
-            else if (blockedByDrive > 0) showToast(`${ok}/${list.length} PDF en cache · ${blockedByDrive} fichier(s) Drive non récupéré(s) via le relais.`, 'info', { label: 'Ouvrir dans Google Drive / navigateur', href: 'https://drive.google.com/drive/my-drive' });
-            else showToast(`Préchargement : ${ok}/${list.length} PDF en cache (${fail} échec(s))`, 'info');
+            if (!targets.length) showToast('Données hors-ligne actualisées');
+            else if (fail === 0) showToast(`Hors ligne OK : ${ok}/${targets.length} PDF enregistrés`, 'success');
+            else if (blockedByDrive > 0) showToast(`${ok}/${targets.length} PDF enregistrés · ${blockedByDrive} fichier(s) Drive non récupéré(s) via le relais.`, 'info');
+            else showToast(`Préchargement : ${ok}/${targets.length} PDF enregistrés (${fail} échec(s))`, 'info');
             render();
           } else if (act === 'clear-pdfs') {
             if ('caches' in window) await caches.delete(PARTITIONS_CACHE_NAME);
