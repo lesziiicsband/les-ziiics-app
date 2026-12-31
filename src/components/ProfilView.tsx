@@ -23,7 +23,9 @@ import {
 import { PWAInstallButton } from './PWAInstallButton';
 import type { OfflineMeta } from '../lib/storage';
 import type {
+  Contrat,
   Membre,
+  PendingSyncAction,
   RepertoireSort,
   TabId,
   TextSize,
@@ -33,12 +35,16 @@ import type {
 
 interface ProfilViewProps {
   membres: Membre[];
+  contrats: Contrat[];
   prefs: UserPreferences;
   onUpdatePrefs: (patch: Partial<UserPreferences>) => void;
   effectivePupitrePrincipal: string;
   effectivePupitreSecondaire: string;
   lastSyncedAt?: string;
-  pendingCount: number;
+  pendingActions: PendingSyncAction[];
+  isFlushingQueue: boolean;
+  onRetryPendingQueue: () => void;
+  onClearPendingQueue: () => void;
   cachedPdfCount: number;
   offlineMeta: OfflineMeta;
   isPreloading: boolean;
@@ -49,6 +55,105 @@ interface ProfilViewProps {
   isSyncing: boolean;
 }
 
+const VOTE_STATUS_FR: Record<string, string> = {
+  present: 'Présent',
+  incertain: 'Incertain',
+  absent: 'Absent',
+};
+
+function describePendingAction(
+  action: PendingSyncAction,
+  contrats: Contrat[]
+): { kind: string; target: string } {
+  const p = action.payload || {};
+  const str = (v: unknown) => (v !== undefined && v !== null ? String(v).trim() : '');
+  const findContratLabel = (idVal: unknown, numVal?: unknown) => {
+    const idStr = str(idVal);
+    if (idStr === '__session_libre__') return 'Session libre';
+    const match = contrats.find(
+      (c) => (idStr && c.id === idStr) || (numVal && str(numVal) && c.numero === str(numVal))
+    );
+    if (match) return match.titre || `#${match.numero}`;
+    if (str(numVal)) return `#${str(numVal)}`;
+    if (idStr) return `ID ${idStr}`;
+    return '';
+  };
+
+  let kind = 'Action';
+  let target = action.label ? action.label.trim() : '';
+
+  switch (action.type) {
+    case 'vote': {
+      kind = 'Vote contrat';
+      if (!target) {
+        const cLabel = findContratLabel(
+          p.contratId ?? p.contractId ?? p.ID ?? p.id,
+          p.Numero_Contrat ?? p.numeroContrat
+        );
+        const voteLabel = VOTE_STATUS_FR[str(p.status).toLowerCase()] || str(p.status);
+        target = [cLabel, voteLabel].filter(Boolean).join(' · ') || 'Disponibilité';
+      }
+      break;
+    }
+    case 'contrat': {
+      kind = 'Nouveau contrat';
+      if (!target) {
+        target =
+          str(p.Titre) ||
+          (str(p.Numero_Contrat) ? `#${str(p.Numero_Contrat)}` : '') ||
+          'Contrat';
+      }
+      break;
+    }
+    case 'updateContrat': {
+      kind = 'Modification contrat';
+      if (!target) {
+        const cLabel =
+          str(p.Titre) ||
+          findContratLabel(p.contratId ?? p.contractId ?? p.ID ?? p.id, p.Numero_Contrat);
+        const statut = str(p.Statut);
+        target = [cLabel, statut].filter(Boolean).join(' · ') || 'Contrat';
+      }
+      break;
+    }
+    case 'saveSetlist':
+    case 'setlist': {
+      kind = 'Setlist';
+      if (!target) {
+        target =
+          findContratLabel(p.idContrat ?? p.contratId ?? p.ID, p.Numero_Contrat) || 'Setlist';
+      }
+      break;
+    }
+    case 'validateSetlist': {
+      kind = 'Validation setlist';
+      if (!target) {
+        target =
+          findContratLabel(p.idContrat ?? p.contratId ?? p.ID, p.Numero_Contrat) || 'Setlist';
+      }
+      break;
+    }
+    case 'saveMorceau':
+    case 'piece': {
+      kind = 'Morceau';
+      if (!target) {
+        const num = str(p.Numero);
+        const titre = str(p.Titre_Morceau ?? p.titre);
+        const pup = str(p.pupitre);
+        target =
+          [num ? `#${num}` : '', titre].filter(Boolean).join(' ') +
+          (pup ? ` (${pup})` : '');
+        if (!target.trim()) target = 'Partition';
+      }
+      break;
+    }
+    default:
+      kind = action.type;
+  }
+
+  return { kind, target };
+}
+
 function displayFirstName(rawName: string): string {
   const trimmed = (rawName || '').trim();
   if (!trimmed) return '';
@@ -57,12 +162,16 @@ function displayFirstName(rawName: string): string {
 
 export const ProfilView: React.FC<ProfilViewProps> = ({
   membres,
+  contrats,
   prefs,
   onUpdatePrefs,
   effectivePupitrePrincipal,
   effectivePupitreSecondaire,
   lastSyncedAt,
-  pendingCount,
+  pendingActions,
+  isFlushingQueue,
+  onRetryPendingQueue,
+  onClearPendingQueue,
   cachedPdfCount,
   offlineMeta,
   isPreloading,
@@ -76,6 +185,15 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
     getNotificationPermissionState()
   );
   const [notifBusy, setNotifBusy] = useState(false);
+  const [confirmClearQueue, setConfirmClearQueue] = useState(false);
+
+  const pendingCount = pendingActions.length;
+
+  useEffect(() => {
+    if (pendingCount === 0 && confirmClearQueue) {
+      setConfirmClearQueue(false);
+    }
+  }, [pendingCount, confirmClearQueue]);
 
   // Refresh permission state whenever the tab becomes visible again (e.g. after changing phone settings)
   useEffect(() => {
@@ -487,8 +605,87 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                 {cachedPdfCount > 0 && ' · Hors ligne OK'}
               </div>
               {pendingCount > 0 && (
-                <div className="text-[#ca8a04] dark:text-[#facc15] font-bold">
-                  Actions en attente d’envoi : {pendingCount}
+                <div className="pt-2 space-y-2">
+                  <div className="text-[#ca8a04] dark:text-[#facc15] font-bold">
+                    Actions en attente d’envoi : {pendingCount}
+                  </div>
+                  <ul className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {pendingActions.map((act) => {
+                      const desc = describePendingAction(act, contrats);
+                      return (
+                        <li
+                          key={act.id}
+                          className="rounded-xl border border-amber-300/60 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/25 px-3 py-2 text-[11px] font-sans space-y-0.5"
+                        >
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="font-bold text-neutral-900 dark:text-amber-100 truncate">
+                              {desc.kind}
+                            </span>
+                            <span className="font-mono-num text-[10px] text-neutral-500 dark:text-neutral-400 shrink-0">
+                              {formatSyncTime(act.createdAt)}
+                            </span>
+                          </div>
+                          {desc.target && (
+                            <div className="text-neutral-700 dark:text-neutral-300 truncate">
+                              {desc.target}
+                            </div>
+                          )}
+                          {act.lastError && (
+                            <div className="text-rose-700 dark:text-rose-300 leading-snug break-words">
+                              Dernier essai : {act.lastError}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {confirmClearQueue ? (
+                    <div className="rounded-xl border border-rose-300/70 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/30 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 font-sans">
+                      <span className="text-[11px] font-semibold text-rose-900 dark:text-rose-200">
+                        Supprimer {pendingCount} action{pendingCount > 1 ? 's' : ''} en attente ?
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearQueue(false)}
+                          className="min-h-[34px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#1b1b1f] text-[11px] font-semibold text-neutral-700 dark:text-neutral-200 transition"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClearPendingQueue();
+                            setConfirmClearQueue(false);
+                          }}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition"
+                        >
+                          Confirmer
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex gap-2 font-sans">
+                      <button
+                        type="button"
+                        onClick={onRetryPendingQueue}
+                        disabled={isFlushingQueue}
+                        className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isFlushingQueue ? 'animate-spin' : ''}`} />
+                        <span>{isFlushingQueue ? 'Envoi…' : 'Réessayer l’envoi'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearQueue(true)}
+                        disabled={isFlushingQueue}
+                        className="min-h-[40px] px-3 rounded-xl border border-rose-300 dark:border-rose-800/80 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition whitespace-nowrap"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Vider la file</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
               {offlineMeta.lastPreloadAt && (

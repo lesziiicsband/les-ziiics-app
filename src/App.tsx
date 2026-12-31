@@ -131,6 +131,7 @@ export default function App() {
   const [selectedSetlistContratId, setSelectedSetlistContratId] = useState<string>('');
 
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isFlushingQueue, setIsFlushingQueue] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [cachedUrls, setCachedUrls] = useState<Set<string>>(() => new Set());
   const [offlineMeta, setOfflineMeta] = useState<OfflineMeta>(() => loadOfflineMeta());
@@ -256,21 +257,59 @@ export default function App() {
     getAllCachedPdfUrls().then(setCachedUrls);
   }, []);
 
-  // Flush pending offline actions when online
-  const flushPendingQueue = useCallback(async () => {
-    const queue = loadPendingSync();
-    if (queue.length === 0 || !navigator.onLine) return;
-    const remaining: PendingSyncAction[] = [];
-    for (const action of queue) {
-      const res =
-        action.type === 'saveSetlist' || action.type === 'validateSetlist'
-          ? await postSetlistAction(action.type, action.payload)
-          : await postBandAction(action.type, action.payload);
-      if (!res.ok) remaining.push(action);
-    }
-    savePendingSync(remaining);
-    setPendingSync(remaining);
-  }, []);
+  // Flush pending offline actions when online (supports manual retry with toast feedback)
+  const flushPendingQueue = useCallback(
+    async (manual = false) => {
+      const queue = loadPendingSync();
+      if (queue.length === 0) {
+        if (manual) showToast('Aucune action en attente');
+        return;
+      }
+      if (!navigator.onLine) {
+        if (manual) showToast('Hors-ligne : impossible de renvoyer la file pour le moment.', 'error');
+        return;
+      }
+      setIsFlushingQueue(true);
+      try {
+        const remaining: PendingSyncAction[] = [];
+        let sentCount = 0;
+        for (const action of queue) {
+          const res =
+            action.type === 'saveSetlist' || action.type === 'validateSetlist'
+              ? await postSetlistAction(action.type, action.payload)
+              : await postBandAction(action.type, action.payload);
+          if (res.ok) {
+            sentCount += 1;
+          } else {
+            remaining.push({
+              ...action,
+              lastError: res.error || 'Échec d’envoi',
+            });
+          }
+        }
+        savePendingSync(remaining);
+        setPendingSync(remaining);
+        if (manual) {
+          if (remaining.length === 0) {
+            showToast('Toutes les actions en attente ont été envoyées', 'success');
+          } else if (sentCount > 0) {
+            showToast(`${sentCount} envoyée(s) · ${remaining.length} encore en attente`, 'info');
+          } else {
+            showToast('Aucune action envoyée · consultez le détail ci-dessous', 'error');
+          }
+        }
+      } finally {
+        setIsFlushingQueue(false);
+      }
+    },
+    [showToast]
+  );
+
+  const handleClearPendingQueue = useCallback(() => {
+    savePendingSync([]);
+    setPendingSync([]);
+    showToast('File d’attente vidée');
+  }, [showToast]);
 
   // Sync live data from Google Apps Script API
   const refreshData = useCallback(
@@ -620,7 +659,16 @@ export default function App() {
           'error'
         );
       } else {
-        setPendingSync(enqueuePendingSync({ type: 'vote', payload: basePayload }));
+        const voteLabel = status === 'present' ? 'Présent' : status === 'incertain' ? 'Incertain' : 'Absent';
+        const cLabel = existing?.titre || (numeroContrat ? `#${numeroContrat}` : `ID ${resolvedId}`);
+        setPendingSync(
+          enqueuePendingSync({
+            type: 'vote',
+            payload: basePayload,
+            label: `${cLabel} · ${voteLabel}`,
+            lastError: res.error || 'Hors-ligne',
+          })
+        );
         showToast(
           `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
           'error'
@@ -667,7 +715,14 @@ export default function App() {
       if (res.ok) {
         showToast('Enregistré sur Google Sheet', 'success');
       } else {
-        setPendingSync(enqueuePendingSync({ type: 'contrat', payload: apiPayload }));
+        setPendingSync(
+          enqueuePendingSync({
+            type: 'contrat',
+            payload: apiPayload,
+            label: newContrat.titre || (newContrat.numero ? `#${newContrat.numero}` : 'Contrat'),
+            lastError: res.error || 'Hors-ligne',
+          })
+        );
         showToast(
           `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
           'error'
@@ -743,7 +798,16 @@ export default function App() {
           'success'
         );
       } else {
-        setPendingSync(enqueuePendingSync({ type: 'updateContrat', payload: apiPayload }));
+        setPendingSync(
+          enqueuePendingSync({
+            type: 'updateContrat',
+            payload: apiPayload,
+            label: [updatedContrat.titre || `#${updatedContrat.numero}`, updatedContrat.statut]
+              .filter(Boolean)
+              .join(' · '),
+            lastError: res.error || 'Hors-ligne',
+          })
+        );
         showToast(
           `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
           'error'
@@ -888,7 +952,14 @@ export default function App() {
       if (res.ok) {
         showToast('Enregistré sur Google Sheet', 'success');
       } else {
-        setPendingSync(enqueuePendingSync({ type: 'saveMorceau', payload: apiPayload }));
+        setPendingSync(
+          enqueuePendingSync({
+            type: 'saveMorceau',
+            payload: apiPayload,
+            label: `#${Numero} ${Titre_Morceau}${pupitre ? ` (${pupitre})` : ''}`,
+            lastError: res.error || 'Hors-ligne',
+          })
+        );
         showToast(
           `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
           'error'
@@ -968,7 +1039,20 @@ export default function App() {
         if (res.ok) {
           showToast('Enregistré sur Google Sheet', 'success');
         } else {
-          setPendingSync(enqueuePendingSync({ type: 'saveSetlist', payload }));
+          const matchedContrat = contratsRef.current.find((c) => c.id === contratId);
+          const targetLabel = matchedContrat
+            ? matchedContrat.titre || `#${matchedContrat.numero}`
+            : contratId === '__session_libre__'
+            ? 'Session libre'
+            : `ID ${contratId}`;
+          setPendingSync(
+            enqueuePendingSync({
+              type: 'saveSetlist',
+              payload,
+              label: targetLabel,
+              lastError: res.error || 'Hors-ligne',
+            })
+          );
           showToast(
             `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
             'error'
@@ -1012,7 +1096,14 @@ export default function App() {
         if (res.ok) {
           showToast('Setlist validée · Enregistrée sur Google Sheet', 'success');
         } else {
-          setPendingSync(enqueuePendingSync({ type: 'validateSetlist', payload }));
+          setPendingSync(
+            enqueuePendingSync({
+              type: 'validateSetlist',
+              payload,
+              label: targetLabel,
+              lastError: res.error || 'Hors-ligne',
+            })
+          );
           showToast(
             `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
             'error'
@@ -1287,12 +1378,18 @@ export default function App() {
           {activeTab === 'profil' && (
             <ProfilView
               membres={apiData.membres}
+              contrats={allContrats}
               prefs={prefs}
               onUpdatePrefs={updatePrefs}
               effectivePupitrePrincipal={effectivePupitrePrincipal}
               effectivePupitreSecondaire={effectivePupitreSecondaire}
               lastSyncedAt={apiData.syncedAt}
-              pendingCount={pendingSync.length}
+              pendingActions={pendingSync}
+              isFlushingQueue={isFlushingQueue}
+              onRetryPendingQueue={() => {
+                void flushPendingQueue(true);
+              }}
+              onClearPendingQueue={handleClearPendingQueue}
               cachedPdfCount={cachedPdfCount}
               offlineMeta={offlineMeta}
               isPreloading={isPreloading}

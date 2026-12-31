@@ -1191,6 +1191,8 @@
           cachedUrls: new Set(),
           isOnline: navigator.onLine,
           isSyncing: false,
+          isFlushingQueue: false,
+          confirmClearQueue: false,
           isPreloading: false,
           preloadProgress: null,
           syncError: '',
@@ -1681,26 +1683,107 @@
           render();
         }
 
-        function enqueue(type, payload) {
+        function describePendingAction(act) {
+          const p = (act && act.payload) || {};
+          const s = (v) => (v !== undefined && v !== null ? String(v).trim() : '');
+          const contrats = getContrats();
+          const findContratLabel = (idVal, numVal) => {
+            const idStr = s(idVal);
+            if (idStr === FREE_SESSION_ID) return 'Session libre';
+            const match = contrats.find((c) => (idStr && c.id === idStr) || (s(numVal) && c.numero === s(numVal)));
+            if (match) return match.titre || `#${match.numero}`;
+            if (s(numVal)) return `#${s(numVal)}`;
+            return idStr ? `ID ${idStr}` : '';
+          };
+          const voteFr = { present: 'Présent', incertain: 'Incertain', absent: 'Absent' };
+          let kind = 'Action';
+          let target = act && act.label ? String(act.label).trim() : '';
+          if (act.type === 'vote') {
+            kind = 'Vote contrat';
+            if (!target) {
+              const cl = findContratLabel(p.contratId ?? p.contractId ?? p.ID ?? p.id, p.Numero_Contrat ?? p.numeroContrat);
+              const vl = voteFr[s(p.status).toLowerCase()] || s(p.status);
+              target = [cl, vl].filter(Boolean).join(' · ') || 'Disponibilité';
+            }
+          } else if (act.type === 'contrat') {
+            kind = 'Nouveau contrat';
+            if (!target) target = s(p.Titre) || (s(p.Numero_Contrat) ? `#${s(p.Numero_Contrat)}` : '') || 'Contrat';
+          } else if (act.type === 'updateContrat') {
+            kind = 'Modification contrat';
+            if (!target) {
+              const cl = s(p.Titre) || findContratLabel(p.contratId ?? p.contractId ?? p.ID ?? p.id, p.Numero_Contrat);
+              target = [cl, s(p.Statut)].filter(Boolean).join(' · ') || 'Contrat';
+            }
+          } else if (act.type === 'saveSetlist' || act.type === 'setlist') {
+            kind = 'Setlist';
+            if (!target) target = findContratLabel(p.idContrat ?? p.contratId ?? p.ID, p.Numero_Contrat) || 'Setlist';
+          } else if (act.type === 'validateSetlist') {
+            kind = 'Validation setlist';
+            if (!target) target = findContratLabel(p.idContrat ?? p.contratId ?? p.ID, p.Numero_Contrat) || 'Setlist';
+          } else if (act.type === 'saveMorceau' || act.type === 'piece') {
+            kind = 'Morceau';
+            if (!target) {
+              const num = s(p.Numero);
+              const titre = s(p.Titre_Morceau ?? p.titre);
+              const pup = s(p.pupitre);
+              target = [num ? `#${num}` : '', titre].filter(Boolean).join(' ') + (pup ? ` (${pup})` : '');
+              if (!target.trim()) target = 'Partition';
+            }
+          } else {
+            kind = act.type || 'Action';
+          }
+          return { kind, target };
+        }
+
+        function enqueue(type, payload, label, lastError) {
           state.pendingSync = [
             ...state.pendingSync,
-            { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type, payload, createdAt: new Date().toISOString() },
+            {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              type,
+              payload,
+              createdAt: new Date().toISOString(),
+              ...(label ? { label } : {}),
+              ...(lastError ? { lastError } : {}),
+            },
           ];
           writeJson(STORAGE_KEYS.pendingSync, state.pendingSync);
         }
 
-        async function flushQueue() {
-          if (!navigator.onLine || !state.pendingSync.length) return;
-          const remaining = [];
-          for (const act of state.pendingSync) {
-            const res =
-              act.type === 'saveSetlist' || act.type === 'validateSetlist'
-                ? await postSetlistAction(act.type, act.payload)
-                : await postBandAction(act.type, act.payload);
-            if (!res.ok) remaining.push(act);
+        async function flushQueue(manual = false) {
+          if (!state.pendingSync.length) {
+            if (manual) showToast('Aucune action en attente');
+            return;
           }
-          state.pendingSync = remaining;
-          writeJson(STORAGE_KEYS.pendingSync, remaining);
+          if (!navigator.onLine) {
+            if (manual) showToast('Hors-ligne : impossible de renvoyer la file pour le moment.', 'error');
+            return;
+          }
+          state.isFlushingQueue = true;
+          if (manual) render();
+          try {
+            const remaining = [];
+            let sentCount = 0;
+            for (const act of state.pendingSync) {
+              const res =
+                act.type === 'saveSetlist' || act.type === 'validateSetlist'
+                  ? await postSetlistAction(act.type, act.payload)
+                  : await postBandAction(act.type, act.payload);
+              if (res.ok) sentCount += 1;
+              else remaining.push({ ...act, lastError: res.error || 'Échec d’envoi' });
+            }
+            state.pendingSync = remaining;
+            if (remaining.length === 0) state.confirmClearQueue = false;
+            writeJson(STORAGE_KEYS.pendingSync, remaining);
+            if (manual) {
+              if (remaining.length === 0) showToast('Toutes les actions en attente ont été envoyées', 'success');
+              else if (sentCount > 0) showToast(`${sentCount} envoyée(s) · ${remaining.length} encore en attente`, 'info');
+              else showToast('Aucune action envoyée · consultez le détail ci-dessous', 'error');
+            }
+          } finally {
+            state.isFlushingQueue = false;
+            if (manual) render();
+          }
         }
 
         async function refreshData(silent = false) {
@@ -1981,7 +2064,9 @@
               : `ID ${resolvedId}`;
             showToast(`Vote gardé sur cet appareil · Contrat ${label} absent de l’onglet Contrats du Google Sheet.`, 'error');
           } else {
-            enqueue('vote', basePayload);
+            const vl = status === 'present' ? 'Présent' : status === 'incertain' ? 'Incertain' : 'Absent';
+            const cl = (existing && existing.titre) || (numeroContrat ? `#${numeroContrat}` : `ID ${resolvedId}`);
+            enqueue('vote', basePayload, `${cl} · ${vl}`, res.error || 'Hors-ligne');
             showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
           }
           render();
@@ -2005,7 +2090,7 @@
           const res = await postBandAction('contrat', payload);
           if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
           else {
-            enqueue('contrat', payload);
+            enqueue('contrat', payload, c.titre || (c.numero ? `#${c.numero}` : 'Contrat'), res.error || 'Hors-ligne');
             showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
           }
           render();
@@ -2039,7 +2124,7 @@
           const res = await postBandAction('updateContrat', payload);
           if (res.ok) showToast(customLabel ? `${customLabel} · Enregistré sur Google Sheet` : 'Enregistré sur Google Sheet', 'success');
           else {
-            enqueue('updateContrat', payload);
+            enqueue('updateContrat', payload, [updated.titre || `#${updated.numero}`, updated.statut].filter(Boolean).join(' · '), res.error || 'Hors-ligne');
             showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
           }
           render();
@@ -2089,7 +2174,7 @@
           const res = await postBandAction('saveMorceau', payload);
           if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
           else {
-            enqueue('saveMorceau', payload);
+            enqueue('saveMorceau', payload, `#${Numero} ${Titre_Morceau}${pupitre ? ` (${pupitre})` : ''}`, res.error || 'Hors-ligne');
             showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
           }
           render();
@@ -2134,7 +2219,9 @@
           postSetlistAction('saveSetlist', payload).then((res) => {
             if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
             else {
-              enqueue('saveSetlist', payload);
+              const mc = getContrats().find((x) => x.id === contratId);
+              const tLbl = mc ? (mc.titre || `#${mc.numero}`) : (contratId === FREE_SESSION_ID ? 'Session libre' : `ID ${contratId}`);
+              enqueue('saveSetlist', payload, tLbl, res.error || 'Hors-ligne');
               showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
             }
           });
@@ -2162,7 +2249,7 @@
           postSetlistAction('validateSetlist', payload).then((res) => {
             if (res.ok) showToast('Setlist validée · Enregistrée sur Google Sheet', 'success');
             else {
-              enqueue('validateSetlist', payload);
+              enqueue('validateSetlist', payload, target, res.error || 'Hors-ligne');
               showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
             }
           });
@@ -2821,7 +2908,31 @@
                   <div class="text-xs font-mono-num text-neutral-500 space-y-1">
                     <div>Dernière synchro API : ${esc(formatSyncTime(state.apiData.syncedAt))}</div>
                     <div>PDF prêts hors ligne : <strong class="${countUniqueCachedPdfs(state.cachedUrls) ? 'text-emerald-700 dark:text-emerald-400' : ''}">${countUniqueCachedPdfs(state.cachedUrls)}</strong>${countUniqueCachedPdfs(state.cachedUrls) ? ' · Hors ligne OK' : ''}</div>
-                    ${state.pendingSync.length ? `<div class="text-[#ca8a04] dark:text-[#facc15] font-bold">En attente d’envoi : ${state.pendingSync.length}</div>` : ''}
+                    ${state.pendingSync.length ? `<div class="pt-2 space-y-2">
+                      <div class="text-[#ca8a04] dark:text-[#facc15] font-bold">Actions en attente d’envoi : ${state.pendingSync.length}</div>
+                      <ul class="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                        ${state.pendingSync.map((act) => {
+                          const d = describePendingAction(act);
+                          return `<li class="rounded-xl border border-amber-300/60 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/25 px-3 py-2 text-[11px] font-sans space-y-0.5">
+                            <div class="flex items-baseline justify-between gap-2"><span class="font-bold text-neutral-900 dark:text-amber-100 truncate">${esc(d.kind)}</span><span class="font-mono-num text-[10px] text-neutral-500 dark:text-neutral-400 shrink-0">${esc(formatSyncTime(act.createdAt))}</span></div>
+                            ${d.target ? `<div class="text-neutral-700 dark:text-neutral-300 truncate">${esc(d.target)}</div>` : ''}
+                            ${act.lastError ? `<div class="text-rose-700 dark:text-rose-300 leading-snug break-words">Dernier essai : ${esc(act.lastError)}</div>` : ''}
+                          </li>`;
+                        }).join('')}
+                      </ul>
+                      ${state.confirmClearQueue
+                        ? `<div class="rounded-xl border border-rose-300/70 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/30 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 font-sans">
+                            <span class="text-[11px] font-semibold text-rose-900 dark:text-rose-200">Supprimer ${state.pendingSync.length} action${state.pendingSync.length > 1 ? 's' : ''} en attente ?</span>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                              <button type="button" data-action="cancel-clear-pending" class="min-h-[34px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#1b1b1f] text-[11px] font-semibold text-neutral-700 dark:text-neutral-200">Annuler</button>
+                              <button type="button" data-action="confirm-clear-pending" class="min-h-[34px] px-2.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold">Confirmer</button>
+                            </div>
+                          </div>`
+                        : `<div class="flex gap-2 font-sans">
+                            <button type="button" data-action="retry-pending" ${state.isFlushingQueue ? 'disabled' : ''} class="flex-1 min-h-[40px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold disabled:opacity-60">${state.isFlushingQueue ? 'Envoi…' : 'Réessayer l’envoi'}</button>
+                            <button type="button" data-action="clear-pending" ${state.isFlushingQueue ? 'disabled' : ''} class="min-h-[40px] px-3 rounded-xl border border-rose-300 dark:border-rose-800/80 text-xs font-semibold text-rose-700 dark:text-rose-300 disabled:opacity-60 whitespace-nowrap">Vider la file</button>
+                          </div>`}
+                    </div>` : ''}
                   </div>
                   ${state.offlineMeta && state.offlineMeta.failedCount > 0 ? `<div class="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2 leading-relaxed"><span>${state.offlineMeta.failedCount} PDF non préchargé(s) automatiquement.</span><a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer" class="font-bold underline underline-offset-2 text-amber-950 dark:text-[#facc15] whitespace-nowrap">Ouvrir Drive ↗</a></div>` : ''}
                   ${state.preloadProgress ? `<div class="text-xs font-mono-num">${state.preloadProgress.done}/${state.preloadProgress.total} PDF traités…</div>` : ''}
@@ -3435,6 +3546,20 @@
             await idbClearPdfStore();
             state.cachedUrls = new Set();
             showToast('Cache PDF vidé');
+            render();
+          } else if (act === 'retry-pending') {
+            await flushQueue(true);
+          } else if (act === 'clear-pending') {
+            state.confirmClearQueue = true;
+            render();
+          } else if (act === 'cancel-clear-pending') {
+            state.confirmClearQueue = false;
+            render();
+          } else if (act === 'confirm-clear-pending') {
+            state.pendingSync = [];
+            state.confirmClearQueue = false;
+            writeJson(STORAGE_KEYS.pendingSync, []);
+            showToast('File d’attente vidée');
             render();
           } else if (act === 'pwa-install' && state.deferredPrompt) {
             await state.deferredPrompt.prompt();

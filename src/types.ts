@@ -122,6 +122,8 @@ export interface PendingSyncAction {
     | 'piece';
   payload: Record<string, unknown>;
   createdAt: string;
+  label?: string;
+  lastError?: string;
 }
 
 export type NotificationCategory = 'contrat' | 'partition' | 'setlist';
