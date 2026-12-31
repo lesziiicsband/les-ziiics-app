@@ -40,6 +40,31 @@ function pickString(row: RawRow, keys: string[], fallback = ''): string {
   return fallback;
 }
 
+function pickRaw(row: RawRow, keys: string[]): unknown {
+  for (const key of keys) {
+    const val = row[key];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      return val;
+    }
+  }
+  const entryKeys = Object.keys(row);
+  for (const target of keys) {
+    const normTarget = normalizeText(target).replace(/[_\s-]+/g, '');
+    const foundKey = entryKeys.find(
+      (ek) => normalizeText(ek).replace(/[_\s-]+/g, '') === normTarget
+    );
+    if (
+      foundKey &&
+      row[foundKey] !== undefined &&
+      row[foundKey] !== null &&
+      String(row[foundKey]).trim() !== ''
+    ) {
+      return row[foundKey];
+    }
+  }
+  return undefined;
+}
+
 function normalizeVote(raw: unknown): VoteStatus | null {
   const s = normalizeText(String(raw ?? ''));
   if (!s) return null;
@@ -75,7 +100,8 @@ function normalizeContrat(row: RawRow, index: number): Contrat {
   const numero = pickString(row, ['Numero_Contrat', 'Numero', 'Num', 'Code', 'ID'], id);
   const titre = pickString(row, ['Titre', 'Evenement', 'Nom', 'Prestation', 'Client'], `Contrat ${numero}`);
 
-  const votesRaw = row.votes || row.Votes || row.Sondage || row.sondage;
+  const votesRaw =
+    pickRaw(row, ['votes', 'Votes', 'Sondage_JSON', 'sondage_json', 'Sondage', 'sondage']);
   const votes: Record<string, VoteStatus> = {};
   if (votesRaw && typeof votesRaw === 'object' && !Array.isArray(votesRaw)) {
     for (const [k, v] of Object.entries(votesRaw as RawRow)) {
@@ -119,25 +145,30 @@ function normalizeContrat(row: RawRow, index: number): Contrat {
 }
 
 function normalizePiece(row: RawRow, index: number): RepertoirePiece {
-  const rawNum = row.Numero;
-  const numParsed =
-    typeof rawNum === 'number'
-      ? rawNum
-      : parseInt(String(rawNum ?? '').replace(/\D/g, ''), 10);
+  const rawNumStr = pickString(row, ['Numero', 'Numéro', 'numero', 'Num', 'No'], '');
+  const numParsed = parseInt(rawNumStr.replace(/\D/g, ''), 10);
   const numero = Number.isFinite(numParsed) && numParsed > 0 ? numParsed : index + 1;
   const id = pickString(row, ['ID', 'id', 'Code'], `PIECE-${numero}`);
 
-  // Read exact Google Sheet property Titre_Morceau; fallback only if truly empty
-  const rawTitreMorceau =
-    row.Titre_Morceau !== undefined && row.Titre_Morceau !== null
-      ? String(row.Titre_Morceau).trim()
-      : '';
+  // Prioritize exact Google Sheet column Titre_Morceau with case/accent-insensitive fallback
+  const rawTitreMorceau = pickString(
+    row,
+    ['Titre_Morceau', 'Titre Morceau', 'TitreMorceau', 'Titre', 'titre', 'Morceau', 'Nom'],
+    ''
+  );
   const titre = rawTitreMorceau !== '' ? rawTitreMorceau : `Morceau #${numero}`;
 
   const partitions: Record<string, string> = {};
 
-  // Parse exact Google Sheet column Liens_Drive_JSON (JSON string or object)
-  const rawLiens = row.Liens_Drive_JSON;
+  // Parse Google Sheet column Liens_Drive_JSON (JSON string or object) with alias fallback
+  const rawLiens = pickRaw(row, [
+    'Liens_Drive_JSON',
+    'liens_drive_json',
+    'LiensDriveJSON',
+    'Liens_Drive',
+    'Partitions',
+    'partitions',
+  ]);
   if (rawLiens && typeof rawLiens === 'object' && !Array.isArray(rawLiens)) {
     for (const [k, v] of Object.entries(rawLiens as RawRow)) {
       if (typeof v === 'string' && v.trim()) partitions[k] = v.trim();
@@ -159,10 +190,10 @@ function normalizePiece(row: RawRow, index: number): RepertoirePiece {
 
   const rawType = pickString(
     row,
-    ['typeMorceau', 'Type_Morceau', 'Type', 'Categorie', 'Couleur'],
+    ['Type_Morceau', 'typeMorceau', 'Type', 'type', 'Categorie', 'Couleur'],
     ''
   );
-  const rawParolesVal = row.Paroles ?? row.paroles ?? row.Lyrics ?? row.lyrics;
+  const rawParolesVal = pickRaw(row, ['Paroles', 'paroles', 'Lyrics', 'lyrics']);
   const paroles =
     rawParolesVal !== undefined && rawParolesVal !== null
       ? String(rawParolesVal).replace(/\r\n/g, '\n')
@@ -172,9 +203,8 @@ function normalizePiece(row: RawRow, index: number): RepertoirePiece {
     id,
     numero,
     titre,
-    style:
-      row.Style !== undefined && row.Style !== null ? String(row.Style).trim() : '',
-    annee: pickString(row, ['Annee', 'Année', 'Year'], ''),
+    style: pickString(row, ['Style', 'style', 'Genre', 'genre'], ''),
+    annee: pickString(row, ['Annee', 'Année', 'annee', 'Year', 'year'], ''),
     duree: pickString(row, ['Duree', 'Durée', 'Temps'], ''),
     tonalite: pickString(row, ['Tonalite', 'Tonalité', 'Key', 'Ton'], ''),
     notes: pickString(row, ['Notes', 'Commentaire', 'Indication'], ''),

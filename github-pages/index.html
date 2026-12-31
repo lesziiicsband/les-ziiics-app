@@ -527,6 +527,22 @@
           return fb;
         };
 
+        const pickRaw = (row, keys) => {
+          for (const k of keys) {
+            const v = row[k];
+            if (v !== undefined && v !== null && String(v).trim() !== '') return v;
+          }
+          const rkeys = Object.keys(row || {});
+          for (const target of keys) {
+            const nt = normalizeText(target).replace(/[_\s-]+/g, '');
+            const fk = rkeys.find((ek) => normalizeText(ek).replace(/[_\s-]+/g, '') === nt);
+            if (fk && row[fk] !== undefined && row[fk] !== null && String(row[fk]).trim() !== '') {
+              return row[fk];
+            }
+          }
+          return undefined;
+        };
+
         const normalizeVote = (raw) => {
           const s = normalizeText(raw);
           if (!s) return null;
@@ -550,7 +566,7 @@
           const contrats = (Array.isArray(json.contrats) ? json.contrats : []).map((r, i) => {
             const id = pickStr(r, ['ID', 'id', 'Numero_Contrat', 'Numero'], `CTR-${i + 1}`);
             const votes = {};
-            let vr = r.votes || r.Votes || r.Sondage;
+            let vr = pickRaw(r, ['votes', 'Votes', 'Sondage_JSON', 'sondage_json', 'Sondage', 'sondage']);
             if (typeof vr === 'string') {
               try { vr = JSON.parse(vr); } catch { vr = null; }
             }
@@ -579,13 +595,13 @@
           });
 
           const repertoire = (Array.isArray(json.repertoire) ? json.repertoire : []).map((r, i) => {
-            const rawNum = r.Numero;
-            const parsedNum = typeof rawNum === 'number' ? rawNum : parseInt(String(rawNum ?? '').replace(/\D/g, ''), 10);
+            const rawNumStr = pickStr(r, ['Numero', 'Numéro', 'numero', 'Num', 'No'], '');
+            const parsedNum = parseInt(rawNumStr.replace(/\D/g, ''), 10);
             const numero = isFinite(parsedNum) && parsedNum > 0 ? parsedNum : i + 1;
-            const rawTitle = r.Titre_Morceau !== undefined && r.Titre_Morceau !== null ? String(r.Titre_Morceau).trim() : '';
+            const rawTitle = pickStr(r, ['Titre_Morceau', 'Titre Morceau', 'TitreMorceau', 'Titre', 'titre', 'Morceau', 'Nom'], '');
             const titre = rawTitle !== '' ? rawTitle : `Morceau #${numero}`;
             const partitions = {};
-            let rawLiens = r.Liens_Drive_JSON;
+            let rawLiens = pickRaw(r, ['Liens_Drive_JSON', 'liens_drive_json', 'LiensDriveJSON', 'Liens_Drive', 'Partitions', 'partitions']);
             if (typeof rawLiens === 'string' && rawLiens.trim()) {
               try { rawLiens = JSON.parse(rawLiens.trim()); } catch {
                 if (isSafeUrl(rawLiens)) partitions['Conducteur'] = rawLiens.trim();
@@ -597,15 +613,15 @@
                 if (typeof v === 'string' && v.trim()) partitions[k] = v.trim();
               }
             }
-            const rawType = pickStr(r, ['typeMorceau', 'Type_Morceau', 'Type', 'Categorie', 'Couleur'], '');
-            const rawParolesVal = r.Paroles ?? r.paroles ?? r.Lyrics ?? r.lyrics;
+            const rawType = pickStr(r, ['Type_Morceau', 'typeMorceau', 'Type', 'type', 'Categorie', 'Couleur'], '');
+            const rawParolesVal = pickRaw(r, ['Paroles', 'paroles', 'Lyrics', 'lyrics']);
             const parolesStr = rawParolesVal !== undefined && rawParolesVal !== null ? String(rawParolesVal).replace(/\r\n/g, '\n') : '';
             return {
-              id: pickStr(r, ['ID', 'id'], `PIECE-${numero}`),
+              id: pickStr(r, ['ID', 'id', 'Code'], `PIECE-${numero}`),
               numero,
               titre,
-              style: r.Style !== undefined && r.Style !== null ? String(r.Style).trim() : '',
-              annee: pickStr(r, ['Annee', 'Année', 'Year'], ''),
+              style: pickStr(r, ['Style', 'style', 'Genre', 'genre'], ''),
+              annee: pickStr(r, ['Annee', 'Année', 'annee', 'Year', 'year'], ''),
               paroles: parolesStr.trim() ? parolesStr : '',
               typeMorceau: rawType ? normalizePieceType(rawType) : undefined,
               partitions,
@@ -1594,15 +1610,16 @@
           return [...state.apiData.repertoire, ...state.localPieces].map((p) => {
             const ov = state.pieceOverrides[p.id];
             if (!ov) return p;
+            const hasSheetTitle = Boolean(p.titre && p.titre.trim() !== '') && p.titre.trim() !== `Morceau #${p.numero}`;
             return {
               ...p,
-              numero: ov.numero ?? p.numero,
-              titre: ov.titre ?? p.titre,
-              style: ov.style !== undefined ? ov.style : p.style,
+              numero: p.source === 'api' && p.numero > 0 ? p.numero : (ov.numero ?? p.numero),
+              titre: hasSheetTitle ? p.titre : (ov.titre ?? p.titre),
+              style: p.style && p.style.trim() !== '' ? p.style : (ov.style !== undefined ? ov.style : p.style),
               annee: p.annee && p.annee.trim() !== '' ? p.annee : (ov.annee !== undefined ? ov.annee : p.annee),
               paroles: p.paroles && p.paroles.trim() !== '' ? p.paroles : (ov.paroles !== undefined ? ov.paroles : p.paroles),
               typeMorceau: p.typeMorceau !== undefined ? p.typeMorceau : ov.typeMorceau,
-              partitions: ov.partitions ? { ...p.partitions, ...ov.partitions } : p.partitions,
+              partitions: ov.partitions ? { ...ov.partitions, ...p.partitions } : p.partitions,
             };
           });
         }
@@ -1712,6 +1729,19 @@
                 if (!ov) continue;
                 const updatedOv = { ...ov };
                 let itemChanged = false;
+                const isPlaceholderTitle = remote.titre.trim() === `Morceau #${remote.numero}`;
+                if (remote.numero > 0 && updatedOv.numero !== undefined) {
+                  delete updatedOv.numero;
+                  itemChanged = true;
+                }
+                if (remote.titre.trim() !== '' && !isPlaceholderTitle && updatedOv.titre !== undefined) {
+                  delete updatedOv.titre;
+                  itemChanged = true;
+                }
+                if (remote.style && remote.style.trim() !== '' && updatedOv.style !== undefined) {
+                  delete updatedOv.style;
+                  itemChanged = true;
+                }
                 if (remote.annee && remote.annee.trim() !== '' && updatedOv.annee !== undefined) {
                   delete updatedOv.annee;
                   itemChanged = true;
@@ -1723,6 +1753,21 @@
                 if (remote.typeMorceau !== undefined && updatedOv.typeMorceau !== undefined) {
                   delete updatedOv.typeMorceau;
                   itemChanged = true;
+                }
+                if (updatedOv.partitions && remote.partitions) {
+                  const keptPartitions = { ...updatedOv.partitions };
+                  let partChanged = false;
+                  for (const pup of Object.keys(keptPartitions)) {
+                    if (remote.partitions[pup] && remote.partitions[pup].trim() !== '') {
+                      delete keptPartitions[pup];
+                      partChanged = true;
+                    }
+                  }
+                  if (partChanged) {
+                    itemChanged = true;
+                    if (Object.keys(keptPartitions).length === 0) delete updatedOv.partitions;
+                    else updatedOv.partitions = keptPartitions;
+                  }
                 }
                 if (itemChanged) {
                   ovChanged = true;
@@ -1884,11 +1929,59 @@
           state.votesOverride[contratId] = { ...(state.votesOverride[contratId] || {}), [memberId]: status };
           writeJson(STORAGE_KEYS.votesOverride, state.votesOverride);
           render();
-          const payload = { contratId, memberId, status };
-          const res = await postBandAction('vote', payload);
+
+          const currentContrats = getContrats();
+          const existing = currentContrats.find((x) => x.id === contratId);
+          const resolvedId = String((existing && existing.id) || contratId).trim();
+          const numericId = /^\d+$/.test(resolvedId) ? Number(resolvedId) : undefined;
+          const numeroContrat = String((existing && existing.numero) || '').trim();
+
+          const basePayload = {
+            contratId: resolvedId,
+            contractId: resolvedId,
+            id: resolvedId,
+            ID: numericId !== undefined ? numericId : resolvedId,
+            ...(numeroContrat ? { Numero_Contrat: numeroContrat, numeroContrat } : {}),
+            memberId,
+            status,
+          };
+
+          const isNotFound = (err) => /contrat\s+introuvable|not\s*found/i.test(err || '');
+          let res = await postBandAction('vote', basePayload);
+
+          if (!res.ok && isNotFound(res.error) && numericId !== undefined) {
+            res = await postBandAction('vote', {
+              ...basePayload,
+              contratId: numericId,
+              contractId: numericId,
+              id: numericId,
+            });
+          }
+
+          if (
+            !res.ok &&
+            isNotFound(res.error) &&
+            numeroContrat &&
+            numeroContrat !== resolvedId &&
+            currentContrats.filter((c) => String(c.numero || '').trim() === numeroContrat).length === 1
+          ) {
+            res = await postBandAction('vote', {
+              ...basePayload,
+              contratId: numeroContrat,
+              contractId: numeroContrat,
+            });
+          }
+
           if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
-          else {
-            enqueue('vote', payload);
+          else if (isNotFound(res.error)) {
+            const label = existing && existing.titre
+              ? `« ${existing.titre} » (ID ${resolvedId})`
+              : numeroContrat
+              ? `#${numeroContrat}`
+              : `ID ${resolvedId}`;
+            showToast(`Vote gardé sur cet appareil · Contrat ${label} absent de l’onglet Contrats du Google Sheet.`, 'error');
+          } else {
+            enqueue('vote', basePayload);
             showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
           }
           render();
@@ -2656,11 +2749,23 @@
                   <div class="grid grid-cols-3 gap-2">
                     ${[['normal', 'Normal'], ['large', 'Grand'], ['xlarge', 'Très grand']].map(([id, lbl]) => `<button data-action="set-text" data-val="${id}" class="min-h-[48px] rounded-xl border text-sm font-bold ${state.prefs.textSize === id ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f]'}">${lbl}</button>`).join('')}
                   </div>
-                  <div>
-                    <div class="flex justify-between text-xs font-semibold mb-1"><span>Zoom PDF par défaut</span><span id="prof-zoom-value" class="font-mono-num text-neutral-950 dark:text-[#facc15] font-bold">${Math.max(75, Math.min(200, Number(state.prefs.pdfZoom) || 100))}%</span></div>
-                    <input id="prof-zoom" type="range" min="75" max="200" step="5" value="${Math.max(75, Math.min(200, Number(state.prefs.pdfZoom) || 100))}" aria-label="Zoom PDF par défaut" class="w-full accent-[#eab308] h-2 cursor-pointer" />
-                    <div class="flex justify-between text-[11px] font-mono-num text-neutral-400 mt-1"><span>75%</span><span>100%</span><span>150%</span><span>200%</span></div>
-                  </div>
+                  ${(() => {
+                    const rawZ = Number(state.prefs.pdfZoom);
+                    const z = isFinite(rawZ) ? Math.max(75, Math.min(200, Math.round((rawZ - 75) / 25) * 25 + 75)) : 100;
+                    const ticks = [
+                      { v: 75, cls: 'left-0 items-start' },
+                      { v: 100, cls: 'left-[20%] -translate-x-1/2 items-center' },
+                      { v: 150, cls: 'left-[60%] -translate-x-1/2 items-center' },
+                      { v: 200, cls: 'right-0 items-end' },
+                    ];
+                    return `<div>
+                      <div class="flex justify-between text-xs font-semibold mb-2"><span>Zoom PDF par défaut</span><span id="prof-zoom-value" class="font-mono-num text-neutral-950 dark:text-[#facc15] font-bold">${z}%</span></div>
+                      <input id="prof-zoom" type="range" min="75" max="200" step="25" value="${z}" aria-label="Zoom PDF par défaut" class="w-full block accent-[#eab308] h-2 cursor-pointer" />
+                      <div class="relative h-7 mt-1.5 mx-[8px]">
+                        ${ticks.map((t) => `<button type="button" data-action="set-zoom" data-val="${t.v}" class="absolute top-0 flex flex-col gap-0.5 text-[11px] font-mono-num leading-none transition cursor-pointer ${t.cls} ${z === t.v ? 'text-neutral-950 dark:text-[#facc15] font-bold' : 'text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}"><span aria-hidden="true" class="w-px h-1.5 ${z === t.v ? 'bg-[#eab308] dark:bg-[#facc15]' : 'bg-neutral-300 dark:bg-neutral-600'}"></span><span>${t.v}%</span></button>`).join('')}
+                      </div>
+                    </div>`;
+                  })()}
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label class="block"><span class="text-xs font-semibold text-neutral-500">Onglet par défaut</span>
                       <select id="prof-tab" class="mt-1 w-full min-h-[48px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm">
@@ -3287,6 +3392,10 @@
             saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items: s.items.filter((it) => it.instanceId !== iid) } : s)));
           } else if (act === 'set-theme') updatePrefs({ theme: btn.dataset.val });
           else if (act === 'set-text') updatePrefs({ textSize: btn.dataset.val });
+          else if (act === 'set-zoom') {
+            const zv = Math.max(75, Math.min(200, Number(btn.dataset.val) || 100));
+            updatePrefs({ pdfZoom: zv });
+          }
           else if (act === 'preload-offline') {
             state.isPreloading = true;
             render();
@@ -3474,11 +3583,26 @@
           if (e.target.id === 'part-search') { state.partSearch = e.target.value; render(); document.getElementById('part-search')?.focus(); }
           else if (e.target.id === 'rep-search') { state.repSearch = e.target.value; render(); document.getElementById('rep-search')?.focus(); }
           else if (e.target.id === 'prof-zoom') {
-            const z = Math.max(75, Math.min(200, Number(e.target.value) || 100));
+            const rawZ = Number(e.target.value);
+            const z = isFinite(rawZ) ? Math.max(75, Math.min(200, Math.round((rawZ - 75) / 25) * 25 + 75)) : 100;
             state.prefs = { ...state.prefs, pdfZoom: z };
             writeJson(STORAGE_KEYS.prefs, state.prefs);
             const readout = document.getElementById('prof-zoom-value');
             if (readout) readout.textContent = `${z}%`;
+            document.querySelectorAll('[data-action="set-zoom"]').forEach((btn) => {
+              const isAct = Number(btn.dataset.val) === z;
+              btn.classList.toggle('font-bold', isAct);
+              btn.classList.toggle('text-neutral-950', isAct);
+              btn.classList.toggle('dark:text-[#facc15]', isAct);
+              btn.classList.toggle('text-neutral-400', !isAct);
+              const bar = btn.firstElementChild;
+              if (bar) {
+                bar.classList.toggle('bg-[#eab308]', isAct);
+                bar.classList.toggle('dark:bg-[#facc15]', isAct);
+                bar.classList.toggle('bg-neutral-300', !isAct);
+                bar.classList.toggle('dark:bg-neutral-600', !isAct);
+              }
+            });
           } else if (e.target.id === 'piece-url-input') {
             const hint = document.getElementById('piece-drive-hint');
             if (hint) {

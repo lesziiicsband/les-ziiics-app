@@ -286,7 +286,7 @@ export default function App() {
         setApiData(fresh);
         saveApiCache(fresh);
 
-        // Give Google Sheet data priority: clear local fallback fields once Sheet provides them
+        // Give Google Sheet data priority: clear stale local overrides for fields provided by the Sheet
         if (fresh.repertoire.length > 0) {
           setPieceOverrides((prev) => {
             let changed = false;
@@ -296,6 +296,19 @@ export default function App() {
               if (!ov) continue;
               const updatedOv = { ...ov };
               let itemChanged = false;
+              const isPlaceholderTitle = remote.titre.trim() === `Morceau #${remote.numero}`;
+              if (remote.numero > 0 && updatedOv.numero !== undefined) {
+                delete updatedOv.numero;
+                itemChanged = true;
+              }
+              if (remote.titre.trim() !== '' && !isPlaceholderTitle && updatedOv.titre !== undefined) {
+                delete updatedOv.titre;
+                itemChanged = true;
+              }
+              if (remote.style && remote.style.trim() !== '' && updatedOv.style !== undefined) {
+                delete updatedOv.style;
+                itemChanged = true;
+              }
               if (remote.annee && remote.annee.trim() !== '' && updatedOv.annee !== undefined) {
                 delete updatedOv.annee;
                 itemChanged = true;
@@ -307,6 +320,24 @@ export default function App() {
               if (remote.typeMorceau !== undefined && updatedOv.typeMorceau !== undefined) {
                 delete updatedOv.typeMorceau;
                 itemChanged = true;
+              }
+              if (updatedOv.partitions && remote.partitions) {
+                const keptPartitions = { ...updatedOv.partitions };
+                let partChanged = false;
+                for (const pup of Object.keys(keptPartitions)) {
+                  if (remote.partitions[pup] && remote.partitions[pup].trim() !== '') {
+                    delete keptPartitions[pup];
+                    partChanged = true;
+                  }
+                }
+                if (partChanged) {
+                  itemChanged = true;
+                  if (Object.keys(keptPartitions).length === 0) {
+                    delete updatedOv.partitions;
+                  } else {
+                    updatedOv.partitions = keptPartitions;
+                  }
+                }
               }
               if (itemChanged) {
                 changed = true;
@@ -416,17 +447,25 @@ export default function App() {
     });
   }, [apiData.contrats, localContrats, contratOverrides, votesOverride]);
 
-  // Merged repertoire with local edit overrides
+  // Merged repertoire where non-empty Google Sheet fields always take priority over local fallbacks
   const allRepertoire = useMemo<RepertoirePiece[]>(() => {
     const merged = [...apiData.repertoire, ...localPieces];
     return merged.map((p) => {
       const ov = pieceOverrides[p.id];
       if (!ov) return p;
+      const hasSheetTitle =
+        Boolean(p.titre && p.titre.trim() !== '') &&
+        p.titre.trim() !== `Morceau #${p.numero}`;
       return {
         ...p,
-        numero: ov.numero ?? p.numero,
-        titre: ov.titre ?? p.titre,
-        style: ov.style !== undefined ? ov.style : p.style,
+        numero: p.source === 'api' && p.numero > 0 ? p.numero : (ov.numero ?? p.numero),
+        titre: hasSheetTitle ? p.titre : (ov.titre ?? p.titre),
+        style:
+          p.style && p.style.trim() !== ''
+            ? p.style
+            : ov.style !== undefined
+              ? ov.style
+              : p.style,
         annee:
           p.annee && p.annee.trim() !== ''
             ? p.annee
@@ -440,7 +479,7 @@ export default function App() {
               ? ov.paroles
               : p.paroles,
         typeMorceau: p.typeMorceau !== undefined ? p.typeMorceau : ov.typeMorceau,
-        partitions: ov.partitions ? { ...p.partitions, ...ov.partitions } : p.partitions,
+        partitions: ov.partitions ? { ...ov.partitions, ...p.partitions } : p.partitions,
       };
     });
   }, [apiData.repertoire, localPieces, pieceOverrides]);
@@ -514,6 +553,7 @@ export default function App() {
   // Handlers
   const handleVote = useCallback(
     async (contratId: string, memberId: string, status: VoteStatus) => {
+      // Update local state immediately so the UI always reflects the vote
       setVotesOverride((prev) => {
         const next = {
           ...prev,
@@ -522,12 +562,65 @@ export default function App() {
         saveVotesOverride(next);
         return next;
       });
-      const payload = { contratId, memberId, status };
-      const res = await postBandAction('vote', payload);
+
+      const currentContrats = contratsRef.current;
+      const existing = currentContrats.find((c) => c.id === contratId);
+      const resolvedId = (existing?.id ?? contratId).trim();
+      const numericId = /^\d+$/.test(resolvedId) ? Number(resolvedId) : undefined;
+      const numeroContrat = (existing?.numero ?? '').trim();
+
+      const basePayload: Record<string, unknown> = {
+        contratId: resolvedId,
+        contractId: resolvedId,
+        id: resolvedId,
+        ID: numericId !== undefined ? numericId : resolvedId,
+        ...(numeroContrat ? { Numero_Contrat: numeroContrat, numeroContrat } : {}),
+        memberId,
+        status,
+      };
+
+      let res = await postBandAction('vote', basePayload);
+      const isNotFound = (err?: string) => /contrat\s+introuvable|not\s*found/i.test(err || '');
+
+      // Safe retry #1: if Sheet ID is stored as a number and strict comparison failed on string
+      if (!res.ok && isNotFound(res.error) && numericId !== undefined) {
+        res = await postBandAction('vote', {
+          ...basePayload,
+          contratId: numericId,
+          contractId: numericId,
+          id: numericId,
+        });
+      }
+
+      // Safe retry #2: only if Numero_Contrat is unique across all contracts (avoid hitting wrong row)
+      if (
+        !res.ok &&
+        isNotFound(res.error) &&
+        numeroContrat &&
+        numeroContrat !== resolvedId &&
+        currentContrats.filter((c) => (c.numero || '').trim() === numeroContrat).length === 1
+      ) {
+        res = await postBandAction('vote', {
+          ...basePayload,
+          contratId: numeroContrat,
+          contractId: numeroContrat,
+        });
+      }
+
       if (res.ok) {
         showToast('Enregistré sur Google Sheet', 'success');
+      } else if (isNotFound(res.error)) {
+        const label = existing?.titre
+          ? `« ${existing.titre} » (ID ${resolvedId})`
+          : numeroContrat
+          ? `#${numeroContrat}`
+          : `ID ${resolvedId}`;
+        showToast(
+          `Vote gardé sur cet appareil · Contrat ${label} absent de l’onglet Contrats du Google Sheet.`,
+          'error'
+        );
       } else {
-        setPendingSync(enqueuePendingSync({ type: 'vote', payload }));
+        setPendingSync(enqueuePendingSync({ type: 'vote', payload: basePayload }));
         showToast(
           `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
           'error'

@@ -300,30 +300,63 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
             </div>
 
             {/* PDF Zoom */}
-            <div>
-              <div className="flex items-center justify-between text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
-                <span>Zoom PDF par défaut</span>
-                <span className="font-mono-num text-neutral-950 dark:text-[#facc15] font-bold">
-                  {prefs.pdfZoom}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={75}
-                max={200}
-                step={5}
-                value={Number.isFinite(prefs.pdfZoom) ? Math.max(75, Math.min(200, prefs.pdfZoom)) : 100}
-                onChange={(e) => onUpdatePrefs({ pdfZoom: Number(e.target.value) })}
-                aria-label="Zoom PDF par défaut"
-                className="w-full accent-[#eab308] h-2 cursor-pointer touch-pan-y"
-              />
-              <div className="flex justify-between text-[11px] font-mono-num text-neutral-400 mt-1">
-                <span>75%</span>
-                <span>100%</span>
-                <span>150%</span>
-                <span>200%</span>
-              </div>
-            </div>
+            {(() => {
+              const rawZoom = Number(prefs.pdfZoom);
+              const clampedZoom = Number.isFinite(rawZoom)
+                ? Math.max(75, Math.min(200, Math.round((rawZoom - 75) / 25) * 25 + 75))
+                : 100;
+              const ticks = [
+                { value: 75, posClass: 'left-0 items-start' },
+                { value: 100, posClass: 'left-[20%] -translate-x-1/2 items-center' },
+                { value: 150, posClass: 'left-[60%] -translate-x-1/2 items-center' },
+                { value: 200, posClass: 'right-0 items-end' },
+              ];
+              return (
+                <div>
+                  <div className="flex items-center justify-between text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                    <span>Zoom PDF par défaut</span>
+                    <span className="font-mono-num text-neutral-950 dark:text-[#facc15] font-bold">
+                      {clampedZoom}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={75}
+                    max={200}
+                    step={25}
+                    value={clampedZoom}
+                    onChange={(e) => onUpdatePrefs({ pdfZoom: Number(e.target.value) })}
+                    aria-label="Zoom PDF par défaut"
+                    className="w-full block accent-[#eab308] h-2 cursor-pointer touch-pan-y"
+                  />
+                  <div className="relative h-7 mt-1.5 mx-[8px]">
+                    {ticks.map((t) => {
+                      const active = clampedZoom === t.value;
+                      return (
+                        <button
+                          key={t.value}
+                          type="button"
+                          onClick={() => onUpdatePrefs({ pdfZoom: t.value })}
+                          className={`absolute top-0 flex flex-col gap-0.5 text-[11px] font-mono-num leading-none transition cursor-pointer ${t.posClass} ${
+                            active
+                              ? 'text-neutral-950 dark:text-[#facc15] font-bold'
+                              : 'text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`w-px h-1.5 ${
+                              active ? 'bg-[#eab308] dark:bg-[#facc15]' : 'bg-neutral-300 dark:bg-neutral-600'
+                            }`}
+                          />
+                          <span>{t.value}%</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Default Opening Tab + Repertoire Sort */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
