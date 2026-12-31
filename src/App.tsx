@@ -16,7 +16,6 @@ import {
 import {
   cachePdfUrlDetailed,
   clearAllCachedPdfs,
-  downloadPdfToDevice,
   getAllCachedPdfUrls,
   removeCachedPdfUrl,
 } from './lib/pdfCache';
@@ -958,30 +957,6 @@ export default function App() {
     [showToast]
   );
 
-  const handleDownloadPdf = useCallback(
-    async (url: string, filename: string) => {
-      const res = await downloadPdfToDevice(url, filename);
-      if (res.ok) {
-        showToast('Téléchargement PDF lancé et mis en cache', 'success');
-      } else {
-        showToast(
-          res.message || 'Téléchargement direct indisponible pour ce fichier.',
-          'info',
-          res.fallbackUrl
-            ? {
-                label: res.isDrive
-                  ? 'Ouvrir dans Google Drive / navigateur'
-                  : 'Ouvrir dans le navigateur',
-                href: res.fallbackUrl,
-              }
-            : undefined
-        );
-      }
-      const next = await getAllCachedPdfUrls();
-      setCachedUrls(next);
-    },
-    [showToast]
-  );
 
   const handlePreloadOffline = useCallback(async () => {
     setIsPreloading(true);
@@ -1148,7 +1123,6 @@ export default function App() {
               sortMode={prefs.repertoireSort}
               cachedUrls={cachedUrls}
               onCacheToggle={handleCacheToggle}
-              onDownloadPdf={handleDownloadPdf}
               onSaveMorceau={handleSaveMorceau}
               onDeleteLocalPiece={handleDeleteLocalPiece}
             />

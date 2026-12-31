@@ -1,7 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  CheckCircle2,
-  CloudDownload,
   Download,
   ExternalLink,
   FileMusic,
@@ -16,7 +14,6 @@ import {
   PIECE_TYPES,
   findPartitionUrlForPupitre,
   formatPdfEmbedUrl,
-  getExternalPdfFallbackUrl,
   getPieceTypeConfig,
   normalizeDriveShareUrl,
   normalizePieceType,
@@ -45,13 +42,23 @@ interface PartitionsViewProps {
   sortMode: RepertoireSort;
   cachedUrls: Set<string>;
   onCacheToggle: (url: string, currentlyCached: boolean) => Promise<void>;
-  onDownloadPdf?: (url: string, filename: string) => Promise<void>;
   onSaveMorceau: (input: SaveMorceauInput) => void;
   onDeleteLocalPiece: (pieceId: string) => void;
 }
 
 type FilterMode = 'principal' | 'secondaire' | 'tous';
 type TypeFilterMode = 'tous' | PieceType;
+
+function sanitizePdfFilename(rawName: string): string {
+  const cleaned = rawName
+    .replace(/\.pdf$/i, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80);
+  return `${cleaned || 'partition'}.pdf`;
+}
 
 export const PartitionsView: React.FC<PartitionsViewProps> = ({
   repertoire,
@@ -61,7 +68,6 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   sortMode,
   cachedUrls,
   onCacheToggle,
-  onDownloadPdf,
   onSaveMorceau,
   onDeleteLocalPiece,
 }) => {
@@ -70,8 +76,6 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   const [search, setSearch] = useState('');
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingPiece, setEditingPiece] = useState<RepertoirePiece | null>(null);
-  const [busyUrl, setBusyUrl] = useState<string | null>(null);
-  const [downloadingUrl, setDownloadingUrl] = useState<string | null>(null);
   const [activePdf, setActivePdf] = useState<{
     title: string;
     numero: number;
@@ -131,25 +135,6 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
         : a.numero - b.numero
     );
   }, [repertoire, search, sortMode, typeFilter]);
-
-  const handleQuickCache = async (url: string, currentlyCached: boolean) => {
-    setBusyUrl(url);
-    try {
-      await onCacheToggle(url, currentlyCached);
-    } finally {
-      setBusyUrl(null);
-    }
-  };
-
-  const handleDownloadFile = async (url: string, filename: string) => {
-    if (!onDownloadPdf) return;
-    setDownloadingUrl(url);
-    try {
-      await onDownloadPdf(url, filename);
-    } finally {
-      setDownloadingUrl(null);
-    }
-  };
 
   const openCreateModal = () => {
     setModalMode('create');
@@ -299,19 +284,6 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     closeModal();
   };
 
-  const cachedCountForView = useMemo(() => {
-    return sortedPieces.filter((p) => {
-      const m = findPartitionUrlForPupitre(
-        p.partitions,
-        targetPupitre,
-        filterMode === 'principal' ? pupitreSecondaire : undefined
-      );
-      if (!m) return false;
-      const { directUrl } = formatPdfEmbedUrl(m.url);
-      return cachedUrls.has(directUrl) || cachedUrls.has(m.url);
-    }).length;
-  }, [sortedPieces, targetPupitre, filterMode, pupitreSecondaire, cachedUrls]);
-
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -325,7 +297,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
             {repertoire.length > 0 && (
               <>
                 <span aria-hidden="true"> · </span>
-                <span className="font-mono-num">{sortedPieces.length} morceaux · {cachedCountForView} hors-ligne</span>
+                <span className="font-mono-num">{sortedPieces.length} morceaux</span>
               </>
             )}
           </p>
@@ -482,9 +454,6 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                   );
 
             const { directUrl } = matched ? formatPdfEmbedUrl(matched.url) : { directUrl: '' };
-            const isCached = Boolean(
-              matched && (cachedUrls.has(directUrl) || cachedUrls.has(matched.url))
-            );
             const allEntries = Object.entries(piece.partitions).filter(([, u]) => Boolean(u));
             const typeConfig = getPieceTypeConfig(piece.typeMorceau);
 
@@ -507,12 +476,6 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                           className={`text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${typeConfig.badgeClass}`}
                         >
                           {typeConfig.badgeLabel}
-                        </span>
-                      )}
-                      {isCached && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700">
-                          <CheckCircle2 className="w-3 h-3 shrink-0" />
-                          <span>Hors ligne OK</span>
                         </span>
                       )}
                     </div>
@@ -614,56 +577,19 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                       >
                         Ouvrir · {matched.matchedLabel}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleQuickCache(directUrl || matched.url, isCached)}
-                        disabled={busyUrl === (directUrl || matched.url)}
-                        title={
-                          isCached
-                            ? 'Téléchargé hors ligne — cliquer pour retirer du cache'
-                            : 'Enregistrer en cache pour lecture hors ligne'
-                        }
-                        aria-label={
-                          isCached ? 'Retirer du hors-ligne' : 'Mettre en cache hors ligne'
-                        }
-                        className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border inline-flex items-center justify-center gap-1 text-xs font-semibold transition shrink-0 disabled:opacity-50 ${
-                          isCached
-                            ? 'border-emerald-400 text-emerald-800 dark:text-emerald-200 bg-emerald-100/80 dark:bg-emerald-950/50'
-                            : 'border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-neutral-800 dark:text-neutral-300 hover:border-[#eab308]'
-                        }`}
-                      >
-                        {isCached ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        ) : (
-                          <CloudDownload className="w-4 h-4 shrink-0" />
-                        )}
-                      </button>
-                      {onDownloadPdf && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleDownloadFile(
-                              matched.url,
-                              `${String(piece.numero).padStart(2, '0')}_${piece.titre}_${matched.matchedLabel}`
-                            )
-                          }
-                          disabled={downloadingUrl === matched.url}
-                          title="Télécharger le fichier PDF sur le téléphone"
-                          aria-label={`Télécharger le PDF ${piece.titre}`}
-                          className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-neutral-800 dark:text-neutral-300 hover:border-[#eab308] inline-flex items-center justify-center text-xs font-semibold transition shrink-0 disabled:opacity-50"
-                        >
-                          <Download className="w-4 h-4 shrink-0" />
-                        </button>
-                      )}
                       <a
-                        href={getExternalPdfFallbackUrl(matched.url)}
+                        href={directUrl || matched.url}
+                        download={sanitizePdfFilename(
+                          `${String(piece.numero).padStart(2, '0')}_${piece.titre}_${matched.matchedLabel}`
+                        )}
                         target="_blank"
                         rel="noopener noreferrer"
-                        title="Ouvrir dans Google Drive / navigateur"
-                        aria-label={`Ouvrir ${piece.titre} dans Google Drive / navigateur`}
-                        className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-neutral-700 dark:text-neutral-300 hover:border-[#eab308] hover:text-[#ca8a04] dark:hover:text-[#facc15] inline-flex items-center justify-center transition shrink-0"
+                        title="Télécharger le fichier PDF sur le téléphone"
+                        aria-label={`Télécharger ${piece.titre}`}
+                        className="min-h-[44px] px-3.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-neutral-900 dark:text-white hover:border-[#eab308] inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap transition shrink-0"
                       >
-                        <ExternalLink className="w-4 h-4 shrink-0" />
+                        <Download className="w-4 h-4 shrink-0" />
+                        <span>Télécharger</span>
                       </a>
                     </>
                   ) : (

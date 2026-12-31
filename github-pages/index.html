@@ -2164,7 +2164,6 @@
                   const entries = Object.entries(p.partitions || {}).filter(([, u]) => Boolean(u));
                   const m = state.partFilter === 'tous' ? (entries[0] ? { url: entries[0][1], label: entries[0][0] } : null) : findPartitionForPupitre(p.partitions, targetPup, state.partFilter === 'principal' ? ps : '');
                   const direct = m ? formatPdfUrl(m.url).directUrl : '';
-                  const cached = m && (state.cachedUrls.has(direct) || state.cachedUrls.has(m.url));
                   const tc = getPieceTypeConfig(p.typeMorceau);
                   return `<article class="rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${tc.cardClass}">
                     <div class="flex items-start gap-3">
@@ -2173,7 +2172,6 @@
                         <div class="flex flex-wrap items-center gap-1.5 min-w-0">
                           <h3 class="font-display text-xl font-bold leading-tight truncate max-w-full">${esc(p.titre)}</h3>
                           ${tc.badgeLabel ? `<span class="text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight ${tc.badgeClass}">${esc(tc.badgeLabel)}</span>` : ''}
-                          ${cached ? `<span class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-tight bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700">✓ Hors ligne OK</span>` : ''}
                         </div>
                         <div class="mt-0.5 text-xs ${tc.metaClass}">${[p.style, p.annee, p.source === 'local' ? 'Local' : ''].filter(Boolean).map(esc).join(' · ') || 'Répertoire'}</div>
                       </div>
@@ -2190,9 +2188,7 @@
                       ${
                         m
                           ? `<button data-action="open-pdf" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(m.label)}" data-url="${esc(m.url)}" class="flex-1 min-h-[44px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold truncate">Ouvrir · ${esc(m.label)}</button>
-                             <button data-action="toggle-cache" data-url="${esc(direct || m.url)}" data-cached="${cached ? '1' : '0'}" title="${cached ? 'Téléchargé hors ligne — retirer du cache' : 'Enregistrer en cache pour lecture hors ligne'}" class="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border text-xs font-bold shrink-0 ${cached ? 'border-emerald-400 text-emerald-800 dark:text-emerald-200 bg-emerald-100/80 dark:bg-emerald-950/50' : 'border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent'}">${cached ? '✓' : '☁'}</button>
-                             <button data-action="download-pdf" data-url="${esc(m.url)}" data-filename="${esc(`${String(p.numero).padStart(2, '0')}_${p.titre}_${m.label}`)}" title="Télécharger le fichier PDF sur le téléphone" aria-label="Télécharger le PDF ${esc(p.titre)}" class="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-xs font-bold shrink-0">↓</button>
-                             <a href="${esc(getExternalPdfFallbackUrl(m.url))}" target="_blank" rel="noopener noreferrer" title="Ouvrir dans Google Drive / navigateur" aria-label="Ouvrir ${esc(p.titre)} dans Google Drive / navigateur" class="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/60 dark:bg-transparent text-xs font-bold inline-flex items-center justify-center shrink-0">↗</a>`
+                             <a href="${esc(direct || m.url)}" download="${esc(sanitizePdfFilename(`${String(p.numero).padStart(2, '0')}_${p.titre}_${m.label}`))}" target="_blank" rel="noopener noreferrer" title="Télécharger le fichier PDF sur le téléphone" aria-label="Télécharger ${esc(p.titre)}" class="min-h-[44px] px-3.5 rounded-xl border border-black/15 dark:border-neutral-700 bg-white/75 dark:bg-[#1b1b1f] text-neutral-900 dark:text-white hover:border-[#eab308] inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap transition shrink-0"><svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Télécharger</span></a>`
                           : `<span class="text-xs ${tc.metaClass} py-2">Aucun PDF renseigné pour ${esc(targetPup)}</span>`
                       }
                     </div>
@@ -2992,12 +2988,6 @@
               if (res.ok) showToast('Hors ligne OK · PDF enregistré sur l’appareil', 'success');
               else showToast(res.message || 'Mise en cache indisponible pour ce fichier.', 'info', res.fallbackUrl ? { label: res.isDrive ? 'Ouvrir dans Google Drive / navigateur' : 'Ouvrir dans le navigateur', href: res.fallbackUrl } : null);
             }
-            state.cachedUrls = await getCachedPdfSet();
-            render();
-          } else if (act === 'download-pdf') {
-            const res = await downloadPdfFile(btn.dataset.url, btn.dataset.filename || 'partition');
-            if (res.ok) showToast('Téléchargement PDF lancé et mis en cache', 'success');
-            else showToast(res.message || 'Téléchargement direct indisponible pour ce fichier.', 'info', res.fallbackUrl ? { label: res.isDrive ? 'Ouvrir dans Google Drive / navigateur' : 'Ouvrir dans le navigateur', href: res.fallbackUrl } : null);
             state.cachedUrls = await getCachedPdfSet();
             render();
           } else if (act === 'select-set') { state.activeSetIdx = +btn.dataset.idx; render(); }
