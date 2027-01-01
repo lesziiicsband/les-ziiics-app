@@ -1222,6 +1222,7 @@
           isSyncing: false,
           isFlushingQueue: false,
           confirmClearQueue: false,
+          confirmClearPart: false,
           isPreloading: false,
           preloadProgress: null,
           syncError: '',
@@ -1407,6 +1408,53 @@
           state.pdfModal.controlsVisible = true;
           updatePdfOverlayDom();
           scheduleHidePdfControls();
+        }
+
+        function togglePdfLyricsDom() {
+          const pm = state.pdfModal;
+          if (!pm) return;
+          const stage = document.getElementById('pdf-stage');
+          const lyricsPane = document.getElementById('pdf-lyrics-pane');
+          const next = !pm.showLyrics;
+          if (next && stage) {
+            pm.savedScrollTop = stage.scrollTop;
+            pm.savedScrollLeft = stage.scrollLeft;
+          }
+          pm.showLyrics = next;
+          if (stage) stage.classList.toggle('hidden', next);
+          if (lyricsPane) lyricsPane.classList.toggle('hidden', !next);
+          const edgeZones = document.getElementById('pdf-edge-zones');
+          if (edgeZones) edgeZones.classList.toggle('hidden', next);
+          const zoomDesk = document.getElementById('pdf-zoom-desktop');
+          if (zoomDesk) zoomDesk.className = `${next ? 'hidden' : 'hidden sm:flex'} items-center gap-0.5`;
+          const bottomBar = document.getElementById('pdf-bottom-bar');
+          if (bottomBar) bottomBar.className = `${next ? 'hidden' : 'sm:hidden flex'} items-center justify-between gap-1.5 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0 z-30`;
+          document.querySelectorAll('[data-action="pdf-toggle-lyrics"]').forEach((b) => {
+            const labelSpan = b.querySelector('[data-lyrics-btn-text]');
+            if (!labelSpan) return;
+            const hasLyr = b.dataset.hasLyrics === '1';
+            const compact = b.dataset.compact === '1';
+            b.setAttribute('aria-pressed', next ? 'true' : 'false');
+            b.setAttribute('aria-label', next ? 'Retour à la partition' : 'Afficher les paroles');
+            b.setAttribute('title', next ? 'Retour à la partition' : hasLyr ? 'Paroles' : 'Paroles (aucune enregistrée)');
+            labelSpan.textContent = next ? 'Partition' : 'Paroles';
+            if (compact) {
+              b.className = `h-7 px-2 rounded-md inline-flex items-center gap-1 text-[11px] font-semibold transition ${next ? 'bg-[#facc15] text-[#0a0a0b]' : hasLyr ? 'text-neutral-200 opacity-80 hover:opacity-100 hover:text-[#facc15]' : 'text-neutral-400 opacity-60 hover:opacity-100'}`;
+            } else {
+              b.className = `min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${next ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]' : hasLyr ? 'text-neutral-100 hover:bg-neutral-800 hover:text-[#facc15]' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'}`;
+            }
+          });
+          document.querySelectorAll('[data-pdf-page-label]').forEach((el) => {
+            if (el.closest('.h-9')) el.classList.toggle('hidden', next);
+          });
+          if (!next && stage) {
+            requestAnimationFrame(() => {
+              stage.scrollTop = pm.savedScrollTop || 0;
+              stage.scrollLeft = pm.savedScrollLeft || 0;
+              if (pm.renderMode === 'canvas') renderPdfCanvas();
+              else if (pm.renderMode === 'iframe' || pm.renderMode === 'blob_iframe') applyPdfIframeScale();
+            });
+          }
         }
 
         function togglePdfControls() {
@@ -2705,7 +2753,10 @@
                         <div class="text-xs leading-snug truncate min-w-0 min-h-[1rem] ${tc.metaClass}">${p.style ? esc(p.style) : '<span class="opacity-45">—</span>'}</div>
                         <div class="text-xs font-mono-num leading-snug truncate min-w-0 min-h-[1rem] ${tc.metaClass}">${p.annee ? esc(p.annee) : '<span class="opacity-45">—</span>'}${p.source === 'local' ? ' · Local' : ''}</div>
                       </div>
-                      <button data-action="open-edit-piece" data-id="${esc(p.id)}" class="min-h-[40px] min-w-[40px] rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0" title="Modifier">✎</button>
+                      <div class="flex items-center gap-0.5 shrink-0">
+                        ${p.paroles && String(p.paroles).trim() ? `<button type="button" data-action="open-lyrics" data-pid="${esc(p.id)}" data-title="${esc(p.titre)}" data-num="${p.numero}" aria-label="Paroles de ${esc(p.titre)}" title="Paroles" class="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition">♪</button>` : ''}
+                        <button type="button" data-action="open-edit-piece" data-id="${esc(p.id)}" aria-label="Modifier ${esc(p.titre)}" class="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0" title="Modifier">✎</button>
+                      </div>
                     </div>
                     ${
                       state.partFilter === 'tous' && entries.length
@@ -2794,6 +2845,24 @@
                 </div>
               </div>
               <div class="h-2 bg-neutral-900"><div class="h-full bg-[#facc15]" style="width:${activeSet.items.length ? (played / activeSet.items.length) * 100 : 0}%"></div></div>
+              ${(() => {
+                const stKind = getStageActiveTimerKind();
+                if (!stKind) return '';
+                const isChrono = stKind === 'chrono';
+                const isRunning = isChrono ? outils.chronoRunning : outils.cdRunning;
+                const isDone = !isChrono && outils.cdDone;
+                const timeStr = isChrono ? outilsFormatMs(outils.chronoElapsedMs) : outilsFormatMs(outils.cdRemainingMs);
+                return `<div class="w-full px-3 sm:px-4 py-1.5 border-b flex items-center justify-between gap-2 shrink-0 ${isDone ? 'bg-rose-950/80 border-rose-700 animate-pulse' : 'bg-neutral-900/95 border-neutral-800'}">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-[11px] font-bold uppercase tracking-wider shrink-0 ${isDone ? 'text-rose-200' : 'text-[#facc15]'}">${isChrono ? 'Chrono' : isDone ? 'Terminé !' : 'Minuteur'}</span>
+                    <span id="stage-timer-display" class="font-mono-num text-base sm:text-lg font-extrabold text-white leading-none">${timeStr}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" data-action="${isChrono ? 'outils-chrono-toggle' : 'outils-cd-toggle'}" class="min-h-[32px] px-3 rounded-lg text-xs font-bold whitespace-nowrap transition ${isRunning ? 'bg-neutral-800 text-[#facc15] border border-[#facc15]/40' : 'bg-[#facc15] text-[#0a0a0b]'}">${isRunning ? 'Pause' : 'Démarrer'}</button>
+                    <button type="button" data-action="${isChrono ? 'outils-chrono-reset' : 'outils-cd-reset'}" aria-label="Réinitialiser" title="Réinitialiser" class="min-h-[32px] px-2.5 rounded-lg border border-neutral-700 text-xs font-bold text-neutral-200 hover:bg-neutral-800 transition">↺</button>
+                  </div>
+                </div>`;
+              })()}
               ${sets.length > 1 ? `<div class="flex items-stretch gap-1.5 px-3 py-2 border-b border-neutral-800 shrink-0">${sets.map((s, si) => { const p = s.items.filter((i) => i.played).length; const isDense = sets.length >= 4; const isMedium = sets.length === 3; return `<button data-action="select-set" data-idx="${si}" aria-label="${esc(s.name)} (${p}/${s.items.length})" class="flex-1 min-w-0 h-[44px] px-1.5 sm:px-3 rounded-xl font-bold transition flex items-center justify-center ${isDense ? 'flex-col gap-0.5 leading-none' : 'gap-1'} ${si === idx ? 'bg-[#facc15] text-[#0a0a0b]' : 'bg-neutral-900 text-neutral-300 border border-neutral-700'}"><span class="${isDense ? 'text-xs' : 'text-xs sm:text-sm'} truncate">${isDense ? `P${si + 1}` : isMedium ? `<span class="sm:hidden">P${si + 1}</span><span class="hidden sm:inline">${esc(s.name)}</span>` : esc(s.name)}</span><span class="font-mono-num opacity-80 ${isDense ? 'text-[10px]' : 'text-[11px]'}">${isDense ? `${p}/${s.items.length}` : `(${p}/${s.items.length})`}</span></button>`; }).join('')}</div>` : ''}
               <div class="flex-1 overflow-y-auto overflow-x-hidden p-4 pb-8 space-y-2.5 max-w-4xl w-full mx-auto box-border">
                 ${activeSet.items.length === 0 ? `<p class="text-center text-neutral-400 py-16">Set vide</p>` : activeSet.items
@@ -2849,10 +2918,20 @@
             </div>
             <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
               <section class="xl:col-span-7 rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 space-y-4">
-                <div class="flex items-center justify-between">
+                <div class="flex items-center justify-between gap-2">
                   <h2 class="font-display text-2xl font-bold">${esc(activeSet.name)}</h2>
-                  <span class="font-mono-num text-xs text-neutral-500">${activeSet.items.length} morceau(x)</span>
+                  <div class="flex items-center gap-1.5">
+                    <span class="font-mono-num text-xs text-neutral-500">${activeSet.items.length} morceau(x)</span>
+                    ${activeSet.items.length > 0 ? `<button type="button" data-action="toggle-clear-part" aria-label="Vider ${esc(activeSet.name)}" title="Vider ${esc(activeSet.name)}" class="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"><svg class="w-4 h-4 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>` : ''}
+                  </div>
                 </div>
+                ${state.confirmClearPart && activeSet.items.length > 0 ? `<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/40 px-3 py-2">
+                  <span class="text-xs font-semibold text-rose-900 dark:text-rose-200">Vider tous les morceaux de ${esc(activeSet.name)} ?</span>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" data-action="cancel-clear-part" class="min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-700 dark:text-neutral-200">Annuler</button>
+                    <button type="button" data-action="confirm-clear-part" data-cid="${esc(effCid)}" data-idx="${idx}" class="min-h-[30px] px-2.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 transition">Vider</button>
+                  </div>
+                </div>` : ''}
                 ${
                   activeSet.items.length === 0
                     ? `<p class="py-8 text-center text-sm text-neutral-500 border border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl">Aucun morceau dans ${esc(activeSet.name)}</p>`
@@ -3497,9 +3576,22 @@
             renderModals();
           }
         }
+        function getStageActiveTimerKind() {
+          if (outils.chronoRunning) return 'chrono';
+          if (outils.cdRunning) return 'minuteur';
+          if (outils.cdDone) return 'minuteur';
+          if (outils.chronoElapsedMs > 0) return 'chrono';
+          if (outils.cdRemainingMs > 0 && outils.cdRemainingMs < outils.cdMin * 60 * 1000) return 'minuteur';
+          return null;
+        }
         function updateTimerDisplayDom() {
           const el = document.getElementById('outils-timer-display');
           if (el) el.textContent = outils.timerMode === 'chrono' ? outilsFormatMs(outils.chronoElapsedMs) : outilsFormatMs(outils.cdRemainingMs);
+          const stageEl = document.getElementById('stage-timer-display');
+          if (stageEl) {
+            const stKind = getStageActiveTimerKind();
+            if (stKind) stageEl.textContent = stKind === 'chrono' ? outilsFormatMs(outils.chronoElapsedMs) : outilsFormatMs(outils.cdRemainingMs);
+          }
           if (outils.timerMode === 'minuteur') {
             const bar = document.getElementById('outils-cd-bar');
             const total = outils.cdMin * 60 * 1000;
@@ -3570,16 +3662,22 @@
           if (t === 'metronome') {
             const sig = getOutilsTimeSig(outils.prefs.timeSignature);
             body = `
-              <div id="outils-metro-flash" class="rounded-3xl border-2 p-5 text-center transition-colors duration-75 ${outils.metroRunning && outils.metroBeat >= 0 ? (outils.metroAccent === 2 ? 'bg-[#facc15] border-[#eab308] text-[#0a0a0b]' : outils.metroAccent === 1 ? 'bg-amber-200 dark:bg-amber-500/80 border-amber-400 text-[#0a0a0b]' : 'bg-neutral-900 dark:bg-neutral-800 border-neutral-700 text-[#facc15]') : 'bg-[#0a0a0b] border-neutral-800 text-white'}">
-                <div id="outils-metro-lbl" class="text-[11px] font-bold uppercase tracking-widest opacity-75">${outils.metroRunning ? 'Temps' : 'Prêt'} · ${esc(sig.label)}</div>
-                <div id="outils-metro-num" class="font-mono-num text-6xl sm:text-7xl font-extrabold leading-none my-2">${outils.metroRunning && outils.metroBeat >= 0 ? outils.metroBeat + 1 : '—'}</div>
-                <div id="outils-metro-dots" class="flex flex-wrap items-center justify-center gap-1.5 mt-3">
-                  ${Array.from({ length: sig.beats }).map((_, idx) => {
-                    const cur = outils.metroRunning && outils.metroBeat === idx;
-                    const acc = sig.accents[idx] || 0;
-                    return `<span class="h-3 rounded-full transition-all ${cur ? (acc === 2 ? 'w-7 bg-[#0a0a0b]' : 'w-6 bg-[#facc15]') : acc === 2 ? 'w-3.5 bg-current opacity-50' : acc === 1 ? 'w-3 bg-current opacity-35' : 'w-2.5 bg-current opacity-20'}"></span>`;
-                  }).join('')}
+              <div class="flex items-stretch gap-3">
+                <div id="outils-metro-flash" class="flex-1 min-w-0 rounded-3xl border-2 p-4 text-center transition-colors duration-75 ${outils.metroRunning && outils.metroBeat >= 0 ? (outils.metroAccent === 2 ? 'bg-[#facc15] border-[#eab308] text-[#0a0a0b]' : outils.metroAccent === 1 ? 'bg-amber-200 dark:bg-amber-500/80 border-amber-400 text-[#0a0a0b]' : 'bg-neutral-900 dark:bg-neutral-800 border-neutral-700 text-[#facc15]') : 'bg-[#0a0a0b] border-neutral-800 text-white'}">
+                  <div id="outils-metro-lbl" class="text-[11px] font-bold uppercase tracking-widest opacity-75">${outils.metroRunning ? 'Temps' : 'Prêt'} · ${esc(sig.label)}</div>
+                  <div id="outils-metro-num" class="font-mono-num text-5xl sm:text-6xl font-extrabold leading-none my-1.5">${outils.metroRunning && outils.metroBeat >= 0 ? outils.metroBeat + 1 : '—'}</div>
+                  <div id="outils-metro-dots" class="flex flex-wrap items-center justify-center gap-1.5 mt-2">
+                    ${Array.from({ length: sig.beats }).map((_, idx) => {
+                      const cur = outils.metroRunning && outils.metroBeat === idx;
+                      const acc = sig.accents[idx] || 0;
+                      return `<span class="h-2.5 rounded-full transition-all ${cur ? (acc === 2 ? 'w-6 bg-[#0a0a0b]' : 'w-5 bg-[#facc15]') : acc === 2 ? 'w-3 bg-current opacity-50' : acc === 1 ? 'w-2.5 bg-current opacity-35' : 'w-2 bg-current opacity-20'}"></span>`;
+                    }).join('')}
+                  </div>
                 </div>
+                <button type="button" data-action="outils-metro-toggle" class="w-28 sm:w-32 shrink-0 rounded-3xl px-3 text-sm font-extrabold flex flex-col items-center justify-center gap-1.5 active:scale-[0.97] transition ${outils.metroRunning ? 'bg-rose-600 text-white' : 'bg-[#facc15] text-[#0a0a0b]'}">
+                  <span class="text-xl leading-none">${outils.metroRunning ? '■' : '▶'}</span>
+                  <span>${outils.metroRunning ? 'Arrêter' : 'Démarrer'}</span>
+                </button>
               </div>
               <div class="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-4">
                 <div class="flex items-center justify-between gap-3">
@@ -3604,8 +3702,7 @@
                 <div class="grid grid-cols-3 gap-2">
                   ${OUTILS_TIME_SIGS.map((s) => `<button type="button" data-action="outils-sig" data-val="${esc(s.id)}" class="min-h-[44px] px-2 rounded-xl border text-center ${s.id === outils.prefs.timeSignature ? 'bg-[#facc15] border-[#eab308] text-[#0a0a0b] font-bold' : 'bg-neutral-50 dark:bg-[#1b1b1f] border-neutral-200 dark:border-neutral-800'}"><div class="font-mono-num text-sm font-bold leading-tight">${esc(s.label)}</div><div class="text-[10px] opacity-75 leading-tight mt-0.5 truncate">${esc(s.hint)}</div></button>`).join('')}
                 </div>
-              </div>
-              <button type="button" data-action="outils-metro-toggle" class="w-full min-h-[54px] rounded-2xl text-base font-extrabold ${outils.metroRunning ? 'bg-rose-600 text-white' : 'bg-[#facc15] text-[#0a0a0b]'}">${outils.metroRunning ? 'Arrêter' : 'Démarrer'}</button>`;
+              </div>`;
           } else if (t === 'accordeur') {
             const inst = getOutilsInst(outils.prefs.tunerInstrument);
             const activeTrans = getOutilsActiveTrans(outils.prefs, inst.id);
@@ -3620,25 +3717,8 @@
               return `<text x="${pt.x.toFixed(1)}" y="${(pt.y + 4).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="${c === 0 ? 700 : 600}" fill="${c === 0 ? '#34d399' : '#a1a1aa'}">${c > 0 ? '+' + c : c}</text>`;
             }).join('');
             body = `
-              <div class="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-semibold text-neutral-600 dark:text-neutral-400">Pupitre &amp; transposition</span>
-                  <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#facc15] text-[#0a0a0b]">${esc(inst.label)} · ${esc(activeTrans)}</span>
-                </div>
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                  ${OUTILS_TUNER_INSTS.map((x) => {
-                    const lk = getOutilsActiveTrans(outils.prefs, x.id);
-                    const sel = x.id === inst.id;
-                    return `<button type="button" data-action="outils-tuner-inst" data-val="${esc(x.id)}" class="min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold truncate ${sel ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]' : 'bg-neutral-50 dark:bg-[#1b1b1f] border-neutral-200 dark:border-neutral-800'}">${esc(x.shortLabel)} (${esc(lk)})</button>`;
-                  }).join('')}
-                </div>
-                ${(inst.id === 'trombone' || inst.id === 'souba') ? `<div class="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-                  <span class="text-xs font-medium text-neutral-600 dark:text-neutral-400">Transposition ${esc(inst.label)} :</span>
-                  <div class="inline-flex p-0.5 rounded-lg bg-neutral-100 dark:bg-[#1b1b1f] border border-neutral-200 dark:border-neutral-700 gap-0.5">
-                    ${inst.options.map((opt) => `<button type="button" data-action="outils-tuner-trans" data-val="${esc(opt)}" class="min-h-[32px] px-3 rounded-md text-xs font-bold ${activeTrans === opt ? 'bg-[#facc15] text-[#0a0a0b]' : 'text-neutral-600 dark:text-neutral-300'}">${esc(opt)}</button>`).join('')}
-                  </div>
-                </div>` : ''}
-              </div>
+              <button type="button" data-action="outils-tuner-toggle" class="w-full min-h-[52px] rounded-2xl text-base font-extrabold ${outils.tunerActive ? 'bg-rose-600 text-white' : 'bg-[#facc15] text-[#0a0a0b]'}">${outils.tunerActive ? 'Couper le micro' : 'Activer le micro'}</button>
+              ${outils.tunerError ? `<div class="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs font-medium text-rose-900 dark:text-rose-200">${esc(outils.tunerError)}</div>` : ''}
               <div class="rounded-3xl border border-neutral-200 dark:border-neutral-800 bg-[#0a0a0b] text-white p-4 sm:p-5 text-center space-y-2">
                 <svg viewBox="0 0 320 185" class="w-full max-w-[320px] mx-auto overflow-visible">
                   <path d="${outilsArcPath(160, 156, 118, -50, -25)}" fill="none" stroke="#ef4444" stroke-width="16" />
@@ -3679,8 +3759,25 @@
                   <button type="button" data-action="outils-ref-step" data-delta="1" class="min-h-[42px] min-w-[42px] rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-lg font-bold">+</button>
                 </div>
               </div>
-              ${outils.tunerError ? `<div class="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs font-medium text-rose-900 dark:text-rose-200">${esc(outils.tunerError)}</div>` : ''}
-              <button type="button" data-action="outils-tuner-toggle" class="w-full min-h-[54px] rounded-2xl text-base font-extrabold ${outils.tunerActive ? 'bg-rose-600 text-white' : 'bg-[#facc15] text-[#0a0a0b]'}">${outils.tunerActive ? 'Couper le micro' : 'Activer le micro'}</button>`;
+              <div class="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-semibold text-neutral-600 dark:text-neutral-400">Pupitre &amp; transposition</span>
+                  <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#facc15] text-[#0a0a0b]">${esc(inst.label)} · ${esc(activeTrans)}</span>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  ${OUTILS_TUNER_INSTS.map((x) => {
+                    const lk = getOutilsActiveTrans(outils.prefs, x.id);
+                    const sel = x.id === inst.id;
+                    return `<button type="button" data-action="outils-tuner-inst" data-val="${esc(x.id)}" class="min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold truncate ${sel ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]' : 'bg-neutral-50 dark:bg-[#1b1b1f] border-neutral-200 dark:border-neutral-800'}">${esc(x.shortLabel)} (${esc(lk)})</button>`;
+                  }).join('')}
+                </div>
+                ${(inst.id === 'trombone' || inst.id === 'souba') ? `<div class="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
+                  <span class="text-xs font-medium text-neutral-600 dark:text-neutral-400">Transposition ${esc(inst.label)} :</span>
+                  <div class="inline-flex p-0.5 rounded-lg bg-neutral-100 dark:bg-[#1b1b1f] border border-neutral-200 dark:border-neutral-700 gap-0.5">
+                    ${inst.options.map((opt) => `<button type="button" data-action="outils-tuner-trans" data-val="${esc(opt)}" class="min-h-[32px] px-3 rounded-md text-xs font-bold ${activeTrans === opt ? 'bg-[#facc15] text-[#0a0a0b]' : 'text-neutral-600 dark:text-neutral-300'}">${esc(opt)}</button>`).join('')}
+                  </div>
+                </div>` : ''}
+              </div>`;
           } else if (t === 'chrono') {
             const total = outils.cdMin * 60 * 1000;
             const ratio = total > 0 ? Math.max(0, Math.min(1, outils.cdRemainingMs / total)) : 0;
@@ -3841,6 +3938,12 @@
             const canNext = pm.numPages > 0 ? pm.page < pm.numPages : (!isDrive && pm.renderMode === 'iframe');
             const showEdgeZones = safeUrl && (pm.renderMode === 'canvas' || (pm.renderMode === 'iframe' && !isDrive)) && (pm.numPages > 1 || (!isDrive && pm.renderMode === 'iframe'));
             const barsHidden = Boolean(pm.fs);
+            const showLyrics = Boolean(pm.showLyrics);
+            const livePiece = getRepertoire().find((x) => x.id === pm.pieceId) || getRepertoire().find((x) => x.numero === pm.numero);
+            const cleanLyrics = String((livePiece && livePiece.paroles) || pm.paroles || '').replace(/\r\n/g, '\n');
+            const hasLyrics = Boolean(cleanLyrics.trim());
+            const lyricsSizeIdx = Math.max(0, Math.min(4, Number.isFinite(pm.lyricsSizeIdx) ? pm.lyricsSizeIdx : 2));
+            const lyricsFontClasses = ['text-base leading-relaxed', 'text-lg leading-relaxed', 'text-xl sm:text-2xl leading-relaxed', 'text-2xl sm:text-3xl leading-snug', 'text-3xl sm:text-4xl leading-snug'];
             const fitZoom = (Number(pm.zoom) || 100) <= 100;
             root.innerHTML = `<div id="pdf-fs-root" class="fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none" role="dialog" aria-modal="true" aria-label="Lecteur PDF : ${esc(pm.title)}">
               ${barsHidden ? `<div class="h-9 px-3 bg-[#0a0a0b] border-b border-white/10 flex items-center justify-between gap-2 shrink-0 pt-safe z-30">
@@ -3848,8 +3951,12 @@
                   <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
                   <span>Barres</span>
                 </button>
-                <div class="flex items-center gap-2">
-                  ${isMultiPage ? `<span data-pdf-page-label class="font-mono-num text-[11px] text-neutral-400 opacity-75 whitespace-nowrap">${esc(pageLabel)}</span>` : ''}
+                <div class="flex items-center gap-1.5">
+                  ${isMultiPage ? `<span data-pdf-page-label class="font-mono-num text-[11px] text-neutral-400 opacity-75 whitespace-nowrap ${showLyrics ? 'hidden' : ''}">${esc(pageLabel)}</span>` : ''}
+                  <button type="button" data-action="pdf-toggle-lyrics" data-has-lyrics="${hasLyrics ? '1' : '0'}" data-compact="1" aria-pressed="${showLyrics ? 'true' : 'false'}" aria-label="${showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}" title="${showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}" class="h-7 px-2 rounded-md inline-flex items-center gap-1 text-[11px] font-semibold transition ${showLyrics ? 'bg-[#facc15] text-[#0a0a0b]' : hasLyrics ? 'text-neutral-200 opacity-80 hover:opacity-100 hover:text-[#facc15]' : 'text-neutral-400 opacity-60 hover:opacity-100'}">
+                    <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg>
+                    <span data-lyrics-btn-text>${showLyrics ? 'Partition' : 'Paroles'}</span>
+                  </button>
                   <button type="button" data-action="close-modal" aria-label="Fermer la partition" title="Fermer" class="h-7 w-7 rounded-md inline-flex items-center justify-center text-neutral-300 opacity-65 hover:opacity-100 hover:text-[#facc15]">✕</button>
                 </div>
               </div>` : `<div class="flex items-center justify-between gap-2 px-3 sm:px-4 min-h-[56px] border-b border-neutral-800 bg-[#0a0a0b] shrink-0 pt-safe z-30">
@@ -3863,9 +3970,15 @@
                   <div class="font-display text-xl font-bold leading-tight truncate">${esc(pm.title)}</div>
                 </div>
                 <div class="flex items-center gap-0.5 sm:gap-1 shrink-0">
-                  <button data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="hidden sm:flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl hover:bg-neutral-800">−</button>
-                  <span data-pdf-zoom-label class="hidden sm:inline-block font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
-                  <button data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="hidden sm:flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl hover:bg-neutral-800">+</button>
+                  <div id="pdf-zoom-desktop" class="${showLyrics ? 'hidden' : 'hidden sm:flex'} items-center gap-0.5">
+                    <button data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl hover:bg-neutral-800">−</button>
+                    <span data-pdf-zoom-label class="font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
+                    <button data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl hover:bg-neutral-800">+</button>
+                  </div>
+                  <button type="button" data-action="pdf-toggle-lyrics" data-has-lyrics="${hasLyrics ? '1' : '0'}" aria-pressed="${showLyrics ? 'true' : 'false'}" aria-label="${showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}" title="${showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${showLyrics ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]' : hasLyrics ? 'text-neutral-100 hover:bg-neutral-800 hover:text-[#facc15]' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'}">
+                    <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg>
+                    <span data-lyrics-btn-text class="hidden sm:inline whitespace-nowrap">${showLyrics ? 'Partition' : 'Paroles'}</span>
+                  </button>
                   <button data-action="toggle-cache" data-pid="${esc(pm.pieceId || '')}" data-label="${esc(pm.label || '')}" data-url="${esc(safeUrl || directUrl)}" data-cached="${cached ? '1' : '0'}" aria-label="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" title="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl ${cached ? 'text-[#facc15]' : ''} hover:bg-neutral-800">${cached ? '✓' : '↓'}</button>
                   ${safeUrl && !pm.loadedLocally ? `<a href="${esc(extFallback)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir le PDF dans un nouvel onglet" title="Ouvrir dans un nouvel onglet" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800 hover:text-[#facc15]"><svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>` : ''}
                   <button data-action="pdf-toggle-bars" aria-label="Masquer les barres" title="Masquer les barres" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-[#facc15] hover:bg-neutral-800">
@@ -3874,7 +3987,7 @@
                   <button data-action="close-modal" aria-label="Fermer la partition" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] ml-0.5">✕</button>
                 </div>
               </div>`}
-              <div id="pdf-stage" class="relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${fitZoom ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'}">
+              <div id="pdf-stage" class="relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${showLyrics ? 'hidden' : ''} ${fitZoom ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'}">
                 <div class="${isIframeLike && fitZoom ? 'w-full h-full' : 'min-w-full min-h-full'} flex p-0 m-0">
                   ${!safeUrl
                     ? `<div class="m-auto p-6 text-center"><p class="font-display text-2xl font-bold">URL de partition invalide</p><p class="mt-2 text-sm text-neutral-400">Vérifiez le lien PDF (https://) dans votre Google Sheet.</p></div>`
@@ -3886,13 +3999,45 @@
                     ? `<canvas id="pdf-canvas" class="block m-auto bg-white shrink-0 ${fitZoom ? 'max-w-full' : ''}"></canvas>`
                     : `<div id="pdf-iframe-spacer" class="m-auto relative shrink-0 w-full h-full"><iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="w-full h-full border-0 bg-white block" allow="autoplay"></iframe></div>`}
                 </div>
-                ${showEdgeZones ? `
+                ${showEdgeZones ? `<div id="pdf-edge-zones" class="${showLyrics ? 'hidden' : ''}">
                   <button type="button" data-pdf-edge="prev" ${canPrev ? '' : 'disabled'} aria-label="Page précédente" class="fixed left-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:${barsHidden ? '36px' : '56px'};bottom:${barsHidden ? '0' : '58px'};touch-action:manipulation;"></button>
                   <button type="button" data-pdf-edge="next" ${canNext ? '' : 'disabled'} aria-label="Page suivante" class="fixed right-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:${barsHidden ? '36px' : '56px'};bottom:${barsHidden ? '0' : '58px'};touch-action:manipulation;"></button>
-                ` : ''}
+                </div>` : ''}
                 <div id="pdf-tap-flash" aria-hidden="true" class="hidden"></div>
               </div>
-              ${!barsHidden ? `<div class="sm:hidden flex items-center justify-between gap-1.5 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0 z-30">
+              <div id="pdf-lyrics-pane" class="flex-1 w-full min-h-0 bg-[#0a0a0b] text-white flex flex-col overflow-hidden select-text ${showLyrics ? '' : 'hidden'}">
+                <div class="flex items-center justify-between gap-2 px-3 sm:px-5 py-2 border-b border-neutral-800/90 bg-neutral-950/90 shrink-0">
+                  <button type="button" data-action="pdf-toggle-lyrics" class="min-h-[36px] px-3 rounded-xl border border-neutral-700 bg-neutral-900 text-xs font-bold text-[#facc15] inline-flex items-center gap-1.5 hover:bg-neutral-800 transition">
+                    <span aria-hidden="true">←</span>
+                    <span>Retour à la partition</span>
+                  </button>
+                  <div class="flex items-center rounded-xl border border-neutral-700 bg-neutral-900 overflow-hidden shrink-0">
+                    <button type="button" data-action="pdf-lyrics-size" data-d="-1" ${lyricsSizeIdx === 0 ? 'disabled' : ''} aria-label="Réduire la taille des paroles" class="min-h-[36px] min-w-[36px] flex items-center justify-center text-neutral-200 hover:bg-neutral-800 disabled:opacity-35 transition">−</button>
+                    <span class="text-[11px] font-bold text-neutral-400 px-1 select-none">A</span>
+                    <button type="button" data-action="pdf-lyrics-size" data-d="1" ${lyricsSizeIdx === 4 ? 'disabled' : ''} aria-label="Agrandir la taille des paroles" class="min-h-[36px] min-w-[36px] flex items-center justify-center text-neutral-200 hover:bg-neutral-800 disabled:opacity-35 transition">+</button>
+                  </div>
+                </div>
+                <div class="flex-1 overflow-y-auto px-5 sm:px-8 py-6 sm:py-8 pb-safe">
+                  <div class="max-w-3xl mx-auto">
+                    ${hasLyrics
+                      ? `<p id="pdf-lyrics-text" class="whitespace-pre-line break-words font-medium text-neutral-50 tracking-[0.01em] ${lyricsFontClasses[lyricsSizeIdx]}">${esc(cleanLyrics)}</p>`
+                      : `<div class="py-16 text-center space-y-4 max-w-sm mx-auto">
+                          <div class="w-12 h-12 mx-auto rounded-2xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-neutral-400">
+                            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg>
+                          </div>
+                          <div class="space-y-1.5">
+                            <p class="font-display text-xl font-bold text-white">Aucune parole enregistrée pour ce morceau</p>
+                            <p class="text-sm text-neutral-400 leading-relaxed">Vous pouvez les ajouter via « Modifier le morceau ».</p>
+                          </div>
+                          <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            ${livePiece ? `<button type="button" data-action="pdf-edit-piece" data-id="${esc(livePiece.id)}" class="min-h-[42px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-xs font-bold hover:bg-[#eab308] transition">✎ Modifier le morceau</button>` : ''}
+                            <button type="button" data-action="pdf-toggle-lyrics" class="min-h-[42px] px-4 rounded-xl border border-neutral-700 bg-neutral-900 text-xs font-semibold text-neutral-200 hover:bg-neutral-800 transition">Retour à la partition</button>
+                          </div>
+                        </div>`}
+                  </div>
+                </div>
+              </div>
+              ${!barsHidden ? `<div id="pdf-bottom-bar" class="${showLyrics ? 'hidden' : 'sm:hidden flex'} items-center justify-between gap-1.5 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0 z-30">
                 <div class="flex items-center gap-1">
                   <button type="button" data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">−</button>
                   <span data-pdf-zoom-label class="font-mono-num text-xs font-bold text-[#facc15] w-11 text-center">${pm.zoom}%</span>
@@ -3909,10 +4054,12 @@
                 `}
               </div>` : ''}
             </div>`;
-            if (pm.renderMode === 'canvas') {
-              requestAnimationFrame(() => renderPdfCanvas());
-            } else if (isIframeLike) {
-              requestAnimationFrame(() => applyPdfIframeScale());
+            if (!showLyrics) {
+              if (pm.renderMode === 'canvas') {
+                requestAnimationFrame(() => renderPdfCanvas());
+              } else if (isIframeLike) {
+                requestAnimationFrame(() => applyPdfIframeScale());
+              }
             }
             return;
           }
@@ -4196,18 +4343,25 @@
               }, 100);
             }
             renderModals();
+            if (state.stageMode) render();
           } else if (act === 'outils-chrono-reset') {
             clearInterval(outils.chronoInt); outils.chronoInt = null;
-            outils.chronoRunning = false; outils.chronoBase = 0; outils.chronoElapsedMs = 0; renderModals();
+            outils.chronoRunning = false; outils.chronoBase = 0; outils.chronoElapsedMs = 0;
+            renderModals();
+            if (state.stageMode) render();
           } else if (act === 'outils-cd-preset') {
             clearInterval(outils.cdInt); outils.cdInt = null;
             outils.cdRunning = false; outils.cdDone = false;
-            outils.cdMin = Number(btn.dataset.val) || 20; outils.cdRemainingMs = outils.cdMin * 60 * 1000; renderModals();
+            outils.cdMin = Number(btn.dataset.val) || 20; outils.cdRemainingMs = outils.cdMin * 60 * 1000;
+            renderModals();
+            if (state.stageMode) render();
           } else if (act === 'outils-cd-step') {
             clearInterval(outils.cdInt); outils.cdInt = null;
             outils.cdRunning = false; outils.cdDone = false;
             outils.cdMin = Math.max(1, Math.min(180, outils.cdMin + Number(btn.dataset.delta || 0)));
-            outils.cdRemainingMs = outils.cdMin * 60 * 1000; renderModals();
+            outils.cdRemainingMs = outils.cdMin * 60 * 1000;
+            renderModals();
+            if (state.stageMode) render();
           } else if (act === 'outils-cd-toggle') {
             if (outils.cdRunning) {
               clearInterval(outils.cdInt); outils.cdInt = null; outils.cdRunning = false;
@@ -4222,6 +4376,7 @@
                   outils.cdRemainingMs = 0; outils.cdRunning = false; outils.cdDone = true;
                   try { if (navigator.vibrate) navigator.vibrate([250, 120, 250, 120, 450]); } catch {}
                   renderModals();
+                  if (state.stageMode) render();
                 } else {
                   outils.cdRemainingMs = rem;
                   updateTimerDisplayDom();
@@ -4229,9 +4384,12 @@
               }, 100);
             }
             renderModals();
+            if (state.stageMode) render();
           } else if (act === 'outils-cd-reset') {
             clearInterval(outils.cdInt); outils.cdInt = null;
-            outils.cdRunning = false; outils.cdDone = false; outils.cdRemainingMs = outils.cdMin * 60 * 1000; renderModals();
+            outils.cdRunning = false; outils.cdDone = false; outils.cdRemainingMs = outils.cdMin * 60 * 1000;
+            renderModals();
+            if (state.stageMode) render();
           } else if (act === 'outils-rand-filter') {
             outils.randFilter = btn.dataset.val; renderModals();
           } else if (act === 'outils-rand-excl') {
@@ -4311,12 +4469,18 @@
             }
           } else if (act === 'open-pdf') {
             const meta = { pieceId: btn.dataset.pid || '', pupitre: btn.dataset.label || '' };
+            const matchedPiece = getRepertoire().find((x) => x.id === meta.pieceId) || getRepertoire().find((x) => x.numero === +btn.dataset.num);
             state.pdfModal = {
               pieceId: meta.pieceId,
               title: btn.dataset.title,
               numero: +btn.dataset.num,
               label: btn.dataset.label,
               url: btn.dataset.url,
+              paroles: (matchedPiece && matchedPiece.paroles) || '',
+              showLyrics: false,
+              lyricsSizeIdx: 2,
+              savedScrollTop: 0,
+              savedScrollLeft: 0,
               zoom: state.prefs.pdfZoom || 100,
               fs: false,
               page: 1,
@@ -4330,6 +4494,28 @@
             renderModals();
             requestPdfWakeLock();
             loadPdfDocumentForModal(btn.dataset.url, meta);
+          } else if (act === 'pdf-toggle-lyrics' && state.pdfModal) {
+            togglePdfLyricsDom();
+          } else if (act === 'pdf-lyrics-size' && state.pdfModal) {
+            const pm = state.pdfModal;
+            const fonts = ['text-base leading-relaxed', 'text-lg leading-relaxed', 'text-xl sm:text-2xl leading-relaxed', 'text-2xl sm:text-3xl leading-snug', 'text-3xl sm:text-4xl leading-snug'];
+            pm.lyricsSizeIdx = Math.max(0, Math.min(4, (Number.isFinite(pm.lyricsSizeIdx) ? pm.lyricsSizeIdx : 2) + Number(btn.dataset.d || 0)));
+            const txtEl = document.getElementById('pdf-lyrics-text');
+            if (txtEl) txtEl.className = `whitespace-pre-line break-words font-medium text-neutral-50 tracking-[0.01em] ${fonts[pm.lyricsSizeIdx]}`;
+            document.querySelectorAll('[data-action="pdf-lyrics-size"]').forEach((b) => {
+              b.disabled = Number(b.dataset.d) < 0 ? pm.lyricsSizeIdx === 0 : pm.lyricsSizeIdx === 4;
+            });
+          } else if (act === 'pdf-edit-piece' && state.pdfModal) {
+            const pid = btn.dataset.id || state.pdfModal.pieceId;
+            const p = getRepertoire().find((x) => x.id === pid);
+            if (p) {
+              cleanupPdfRuntime();
+              state.pdfModal = null;
+              const pp = getPupitrePrincipal();
+              const pup = p.partitions[pp] !== undefined ? pp : Object.keys(p.partitions)[0] || pp;
+              state.pieceModal = { mode: 'edit', piece: p, pupitre: pup, url: p.partitions[pup] || '' };
+              renderModals();
+            }
           } else if (act === 'pdf-zoom' && state.pdfModal) {
             const nextZoom = Math.max(60, Math.min(200, state.pdfModal.zoom + Number(btn.dataset.d)));
             const crossedThreshold =
@@ -4397,7 +4583,17 @@
               btn.disabled = false;
               btn.classList.remove('opacity-60');
             }
-          } else if (act === 'select-set') { state.activeSetIdx = +btn.dataset.idx; render(); }
+          } else if (act === 'select-set') { state.activeSetIdx = +btn.dataset.idx; state.confirmClearPart = false; render(); }
+          else if (act === 'toggle-clear-part') { state.confirmClearPart = !state.confirmClearPart; render(); }
+          else if (act === 'cancel-clear-part') { state.confirmClearPart = false; render(); }
+          else if (act === 'confirm-clear-part') {
+            const cid = btn.dataset.cid;
+            const si = +btn.dataset.idx;
+            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [];
+            state.confirmClearPart = false;
+            if (!cur[si]) { render(); return; }
+            saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items: [] } : s)));
+          }
           else if (act === 'toggle-stage') { state.stageMode = !state.stageMode; render(); }
           else if (act === 'validate-setlist') { validateSetlist(btn.dataset.cid); }
           else if (act === 'add-set') {
@@ -4406,6 +4602,7 @@
             if (cur.length >= MAX_SETS) return;
             const next = [...cur, { id: `set-${Date.now()}`, name: `Partie ${cur.length + 1}`, items: [] }];
             state.activeSetIdx = next.length - 1;
+            state.confirmClearPart = false;
             saveSetlist(cid, next);
           } else if (act === 'delete-set') {
             const cid = btn.dataset.cid;
@@ -4414,6 +4611,7 @@
             if (cur.length <= 1) return;
             const next = cur.filter((_, i) => i !== si);
             state.activeSetIdx = Math.max(0, Math.min(state.activeSetIdx, next.length - 1));
+            state.confirmClearPart = false;
             saveSetlist(cid, next);
           } else if (act === 'add-rep-item') {
             const cid = btn.dataset.cid;
@@ -4648,7 +4846,7 @@
 
         document.addEventListener('change', (e) => {
           const id = e.target.id;
-          if (id === 'setlist-contrat-select') { state.setlistContratId = e.target.value; state.activeSetIdx = 0; render(); }
+          if (id === 'setlist-contrat-select') { state.setlistContratId = e.target.value; state.activeSetIdx = 0; state.confirmClearPart = false; render(); }
           else if (id === 'prof-member') {
             const m = state.apiData.membres.find((x) => x.ID === e.target.value);
             updatePrefs({ activeMemberId: e.target.value, overridePupitrePrincipal: m ? m.Pupitre_Principal : '', overridePupitreSecondaire: m ? m.Pupitre_Secondaire : '' });
@@ -4930,9 +5128,11 @@
             return;
           }
           if (!state.pdfModal) return;
-          if (e.key === 'ArrowRight' || e.key === 'PageDown') goPdfPage(1);
-          else if (e.key === 'ArrowLeft' || e.key === 'PageUp') goPdfPage(-1);
-          else if (e.key === 'Escape' && state.pdfModal.fs) {
+          if (!state.pdfModal.showLyrics && (e.key === 'ArrowRight' || e.key === 'PageDown')) goPdfPage(1);
+          else if (!state.pdfModal.showLyrics && (e.key === 'ArrowLeft' || e.key === 'PageUp')) goPdfPage(-1);
+          else if (e.key === 'Escape' && state.pdfModal.showLyrics) {
+            togglePdfLyricsDom();
+          } else if (e.key === 'Escape' && state.pdfModal.fs) {
             state.pdfModal.fs = false;
             renderModals();
           }

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -8,7 +9,9 @@ import {
   Eye,
   EyeOff,
   Minus,
+  Pencil,
   Plus,
+  ScrollText,
   Trash2,
   WifiOff,
   X,
@@ -28,12 +31,22 @@ interface PdfViewerModalProps {
   pieceId?: string;
   pupitreLabel: string;
   url: string;
+  paroles?: string;
   initialZoom: number;
   isCached: boolean;
   onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
   onPdfCached?: () => Promise<void> | void;
+  onEditPiece?: () => void;
   onClose: () => void;
 }
+
+const LYRICS_FONT_SIZES = [
+  'text-base leading-relaxed',
+  'text-lg leading-relaxed',
+  'text-xl sm:text-2xl leading-relaxed',
+  'text-2xl sm:text-3xl leading-snug',
+  'text-3xl sm:text-4xl leading-snug',
+] as const;
 
 interface PdfPageViewport {
   width: number;
@@ -125,10 +138,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   pieceId,
   pupitreLabel,
   url,
+  paroles,
   initialZoom,
   isCached,
   onCacheToggle,
   onPdfCached,
+  onEditPiece,
   onClose,
 }) => {
   // Keep device screen awake while viewing a partition PDF
@@ -144,8 +159,11 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const pointerDownRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
 
+  const savedScrollRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 });
   const [zoom, setZoom] = useState<number>(() => clampZoom(initialZoom));
   const [barsHidden, setBarsHidden] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [lyricsSizeIdx, setLyricsSizeIdx] = useState(2);
   const [busy, setBusy] = useState(false);
 
   const [renderMode, setRenderMode] = useState<ViewerRenderMode>('loading');
@@ -163,6 +181,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const { embedUrl, directUrl, isDrive, driveId } = formatPdfEmbedUrl(safeUrl);
   const externalFallbackUrl = getExternalPdfFallbackUrl(safeUrl);
   const effectiveCached = isCached || isLoadedLocally;
+  const cleanLyrics = (paroles || '').replace(/\r\n/g, '\n');
+  const hasLyrics = Boolean(cleanLyrics.trim());
 
   const revokeObjectUrl = useCallback(() => {
     if (objectUrlRef.current) {
@@ -174,7 +194,28 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   // Apply Profil default zoom whenever opening a new partition
   useEffect(() => {
     setZoom(clampZoom(initialZoom));
+    setShowLyrics(false);
+    savedScrollRef.current = { top: 0, left: 0 };
   }, [initialZoom, url]);
+
+  const toggleLyrics = useCallback(() => {
+    setShowLyrics((prev) => {
+      if (!prev && stageRef.current) {
+        savedScrollRef.current = {
+          top: stageRef.current.scrollTop,
+          left: stageRef.current.scrollLeft,
+        };
+      }
+      return !prev;
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!showLyrics && stageRef.current) {
+      stageRef.current.scrollTop = savedScrollRef.current.top;
+      stageRef.current.scrollLeft = savedScrollRef.current.left;
+    }
+  }, [showLyrics]);
 
   const measureStage = useCallback(() => {
     const el = stageRef.current;
@@ -193,13 +234,14 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   }, []);
 
   useLayoutEffect(() => {
+    if (showLyrics) return;
     measureStage();
     const raf = window.requestAnimationFrame(measureStage);
     if (zoom <= 100 && stageRef.current) {
       stageRef.current.scrollLeft = 0;
     }
     return () => window.cancelAnimationFrame(raf);
-  }, [measureStage, barsHidden, zoom]);
+  }, [measureStage, barsHidden, zoom, showLyrics]);
 
   useLayoutEffect(() => {
     if (stageRef.current) {
@@ -460,18 +502,19 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+      if (!showLyrics && (e.key === 'ArrowRight' || e.key === 'PageDown')) {
         goToNextPage();
-      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+      } else if (!showLyrics && (e.key === 'ArrowLeft' || e.key === 'PageUp')) {
         goToPrevPage();
       } else if (e.key === 'Escape') {
-        if (barsHidden) setBarsHidden(false);
+        if (showLyrics) setShowLyrics(false);
+        else if (barsHidden) setBarsHidden(false);
         else onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [barsHidden, goToNextPage, goToPrevPage, onClose]);
+  }, [barsHidden, goToNextPage, goToPrevPage, onClose, showLyrics]);
 
   const handleToggleOffline = async () => {
     if (!safeUrl) return;
@@ -567,12 +610,29 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             <span>Barres</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            {isMultiPage && (
+          <div className="flex items-center gap-1.5">
+            {!showLyrics && isMultiPage && (
               <span className="font-mono-num text-[11px] text-neutral-400 opacity-75 whitespace-nowrap">
                 Page {currentPage} / {numPages}
               </span>
             )}
+            <button
+              type="button"
+              onClick={toggleLyrics}
+              aria-pressed={showLyrics}
+              aria-label={showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}
+              title={showLyrics ? 'Retour à la partition' : 'Paroles'}
+              className={`h-7 px-2 rounded-md inline-flex items-center gap-1 text-[11px] font-semibold transition ${
+                showLyrics
+                  ? 'bg-[#facc15] text-[#0a0a0b]'
+                  : hasLyrics
+                  ? 'text-neutral-200 opacity-80 hover:opacity-100 hover:text-[#facc15]'
+                  : 'text-neutral-400 opacity-60 hover:opacity-100'
+              }`}
+            >
+              <ScrollText className="w-3.5 h-3.5 shrink-0" />
+              <span>{showLyrics ? 'Partition' : 'Paroles'}</span>
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -621,24 +681,48 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+            {!showLyrics && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => clampZoom(z - 15))}
+                  aria-label="Réduire le zoom"
+                  className="hidden sm:flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <span className="hidden sm:inline-block font-mono-num text-xs font-bold text-neutral-300 w-11 text-center">
+                  {zoom}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => clampZoom(z + 15))}
+                  aria-label="Augmenter le zoom"
+                  className="hidden sm:flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
             <button
               type="button"
-              onClick={() => setZoom((z) => clampZoom(z - 15))}
-              aria-label="Réduire le zoom"
-              className="hidden sm:flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800"
+              onClick={toggleLyrics}
+              aria-pressed={showLyrics}
+              aria-label={showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}
+              title={showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}
+              className={`min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${
+                showLyrics
+                  ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
+                  : hasLyrics
+                  ? 'text-neutral-100 hover:bg-neutral-800 hover:text-[#facc15]'
+                  : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'
+              }`}
             >
-              <Minus className="w-4 h-4" />
-            </button>
-            <span className="hidden sm:inline-block font-mono-num text-xs font-bold text-neutral-300 w-11 text-center">
-              {zoom}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => clampZoom(z + 15))}
-              aria-label="Augmenter le zoom"
-              className="hidden sm:flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800"
-            >
-              <Plus className="w-4 h-4" />
+              <ScrollText className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
+              <span className="hidden sm:inline whitespace-nowrap">
+                {showLyrics ? 'Partition' : 'Paroles'}
+              </span>
             </button>
 
             <button
@@ -695,7 +779,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         </div>
       )}
 
-      {/* Edge-to-edge Width PDF Stage */}
+      {/* Edge-to-edge Width PDF Stage (kept mounted to preserve position/zoom when toggling lyrics) */}
       <div
         key="pdf-stage"
         ref={stageRef}
@@ -703,8 +787,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         className={`relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${
-          zoom <= 100 ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'
-        }`}
+          showLyrics ? 'hidden' : ''
+        } ${zoom <= 100 ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'}`}
       >
         <div
           className={
@@ -838,8 +922,98 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         )}
       </div>
 
+      {/* In-Reader Lyrics View */}
+      {showLyrics && (
+        <div
+          key="pdf-lyrics-pane"
+          className="flex-1 w-full min-h-0 bg-[#0a0a0b] text-white flex flex-col overflow-hidden select-text"
+        >
+          <div className="flex items-center justify-between gap-2 px-3 sm:px-5 py-2 border-b border-neutral-800/90 bg-neutral-950/90 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowLyrics(false)}
+              className="min-h-[36px] px-3 rounded-xl border border-neutral-700 bg-neutral-900 text-xs font-bold text-[#facc15] inline-flex items-center gap-1.5 hover:bg-neutral-800 transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>Retour à la partition</span>
+            </button>
+
+            <div className="flex items-center rounded-xl border border-neutral-700 bg-neutral-900 overflow-hidden shrink-0">
+              <button
+                type="button"
+                onClick={() => setLyricsSizeIdx((i) => Math.max(0, i - 1))}
+                disabled={lyricsSizeIdx === 0}
+                aria-label="Réduire la taille des paroles"
+                title="Réduire la taille du texte"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center text-neutral-200 hover:bg-neutral-800 disabled:opacity-35 transition"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span className="text-[11px] font-bold text-neutral-400 px-1 select-none">A</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setLyricsSizeIdx((i) => Math.min(LYRICS_FONT_SIZES.length - 1, i + 1))
+                }
+                disabled={lyricsSizeIdx === LYRICS_FONT_SIZES.length - 1}
+                aria-label="Agrandir la taille des paroles"
+                title="Agrandir la taille du texte"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center text-neutral-200 hover:bg-neutral-800 disabled:opacity-35 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6 sm:py-8 pb-safe">
+            <div className="max-w-3xl mx-auto">
+              {hasLyrics ? (
+                <p
+                  className={`whitespace-pre-line break-words font-medium text-neutral-50 tracking-[0.01em] ${LYRICS_FONT_SIZES[lyricsSizeIdx]}`}
+                >
+                  {cleanLyrics}
+                </p>
+              ) : (
+                <div className="py-16 text-center space-y-4 max-w-sm mx-auto">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-neutral-400">
+                    <ScrollText className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <p className="font-display text-xl font-bold text-white">
+                      Aucune parole enregistrée pour ce morceau
+                    </p>
+                    <p className="text-sm text-neutral-400 leading-relaxed">
+                      Vous pouvez les ajouter via « Modifier le morceau ».
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    {onEditPiece && (
+                      <button
+                        type="button"
+                        onClick={onEditPiece}
+                        className="min-h-[42px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#eab308] transition"
+                      >
+                        <Pencil className="w-3.5 h-3.5 shrink-0" />
+                        <span>Modifier le morceau</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowLyrics(false)}
+                      className="min-h-[42px] px-4 rounded-xl border border-neutral-700 bg-neutral-900 text-xs font-semibold text-neutral-200 hover:bg-neutral-800 transition"
+                    >
+                      Retour à la partition
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Compact Mobile Zoom & Page Bar */}
-      {!barsHidden && (
+      {!barsHidden && !showLyrics && (
         <div
           key="pdf-bottom-bar"
           className="sm:hidden flex items-center justify-between gap-1.5 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0 z-30"

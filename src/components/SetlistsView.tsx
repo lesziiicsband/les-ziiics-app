@@ -3,11 +3,13 @@ import {
   Check,
   FileMusic,
   GripVertical,
+  Pause,
   Play,
   Plus,
   RotateCcw,
   ScrollText,
   Search,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
@@ -17,6 +19,7 @@ import {
   normalizeText,
 } from '../lib/constants';
 import { isPdfCachedInSet, type PdfCacheMeta } from '../lib/pdfCache';
+import { formatTimerMs, type StageTimerController } from '../lib/useStageTimer';
 import { LyricsViewerModal } from './LyricsViewerModal';
 import { PdfViewerModal } from './PdfViewerModal';
 import type {
@@ -43,6 +46,7 @@ interface SetlistsViewProps {
   cachedUrls: Set<string>;
   onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
   onPdfCached?: () => Promise<void> | void;
+  stageTimer: StageTimerController;
 }
 
 const FREE_SESSION_ID = '__session_libre__';
@@ -67,6 +71,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   cachedUrls,
   onCacheToggle,
   onPdfCached,
+  stageTimer,
 }) => {
   const confirmedContrats = useMemo(
     () => contrats.filter((c) => c.statut === 'Confirmé'),
@@ -95,6 +100,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   );
 
   const [activeSetIdx, setActiveSetIdx] = useState(0);
+  const [confirmClearPart, setConfirmClearPart] = useState(false);
   const [repSearch, setRepSearch] = useState('');
   const [stageMode, setStageMode] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -128,6 +134,10 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   effectiveContratIdRef.current = effectiveContratId;
   const onUpdateSetlistRef = useRef(onUpdateSetlist);
   onUpdateSetlistRef.current = onUpdateSetlist;
+
+  useEffect(() => {
+    setConfirmClearPart(false);
+  }, [effectiveContratId, activeSetIdx]);
 
   useEffect(() => {
     return () => {
@@ -248,6 +258,14 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         ? { ...s, items: s.items.filter((it) => it.instanceId !== instanceId) }
         : s
     );
+    saveSets(next);
+  };
+
+  const clearActivePart = () => {
+    const next = currentSets.map((s, idx) =>
+      idx === safeSetIdx ? { ...s, items: [] } : s
+    );
+    setConfirmClearPart(false);
     saveSets(next);
   };
 
@@ -549,6 +567,86 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           />
         </div>
 
+        {/* Synchronized Compact Timer / Stopwatch Bar (visible when active or paused with time) */}
+        {stageTimer.stageActiveKind && (() => {
+          const isChrono = stageTimer.stageActiveKind === 'chrono';
+          const isRunning = isChrono ? stageTimer.chronoRunning : stageTimer.countdownRunning;
+          const isDone = !isChrono && stageTimer.countdownDone;
+          const displayTime = isChrono
+            ? formatTimerMs(stageTimer.chronoElapsedMs)
+            : formatTimerMs(stageTimer.countdownRemainingMs);
+          const isLow =
+            !isChrono && isRunning && stageTimer.countdownRemainingMs <= 60000;
+          return (
+            <div
+              className={`w-full px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 border-b shrink-0 transition-colors ${
+                isDone
+                  ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
+                  : isLow
+                  ? 'bg-rose-950/80 border-rose-700 text-rose-200'
+                  : 'bg-[#141418] border-neutral-800 text-white'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Timer
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isDone ? 'text-white' : isLow ? 'text-rose-300' : 'text-[#facc15]'
+                  }`}
+                />
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                    isDone ? 'text-white' : 'text-neutral-400'
+                  }`}
+                >
+                  {isDone ? 'Terminé !' : isChrono ? 'Chrono' : 'Minuteur'}
+                </span>
+                <span className="font-mono-num text-sm sm:text-base font-extrabold leading-none truncate">
+                  {displayTime}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={isChrono ? stageTimer.toggleChrono : stageTimer.toggleCountdown}
+                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                    isDone
+                      ? 'bg-white text-rose-700'
+                      : isRunning
+                      ? 'bg-neutral-800 text-[#facc15] border border-[#facc15]/40'
+                      : 'bg-[#facc15] text-[#0a0a0b]'
+                  }`}
+                >
+                  {isRunning ? (
+                    <>
+                      <Pause className="w-3 h-3 fill-current" />
+                      <span>Pause</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>Démarrer</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={isChrono ? stageTimer.resetChrono : stageTimer.resetCountdown}
+                  aria-label="Réinitialiser le chronomètre"
+                  title="Réinitialiser"
+                  className={`min-h-[30px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 border transition ${
+                    isDone
+                      ? 'border-white/50 text-white hover:bg-white/15'
+                      : 'border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-800'
+                  }`}
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span className="hidden sm:inline">Réinitialiser</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Stage Set Switcher (adaptive, no horizontal scroll) */}
         {currentSets.length > 1 && (
           <div className="flex items-stretch gap-1.5 px-3 py-2 border-b border-neutral-800 shrink-0">
@@ -684,6 +782,12 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
             pieceId={activePdf.pieceId}
             pupitreLabel={activePdf.pupitreLabel}
             url={activePdf.url}
+            paroles={
+              (
+                repertoire.find((p) => p.id === activePdf.pieceId) ??
+                repertoire.find((p) => p.numero === activePdf.numero)
+              )?.paroles || ''
+            }
             initialZoom={pdfZoom}
             isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
               pieceId: activePdf.pieceId,
@@ -873,13 +977,51 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         {/* Left: Active Set Builder */}
         <section className="xl:col-span-7 rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 space-y-4">
           {/* Set Header Info */}
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white">
-              {activeSet.name}
-            </h2>
-            <span className="font-mono-num text-xs text-neutral-500 dark:text-neutral-400">
-              {activeSet.items.length} morceau{activeSet.items.length > 1 ? 'x' : ''} · {playedCount} joué{playedCount > 1 ? 's' : ''}
-            </span>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white truncate">
+                  {activeSet.name}
+                </h2>
+                <span className="font-mono-num text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
+                  {activeSet.items.length} morceau{activeSet.items.length > 1 ? 'x' : ''} · {playedCount} joué{playedCount > 1 ? 's' : ''}
+                </span>
+              </div>
+              {activeSet.items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearPart((v) => !v)}
+                  aria-label={`Vider ${activeSet.name}`}
+                  title={`Vider tous les morceaux de ${activeSet.name}`}
+                  className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            {confirmClearPart && activeSet.items.length > 0 && (
+              <div className="rounded-xl border border-rose-300/80 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-rose-900 dark:text-rose-200">
+                  Vider les {activeSet.items.length} morceau{activeSet.items.length > 1 ? 'x' : ''} de {activeSet.name} ?
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearPart(false)}
+                    className="min-h-[32px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#1b1b1f] text-xs font-semibold text-neutral-700 dark:text-neutral-200"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearActivePart}
+                    className="min-h-[32px] px-2.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 transition"
+                  >
+                    Vider
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Editable List with Drag & Drop + Arrow Buttons */}
@@ -1140,6 +1282,12 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           pieceId={activePdf.pieceId}
           pupitreLabel={activePdf.pupitreLabel}
           url={activePdf.url}
+          paroles={
+            (
+              repertoire.find((p) => p.id === activePdf.pieceId) ??
+              repertoire.find((p) => p.numero === activePdf.numero)
+            )?.paroles || ''
+          }
           initialZoom={pdfZoom}
           isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
             pieceId: activePdf.pieceId,

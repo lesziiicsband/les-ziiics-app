@@ -58,6 +58,7 @@ import { PartitionsView, type SaveMorceauInput } from './components/PartitionsVi
 import { SetlistsView } from './components/SetlistsView';
 import { OutilsView } from './components/OutilsView';
 import { ProfilView } from './components/ProfilView';
+import { useStageTimer } from './lib/useStageTimer';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { NotificationsBell } from './components/NotificationsBell';
 import type {
@@ -85,6 +86,7 @@ function setlistStructureKey(sets: SetPart[]): string {
 
 export default function App() {
   const isOnline = useOnlineStatus();
+  const stageTimer = useStageTimer();
 
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadPreferences());
   const [activeTab, setActiveTab] = useState<TabId>(() => {
@@ -1431,6 +1433,7 @@ export default function App() {
               cachedUrls={cachedUrls}
               onCacheToggle={handleCacheToggle}
               onPdfCached={refreshCachedUrls}
+              stageTimer={stageTimer}
             />
           )}
 
@@ -1443,6 +1446,7 @@ export default function App() {
               cachedUrls={cachedUrls}
               onCacheToggle={handleCacheToggle}
               onPdfCached={refreshCachedUrls}
+              stageTimer={stageTimer}
             />
           )}
 

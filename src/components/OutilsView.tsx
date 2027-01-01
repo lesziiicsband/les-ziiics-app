@@ -43,6 +43,7 @@ import {
   type TunerInstrumentId,
 } from '../lib/outilsAudio';
 import { useWakeLock } from '../lib/useWakeLock';
+import type { StageTimerController } from '../lib/useStageTimer';
 import type { PieceType, RepertoirePiece } from '../types';
 import { PdfViewerModal } from './PdfViewerModal';
 
@@ -56,6 +57,7 @@ interface OutilsViewProps {
   cachedUrls: Set<string>;
   onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
   onPdfCached: () => Promise<void> | void;
+  stageTimer: StageTimerController;
 }
 
 function formatElapsed(ms: number): string {
@@ -94,6 +96,7 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
   cachedUrls,
   onCacheToggle,
   onPdfCached,
+  stageTimer,
 }) => {
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
   const [outilsPrefs, setOutilsPrefs] = useState<OutilsPreferences>(() => loadOutilsPrefs());
@@ -445,92 +448,23 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
   );
 
   // =========================================================================
-  // 3. CHRONOMÈTRE DE SET / MINUTEUR DE PARTIE
+  // 3. CHRONOMÈTRE DE SET / MINUTEUR DE PARTIE (PARTAGÉ AVEC MODE SCÈNE)
   // =========================================================================
-  const [timerMode, setTimerMode] = useState<'chrono' | 'minuteur'>('chrono');
-  const [chronoRunning, setChronoRunning] = useState(false);
-  const [chronoElapsedMs, setChronoElapsedMs] = useState(0);
-  const chronoStartRef = useRef<number>(0);
-  const chronoBaseRef = useRef<number>(0);
-
-  const [countdownDurationMin, setCountdownDurationMin] = useState<number>(20);
-  const [countdownRemainingMs, setCountdownRemainingMs] = useState<number>(20 * 60 * 1000);
-  const [countdownRunning, setCountdownRunning] = useState(false);
-  const [countdownDone, setCountdownDone] = useState(false);
-  const countdownEndRef = useRef<number>(0);
-
-  useEffect(() => {
-    if (!chronoRunning) return;
-    const id = window.setInterval(() => {
-      setChronoElapsedMs(chronoBaseRef.current + (Date.now() - chronoStartRef.current));
-    }, 100);
-    return () => window.clearInterval(id);
-  }, [chronoRunning]);
-
-  useEffect(() => {
-    if (!countdownRunning) return;
-    const id = window.setInterval(() => {
-      const rem = countdownEndRef.current - Date.now();
-      if (rem <= 0) {
-        setCountdownRemainingMs(0);
-        setCountdownRunning(false);
-        setCountdownDone(true);
-        try {
-          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-            navigator.vibrate([250, 120, 250, 120, 450]);
-          }
-        } catch {
-          // ignore vibration errors
-        }
-      } else {
-        setCountdownRemainingMs(rem);
-      }
-    }, 100);
-    return () => window.clearInterval(id);
-  }, [countdownRunning]);
-
-  const handleChronoToggle = () => {
-    if (chronoRunning) {
-      chronoBaseRef.current += Date.now() - chronoStartRef.current;
-      setChronoElapsedMs(chronoBaseRef.current);
-      setChronoRunning(false);
-    } else {
-      chronoStartRef.current = Date.now();
-      setChronoRunning(true);
-    }
-  };
-
-  const handleChronoReset = () => {
-    setChronoRunning(false);
-    chronoBaseRef.current = 0;
-    setChronoElapsedMs(0);
-  };
-
-  const applyCountdownMinutes = (mins: number) => {
-    const safe = Math.max(1, Math.min(180, Math.round(mins)));
-    setCountdownRunning(false);
-    setCountdownDone(false);
-    setCountdownDurationMin(safe);
-    setCountdownRemainingMs(safe * 60 * 1000);
-  };
-
-  const handleCountdownToggle = () => {
-    if (countdownRunning) {
-      setCountdownRunning(false);
-    } else {
-      const base = countdownRemainingMs <= 0 ? countdownDurationMin * 60 * 1000 : countdownRemainingMs;
-      countdownEndRef.current = Date.now() + base;
-      setCountdownRemainingMs(base);
-      setCountdownDone(false);
-      setCountdownRunning(true);
-    }
-  };
-
-  const handleCountdownReset = () => {
-    setCountdownRunning(false);
-    setCountdownDone(false);
-    setCountdownRemainingMs(countdownDurationMin * 60 * 1000);
-  };
+  const {
+    mode: timerMode,
+    setMode: setTimerMode,
+    chronoRunning,
+    chronoElapsedMs,
+    toggleChrono: handleChronoToggle,
+    resetChrono: handleChronoReset,
+    countdownDurationMin,
+    countdownRemainingMs,
+    countdownRunning,
+    countdownDone,
+    applyCountdownMinutes,
+    toggleCountdown: handleCountdownToggle,
+    resetCountdown: handleCountdownReset,
+  } = stageTimer;
 
   // =========================================================================
   // 4. TIRAGE ALÉATOIRE (« MORCEAU SURPRISE » / « RAPPEL »)
@@ -774,47 +708,71 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
               {/* -------------------- 1. MÉTRONOME -------------------- */}
               {activeTool === 'metronome' && (
                 <>
-                  {/* Strong Visual Flash Display */}
-                  <div
-                    key={flashPulse}
-                    className={`rounded-3xl border-2 p-5 text-center transition-colors duration-75 ${
-                      metroRunning && currentBeat >= 0
-                        ? beatAccent === 2
-                          ? 'bg-[#facc15] border-[#eab308] text-[#0a0a0b]'
-                          : beatAccent === 1
-                          ? 'bg-amber-200 dark:bg-amber-500/80 border-amber-400 text-[#0a0a0b]'
-                          : 'bg-neutral-900 dark:bg-neutral-800 border-neutral-700 text-[#facc15]'
-                        : 'bg-[#0a0a0b] border-neutral-800 text-white'
-                    }`}
-                  >
-                    <div className="text-[11px] font-bold uppercase tracking-widest opacity-75">
-                      {metroRunning ? `Temps · ${activeSigConfig.label}` : `Prêt · ${activeSigConfig.label}`}
+                  {/* Strong Visual Flash Display + Immediate Start/Stop Button at Top */}
+                  <div className="flex items-stretch gap-3">
+                    <div
+                      key={flashPulse}
+                      className={`flex-1 min-w-0 rounded-3xl border-2 px-4 py-4 text-center transition-colors duration-75 flex flex-col justify-center ${
+                        metroRunning && currentBeat >= 0
+                          ? beatAccent === 2
+                            ? 'bg-[#facc15] border-[#eab308] text-[#0a0a0b]'
+                            : beatAccent === 1
+                            ? 'bg-amber-200 dark:bg-amber-500/80 border-amber-400 text-[#0a0a0b]'
+                            : 'bg-neutral-900 dark:bg-neutral-800 border-neutral-700 text-[#facc15]'
+                          : 'bg-[#0a0a0b] border-neutral-800 text-white'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold uppercase tracking-widest opacity-75">
+                        {metroRunning ? `Temps · ${activeSigConfig.label}` : `Prêt · ${activeSigConfig.label}`}
+                      </div>
+                      <div className="font-mono-num text-5xl sm:text-6xl font-extrabold leading-none my-1.5">
+                        {metroRunning && currentBeat >= 0 ? currentBeat + 1 : '—'}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 mt-1.5">
+                        {Array.from({ length: activeSigConfig.beats }).map((_, idx) => {
+                          const isCur = metroRunning && currentBeat === idx;
+                          const accent = activeSigConfig.accents[idx] ?? 0;
+                          return (
+                            <span
+                              key={idx}
+                              className={`h-2.5 rounded-full transition-all ${
+                                isCur
+                                  ? accent === 2
+                                    ? 'w-6 bg-[#0a0a0b]'
+                                    : 'w-5 bg-[#facc15]'
+                                  : accent === 2
+                                  ? 'w-3 bg-current opacity-50'
+                                  : accent === 1
+                                  ? 'w-2.5 bg-current opacity-35'
+                                  : 'w-2 bg-current opacity-20'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="font-mono-num text-6xl sm:text-7xl font-extrabold leading-none my-2">
-                      {metroRunning && currentBeat >= 0 ? currentBeat + 1 : '—'}
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-1.5 mt-3">
-                      {Array.from({ length: activeSigConfig.beats }).map((_, idx) => {
-                        const isCur = metroRunning && currentBeat === idx;
-                        const accent = activeSigConfig.accents[idx] ?? 0;
-                        return (
-                          <span
-                            key={idx}
-                            className={`h-3 rounded-full transition-all ${
-                              isCur
-                                ? accent === 2
-                                  ? 'w-7 bg-[#0a0a0b]'
-                                  : 'w-6 bg-[#facc15]'
-                                : accent === 2
-                                ? 'w-3.5 bg-current opacity-50'
-                                : accent === 1
-                                ? 'w-3 bg-current opacity-35'
-                                : 'w-2.5 bg-current opacity-20'
-                            }`}
-                          />
-                        );
-                      })}
-                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleMetronome}
+                      className={`w-[104px] sm:w-[120px] shrink-0 rounded-3xl text-sm font-extrabold flex flex-col items-center justify-center gap-1.5 active:scale-[0.97] transition ${
+                        metroRunning
+                          ? 'bg-rose-600 text-white hover:bg-rose-700'
+                          : 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
+                      }`}
+                    >
+                      {metroRunning ? (
+                        <>
+                          <Pause className="w-6 h-6 fill-current" />
+                          <span>Arrêter</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-6 h-6 fill-current" />
+                          <span>Démarrer</span>
+                        </>
+                      )}
+                    </button>
                   </div>
 
                   {/* BPM Readout & Controls */}
@@ -932,104 +890,42 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                       })}
                     </div>
                   </div>
-
-                  {/* Main Play/Stop Button */}
-                  <button
-                    type="button"
-                    onClick={handleToggleMetronome}
-                    className={`w-full min-h-[54px] rounded-2xl text-base font-extrabold inline-flex items-center justify-center gap-2.5 active:scale-[0.98] transition ${
-                      metroRunning
-                        ? 'bg-rose-600 text-white hover:bg-rose-700'
-                        : 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
-                    }`}
-                  >
-                    {metroRunning ? (
-                      <>
-                        <Pause className="w-5 h-5 fill-current" />
-                        <span>Arrêter</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-5 h-5 fill-current" />
-                        <span>Démarrer</span>
-                      </>
-                    )}
-                  </button>
                 </>
               )}
 
               {/* -------------------- 2. ACCORDEUR (MICRO UNIQUEMENT) -------------------- */}
               {activeTool === 'accordeur' && (
                 <>
-                  {/* Instrument & Transposition Selector */}
-                  <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
-                        Pupitre &amp; transposition
-                      </span>
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#facc15] text-[#0a0a0b]">
-                        {activeInstConfig.label} · {activeTransposition}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                      {TUNER_INSTRUMENTS.map((inst) => {
-                        const selected = inst.id === outilsPrefs.tunerInstrument;
-                        const labelKey =
-                          inst.id === 'trombone'
-                            ? outilsPrefs.tunerTranspositionByInstrument.trombone
-                            : inst.id === 'souba'
-                            ? outilsPrefs.tunerTranspositionByInstrument.souba
-                            : inst.defaultTransposition;
-                        return (
-                          <button
-                            key={inst.id}
-                            type="button"
-                            onClick={() => handleSelectInstrument(inst.id)}
-                            aria-pressed={selected}
-                            className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition truncate ${
-                              selected
-                                ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
-                                : 'bg-neutral-50 dark:bg-[#1b1b1f] border-neutral-200 dark:border-neutral-800 text-neutral-800 dark:text-neutral-200 hover:border-[#eab308]/60'
-                            }`}
-                          >
-                            {inst.shortLabel} ({labelKey})
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Choice between UT and SI♭ for Trombone / Sousbassophone */}
-                    {(outilsPrefs.tunerInstrument === 'trombone' ||
-                      outilsPrefs.tunerInstrument === 'souba') && (
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-                        <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-                          Transposition {activeInstConfig.label} :
-                        </span>
-                        <div className="inline-flex p-0.5 rounded-lg bg-neutral-100 dark:bg-[#1b1b1f] border border-neutral-200 dark:border-neutral-700 gap-0.5">
-                          {(activeInstConfig.options as Array<'UT' | 'SI♭'>).map((opt) => {
-                            const active = activeTransposition === opt;
-                            return (
-                              <button
-                                key={opt}
-                                type="button"
-                                onClick={() => handleSelectTransposition(opt)}
-                                aria-pressed={active}
-                                className={`min-h-[32px] px-3 rounded-md text-xs font-bold transition ${
-                                  active
-                                    ? 'bg-[#facc15] text-[#0a0a0b]'
-                                    : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
-                                }`}
-                              >
-                                {opt}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
+                  {/* 1. Microphone Activation Button at Top */}
+                  <button
+                    type="button"
+                    onClick={handleToggleTuner}
+                    className={`w-full min-h-[50px] rounded-2xl text-base font-extrabold inline-flex items-center justify-center gap-2.5 active:scale-[0.98] transition ${
+                      tunerActive
+                        ? 'bg-rose-600 text-white hover:bg-rose-700'
+                        : 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
+                    }`}
+                  >
+                    {tunerActive ? (
+                      <>
+                        <MicOff className="w-5 h-5" />
+                        <span>Couper le micro</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-5 h-5" />
+                        <span>Activer le micro</span>
+                      </>
                     )}
-                  </div>
+                  </button>
 
-                  {/* Semi-Circular SVG Meter + Big Note Display */}
+                  {tunerError && (
+                    <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs font-medium text-rose-900 dark:text-rose-200">
+                      {tunerError}
+                    </div>
+                  )}
+
+                  {/* 2. Semi-Circular SVG Meter + 3. Detected Note & Reference (442 Hz) */}
                   <div className="rounded-3xl border border-neutral-200 dark:border-neutral-800 bg-[#0a0a0b] text-white p-4 sm:p-5 text-center space-y-2">
                     <svg
                       viewBox="0 0 320 185"
@@ -1037,7 +933,6 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                       role="img"
                       aria-label="Cadran d’accordage gradué de -50 à +50 cents"
                     >
-                      {/* Red extremes */}
                       <path
                         d={describeArc(160, 156, 118, -50, -25)}
                         fill="none"
@@ -1052,7 +947,6 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                         strokeWidth="16"
                         strokeLinecap="butt"
                       />
-                      {/* Progressive amber/orange zones */}
                       <path
                         d={describeArc(160, 156, 118, -25, -6)}
                         fill="none"
@@ -1067,7 +961,6 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                         strokeWidth="16"
                         strokeLinecap="butt"
                       />
-                      {/* Green center zone (juste) */}
                       <path
                         d={describeArc(160, 156, 118, -6, 6)}
                         fill="none"
@@ -1076,7 +969,6 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                         strokeLinecap="butt"
                       />
 
-                      {/* Tick marks every 10 cents */}
                       {[-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50].map((c) => {
                         const isMajor = c === -50 || c === -25 || c === 0 || c === 25 || c === 50;
                         const inner = arcPoint(160, 156, isMajor ? 96 : 102, c);
@@ -1094,7 +986,6 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                         );
                       })}
 
-                      {/* Labels */}
                       {[-50, -25, 0, 25, 50].map((c) => {
                         const pt = arcPoint(160, 156, 140, c);
                         const txt = c > 0 ? `+${c}` : String(c);
@@ -1113,7 +1004,6 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                         );
                       })}
 
-                      {/* Needle */}
                       <g
                         style={{
                           transform: `rotate(${signalActive && tunerReading ? (smoothedCents / 50) * 90 : 0}deg)`,
@@ -1209,8 +1099,8 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Reference Pitch A4 (default 442 Hz) */}
-                  <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-3">
+                  {/* Reference Pitch A4 (default 442 Hz) right under the detected note */}
+                  <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] px-4 py-3 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
                         Référence (LA4)
@@ -1240,7 +1130,7 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                           updateOutilsPrefs({ tunerRefA4: Math.max(435, outilsPrefs.tunerRefA4 - 1) })
                         }
                         aria-label="Baisser la référence LA4"
-                        className="min-h-[42px] min-w-[42px] rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] flex items-center justify-center hover:border-[#eab308]"
+                        className="min-h-[40px] min-w-[40px] rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] flex items-center justify-center hover:border-[#eab308]"
                       >
                         <Minus className="w-4 h-4" />
                       </button>
@@ -1253,40 +1143,79 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                           updateOutilsPrefs({ tunerRefA4: Math.min(446, outilsPrefs.tunerRefA4 + 1) })
                         }
                         aria-label="Monter la référence LA4"
-                        className="min-h-[42px] min-w-[42px] rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] flex items-center justify-center hover:border-[#eab308]"
+                        className="min-h-[40px] min-w-[40px] rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] flex items-center justify-center hover:border-[#eab308]"
                       >
                         <Plus className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
-                  {tunerError && (
-                    <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs font-medium text-rose-900 dark:text-rose-200">
-                      {tunerError}
+                  {/* 4. Instrument & Transposition Selectors below Reference Note */}
+                  <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                        Pupitre &amp; transposition
+                      </span>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#facc15] text-[#0a0a0b]">
+                        {activeInstConfig.label} · {activeTransposition}
+                      </span>
                     </div>
-                  )}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {TUNER_INSTRUMENTS.map((inst) => {
+                        const selected = inst.id === outilsPrefs.tunerInstrument;
+                        const labelKey =
+                          inst.id === 'trombone'
+                            ? outilsPrefs.tunerTranspositionByInstrument.trombone
+                            : inst.id === 'souba'
+                            ? outilsPrefs.tunerTranspositionByInstrument.souba
+                            : inst.defaultTransposition;
+                        return (
+                          <button
+                            key={inst.id}
+                            type="button"
+                            onClick={() => handleSelectInstrument(inst.id)}
+                            aria-pressed={selected}
+                            className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition truncate ${
+                              selected
+                                ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
+                                : 'bg-neutral-50 dark:bg-[#1b1b1f] border-neutral-200 dark:border-neutral-800 text-neutral-800 dark:text-neutral-200 hover:border-[#eab308]/60'
+                            }`}
+                          >
+                            {inst.shortLabel} ({labelKey})
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                  <button
-                    type="button"
-                    onClick={handleToggleTuner}
-                    className={`w-full min-h-[54px] rounded-2xl text-base font-extrabold inline-flex items-center justify-center gap-2.5 active:scale-[0.98] transition ${
-                      tunerActive
-                        ? 'bg-rose-600 text-white hover:bg-rose-700'
-                        : 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
-                    }`}
-                  >
-                    {tunerActive ? (
-                      <>
-                        <MicOff className="w-5 h-5" />
-                        <span>Couper le micro</span>
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="w-5 h-5" />
-                        <span>Activer le micro</span>
-                      </>
+                    {(outilsPrefs.tunerInstrument === 'trombone' ||
+                      outilsPrefs.tunerInstrument === 'souba') && (
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
+                        <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                          Transposition {activeInstConfig.label} :
+                        </span>
+                        <div className="inline-flex p-0.5 rounded-lg bg-neutral-100 dark:bg-[#1b1b1f] border border-neutral-200 dark:border-neutral-700 gap-0.5">
+                          {(activeInstConfig.options as Array<'UT' | 'SI♭'>).map((opt) => {
+                            const active = activeTransposition === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => handleSelectTransposition(opt)}
+                                aria-pressed={active}
+                                className={`min-h-[32px] px-3 rounded-md text-xs font-bold transition ${
+                                  active
+                                    ? 'bg-[#facc15] text-[#0a0a0b]'
+                                    : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     )}
-                  </button>
+                  </div>
                 </>
               )}
 
@@ -1679,6 +1608,12 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
           pieceId={openPdfState.pieceId}
           pupitreLabel={openPdfState.pupitreLabel}
           url={openPdfState.url}
+          paroles={
+            (
+              repertoire.find((p) => p.id === openPdfState.pieceId) ??
+              repertoire.find((p) => p.numero === openPdfState.numero)
+            )?.paroles || ''
+          }
           initialZoom={pdfZoom}
           isCached={isPdfCachedInSet(cachedUrls, openPdfState.url, {
             pieceId: openPdfState.pieceId,

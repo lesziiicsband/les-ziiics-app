@@ -656,6 +656,23 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
+                    {Boolean(piece.paroles && piece.paroles.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveLyrics({
+                            title: piece.titre,
+                            numero: piece.numero,
+                            paroles: piece.paroles || '',
+                          })
+                        }
+                        aria-label={`Paroles de ${piece.titre}`}
+                        title="Paroles"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition"
+                      >
+                        <ScrollText className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openEditModal(piece)}
@@ -1017,23 +1034,35 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
       )}
 
       {/* Fullscreen PDF Reader Modal */}
-      {activePdf && (
-        <PdfViewerModal
-          title={activePdf.title}
-          numero={activePdf.numero}
-          pieceId={activePdf.pieceId}
-          pupitreLabel={activePdf.pupitreLabel}
-          url={activePdf.url}
-          initialZoom={pdfZoom}
-          isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
-            pieceId: activePdf.pieceId,
-            pupitre: activePdf.pupitreLabel,
-          })}
-          onCacheToggle={onCacheToggle}
-          onPdfCached={onPdfCached}
-          onClose={() => setActivePdf(null)}
-        />
-      )}
+      {activePdf && (() => {
+        const activePiece = repertoire.find((p) => p.id === activePdf.pieceId);
+        return (
+          <PdfViewerModal
+            title={activePdf.title}
+            numero={activePdf.numero}
+            pieceId={activePdf.pieceId}
+            pupitreLabel={activePdf.pupitreLabel}
+            url={activePdf.url}
+            paroles={activePiece?.paroles || ''}
+            initialZoom={pdfZoom}
+            isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
+              pieceId: activePdf.pieceId,
+              pupitre: activePdf.pupitreLabel,
+            })}
+            onCacheToggle={onCacheToggle}
+            onPdfCached={onPdfCached}
+            onEditPiece={
+              activePiece
+                ? () => {
+                    setActivePdf(null);
+                    openEditModal(activePiece);
+                  }
+                : undefined
+            }
+            onClose={() => setActivePdf(null)}
+          />
+        );
+      })()}
       {/* Fullscreen Lyrics Reader Modal */}
       {activeLyrics && (
         <LyricsViewerModal
