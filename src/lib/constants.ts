@@ -35,6 +35,7 @@ export const STORAGE_KEYS = {
   partitionsViewMode: 'les_ziiics_partitions_view_v1',
   agendaViewMode: 'les_ziiics_agenda_view_v1',
   outilsPrefs: 'les_ziiics_outils_v1',
+  adminUnlocked: 'les_ziiics_admin_unlocked_v1',
 } as const;
 
 export const PARTITIONS_CACHE_NAME = 'les-ziiics-partitions-v1';
@@ -477,18 +478,21 @@ function extractTimePairs(raw?: string): Array<{ h: number; m: number }> {
   return times;
 }
 
-export function buildGoogleCalendarUrl(contrat: {
-  numero?: string;
-  titre?: string;
-  date?: string;
-  heureRdv?: string;
-  plageHoraire?: string;
-  lieu?: string;
-  tenue?: string;
-  tarif?: string;
-  statut: ContratStatut;
-  notes?: string;
-}): string {
+export function buildGoogleCalendarUrl(
+  contrat: {
+    numero?: string;
+    titre?: string;
+    date?: string;
+    heureRdv?: string;
+    plageHoraire?: string;
+    lieu?: string;
+    tenue?: string;
+    tarif?: string;
+    statut: ContratStatut;
+    notes?: string;
+  },
+  includeTarif = true
+): string {
   const params = new URLSearchParams();
   params.set('action', 'TEMPLATE');
 
@@ -539,8 +543,10 @@ export function buildGoogleCalendarUrl(contrat: {
 
   const detailsLines: string[] = [];
   if (contrat.numero?.trim()) detailsLines.push(`Contrat #${contrat.numero.trim()} (${contrat.statut})`);
-  const effTarif = getEffectiveTarif(contrat.tarif, contrat.statut);
-  if (effTarif) detailsLines.push(`Tarif : ${formatTarif(effTarif)}`);
+  if (includeTarif) {
+    const effTarif = getEffectiveTarif(contrat.tarif, contrat.statut);
+    if (effTarif) detailsLines.push(`Tarif : ${formatTarif(effTarif)}`);
+  }
   if (contrat.heureRdv?.trim()) detailsLines.push(`Heure de RDV : ${contrat.heureRdv.trim()}`);
   if (contrat.plageHoraire?.trim()) detailsLines.push(`Plage horaire : ${contrat.plageHoraire.trim()}`);
   if (contrat.tenue?.trim()) detailsLines.push(`Tenue : ${contrat.tenue.trim()}`);

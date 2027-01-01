@@ -60,6 +60,7 @@ interface AgendaViewProps {
   ) => void;
   onDeleteLocalContrat: (contratId: string) => void;
   onSelectForSetlist: (contratId: string) => void;
+  isAdmin: boolean;
 }
 
 const VOTE_LABELS: Record<VoteStatus, string> = {
@@ -172,6 +173,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   onUpdateContrat,
   onDeleteLocalContrat,
   onSelectForSetlist,
+  isAdmin,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [statutFilter, setStatutFilter] = useState<StatutFilter>('Confirmé');
@@ -183,6 +185,14 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   useEffect(() => {
     setViewMode(defaultViewMode);
   }, [defaultViewMode]);
+
+  useEffect(() => {
+    if (!isAdmin && modalMode) {
+      setModalMode(null);
+      setEditingContratId(null);
+      setFormError('');
+    }
+  }, [isAdmin, modalMode]);
 
   const changeViewMode = (mode: ViewMode) => {
     setViewMode(mode);
@@ -269,6 +279,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   }, [activeContrat, modalMode]);
 
   const openCreateModal = () => {
+    if (!isAdmin) return;
     setModalMode('create');
     setEditingContratId(null);
     setNumero('');
@@ -285,6 +296,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   };
 
   const openEditModal = (contrat: Contrat) => {
+    if (!isAdmin) return;
     setModalMode('edit');
     setEditingContratId(contrat.id);
     setNumero(contrat.numero);
@@ -308,6 +320,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
 
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     if (!numero.trim() || !lieu.trim()) {
       setFormError('Le numéro de contrat et le lieu sont requis.');
       return;
@@ -368,15 +381,17 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
           <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-none truncate">
             Agenda &amp; Sondages
           </h1>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            aria-label="Ajouter un contrat"
-            className="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] hover:text-neutral-950 dark:hover:text-[#facc15] active:scale-[0.98] transition whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
-            <span>Contrat</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              aria-label="Ajouter un contrat"
+              className="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] hover:text-neutral-950 dark:hover:text-[#facc15] active:scale-[0.98] transition whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
+              <span>Contrat</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center justify-between gap-3">
@@ -500,17 +515,21 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
               <p className="mt-2.5 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
                 La feuille <strong>contrats</strong> de votre API Google Apps Script est actuellement vide. Dès que vous y ajoutez une date, elle apparaîtra ici automatiquement.
               </p>
-              <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-500">
-                Vous pouvez aussi créer un brouillon local pour tester le tarif, les statuts, le vote et la décision du groupe dès maintenant.
-              </p>
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="mt-5 w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] transition"
-              >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>Créer un contrat local</span>
-              </button>
+              {isAdmin && (
+                <>
+                  <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-500">
+                    Vous pouvez aussi créer un brouillon local pour tester le tarif, les statuts, le vote et la décision du groupe dès maintenant.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={openCreateModal}
+                    className="mt-5 w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] transition"
+                  >
+                    <Plus className="w-4 h-4 stroke-[2.5]" />
+                    <span>Créer un contrat local</span>
+                  </button>
+                </>
+              )}
             </div>
           ) : filteredContrats.length === 0 ? (
             <div className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 text-center">
@@ -620,8 +639,8 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 const cq = computeQuorum(membres, c.votes);
                 const userVote = activeMember ? c.votes[activeMember.ID] : undefined;
                 const stCfg = getContratStatutConfig(c.statut);
-                const cardTarif = getEffectiveTarif(c.tarif, c.statut);
-                const gcalUrl = buildGoogleCalendarUrl(c);
+                const cardTarif = isAdmin ? getEffectiveTarif(c.tarif, c.statut) : '';
+                const gcalUrl = buildGoogleCalendarUrl(c, isAdmin);
                 return (
                   <div
                     key={c.id}
@@ -804,33 +823,35 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(activeContrat)}
-                    className="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-bold text-neutral-900 dark:text-white hover:border-[#eab308] inline-flex items-center gap-1.5 transition whitespace-nowrap"
-                  >
-                    <Pencil className="w-4 h-4" />
-                    <span className="hidden sm:inline">Modifier</span>
-                  </button>
-                  {activeContrat.source === 'local' && (
+                {isAdmin && (
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => {
-                        onDeleteLocalContrat(activeContrat.id);
-                        setSelectedId(null);
-                      }}
-                      aria-label="Supprimer ce contrat local"
-                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition shrink-0"
+                      onClick={() => openEditModal(activeContrat)}
+                      className="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-bold text-neutral-900 dark:text-white hover:border-[#eab308] inline-flex items-center gap-1.5 transition whitespace-nowrap"
                     >
-                      <Trash2 className="w-5 h-5" />
+                      <Pencil className="w-4 h-4" />
+                      <span className="hidden sm:inline">Modifier</span>
                     </button>
-                  )}
-                </div>
+                    {activeContrat.source === 'local' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteLocalContrat(activeContrat.id);
+                          setSelectedId(null);
+                        }}
+                        aria-label="Supprimer ce contrat local"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition shrink-0"
+                      >
+                        <Trash2 className="w-5 h-5" />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* Quick Group Decision Box when status is Proposition and quorum is sufficient */}
-              {activeContrat.statut === 'Proposition' && quorum.isSufficient && (
+              {/* Quick Group Decision Box when status is Proposition and quorum is sufficient (Admin only) */}
+              {isAdmin && activeContrat.statut === 'Proposition' && quorum.isSufficient && (
                 <div className="rounded-xl border border-emerald-300 dark:border-emerald-700/80 bg-emerald-50 dark:bg-emerald-950/40 p-4 space-y-3">
                   <div className="flex items-start gap-3">
                     <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
@@ -891,15 +912,17 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-start gap-3">
-                  <Euro className="w-4 h-4 text-[#ca8a04] dark:text-[#facc15] mt-0.5 shrink-0" />
-                  <div>
-                    <div className="text-xs text-neutral-500 dark:text-neutral-400">Tarif</div>
-                    <div className="mt-0.5 text-sm font-bold text-neutral-950 dark:text-white font-mono-num">
-                      {formatTarif(getEffectiveTarif(activeContrat.tarif, activeContrat.statut))}
+                {isAdmin && (
+                  <div className="flex items-start gap-3">
+                    <Euro className="w-4 h-4 text-[#ca8a04] dark:text-[#facc15] mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-xs text-neutral-500 dark:text-neutral-400">Tarif</div>
+                      <div className="mt-0.5 text-sm font-bold text-neutral-950 dark:text-white font-mono-num">
+                        {formatTarif(getEffectiveTarif(activeContrat.tarif, activeContrat.statut))}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 <div className="flex items-start gap-3">
                   <Shirt className="w-4 h-4 text-[#ca8a04] dark:text-[#facc15] mt-0.5 shrink-0" />

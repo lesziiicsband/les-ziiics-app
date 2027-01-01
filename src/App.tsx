@@ -59,6 +59,7 @@ import { SetlistsView } from './components/SetlistsView';
 import { OutilsView } from './components/OutilsView';
 import { ProfilView } from './components/ProfilView';
 import { useStageTimer } from './lib/useStageTimer';
+import { loadAdminUnlocked, saveAdminUnlocked, verifyAdminPin } from './lib/adminMode';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { NotificationsBell } from './components/NotificationsBell';
 import type {
@@ -87,6 +88,7 @@ function setlistStructureKey(sets: SetPart[]): string {
 export default function App() {
   const isOnline = useOnlineStatus();
   const stageTimer = useStageTimer();
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => loadAdminUnlocked());
 
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadPreferences());
   const [activeTab, setActiveTab] = useState<TabId>(() => {
@@ -343,11 +345,29 @@ export default function App() {
     [showToast]
   );
 
+  const handleUnlockAdmin = useCallback(
+    (pin: string): boolean => {
+      if (!verifyAdminPin(pin)) return false;
+      saveAdminUnlocked(true);
+      setIsAdmin(true);
+      showToast('Mode Administrateur déverrouillé', 'success');
+      return true;
+    },
+    [showToast]
+  );
+
+  const handleLockAdmin = useCallback(() => {
+    saveAdminUnlocked(false);
+    setIsAdmin(false);
+    showToast('Mode Administrateur verrouillé');
+  }, [showToast]);
+
   const handleClearPendingQueue = useCallback(() => {
+    if (!isAdmin) return;
     savePendingSync([]);
     setPendingSync([]);
     showToast('File d’attente vidée');
-  }, [showToast]);
+  }, [isAdmin, showToast]);
 
   // Sync live data from Google Apps Script API
   const refreshData = useCallback(
@@ -726,6 +746,7 @@ export default function App() {
 
   const handleCreateContrat = useCallback(
     async (draft: Omit<Contrat, 'id' | 'votes' | 'source'>) => {
+      if (!isAdmin) return;
       const newContrat: Contrat = {
         ...draft,
         id: `local-${Date.now()}`,
@@ -775,7 +796,7 @@ export default function App() {
         );
       }
     },
-    [pushNotification, showToast]
+    [isAdmin, pushNotification, showToast]
   );
 
   const handleUpdateContrat = useCallback(
@@ -784,6 +805,7 @@ export default function App() {
       updates: Partial<Omit<Contrat, 'id' | 'votes' | 'source'>>,
       toastMessage?: string
     ) => {
+      if (!isAdmin) return;
       const existing = allContrats.find((c) => c.id === contratId);
       if (!existing) return;
 
@@ -860,11 +882,12 @@ export default function App() {
         );
       }
     },
-    [allContrats, pushNotification, showToast]
+    [allContrats, isAdmin, pushNotification, showToast]
   );
 
   const handleDeleteLocalContrat = useCallback(
     (contratId: string) => {
+      if (!isAdmin) return;
       setLocalContrats((prev) => {
         const next = prev.filter((c) => c.id !== contratId);
         saveLocalContrats(next);
@@ -872,7 +895,7 @@ export default function App() {
       });
       showToast('Contrat local supprimé');
     },
-    [showToast]
+    [isAdmin, showToast]
   );
 
   const handleSaveMorceau = useCallback(
@@ -1124,6 +1147,7 @@ export default function App() {
 
   const handleValidateSetlist = useCallback(
     (contratId: string, sets: SetPart[]) => {
+      if (!isAdmin) return;
       const hasContent = sets.some((s) => s.items.length > 0);
       if (!hasContent) return;
 
@@ -1170,7 +1194,7 @@ export default function App() {
         }
       });
     },
-    [buildSetlistApiPayload, pushNotification, showToast]
+    [buildSetlistApiPayload, isAdmin, pushNotification, showToast]
   );
 
   const refreshCachedUrls = useCallback(async () => {
@@ -1397,6 +1421,7 @@ export default function App() {
                 setSelectedSetlistContratId(contratId);
                 setActiveTab('setlists');
               }}
+              isAdmin={isAdmin}
             />
           )}
 
@@ -1434,6 +1459,7 @@ export default function App() {
               onCacheToggle={handleCacheToggle}
               onPdfCached={refreshCachedUrls}
               stageTimer={stageTimer}
+              isAdmin={isAdmin}
             />
           )}
 
@@ -1473,6 +1499,9 @@ export default function App() {
               onClearPdfCache={handleClearPdfCache}
               onRefresh={() => refreshData(false)}
               isSyncing={isSyncing}
+              isAdmin={isAdmin}
+              onUnlockAdmin={handleUnlockAdmin}
+              onLockAdmin={handleLockAdmin}
             />
           )}
         </main>

@@ -3,11 +3,13 @@ import {
   Bell,
   BellOff,
   CloudDownload,
+  Lock,
   Monitor,
   Moon,
   RefreshCw,
   Sun,
   Trash2,
+  Unlock,
 } from 'lucide-react';
 import {
   ALL_PUPITRES,
@@ -53,6 +55,9 @@ interface ProfilViewProps {
   onClearPdfCache: () => void;
   onRefresh: () => void;
   isSyncing: boolean;
+  isAdmin: boolean;
+  onUnlockAdmin: (pin: string) => boolean;
+  onLockAdmin: () => void;
 }
 
 const VOTE_STATUS_FR: Record<string, string> = {
@@ -180,20 +185,36 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
   onClearPdfCache,
   onRefresh,
   isSyncing,
+  isAdmin,
+  onUnlockAdmin,
+  onLockAdmin,
 }) => {
   const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(() =>
     getNotificationPermissionState()
   );
   const [notifBusy, setNotifBusy] = useState(false);
   const [confirmClearQueue, setConfirmClearQueue] = useState(false);
+  const [adminPinInput, setAdminPinInput] = useState('');
+  const [adminPinError, setAdminPinError] = useState('');
 
   const pendingCount = pendingActions.length;
 
   useEffect(() => {
-    if (pendingCount === 0 && confirmClearQueue) {
+    if ((pendingCount === 0 || !isAdmin) && confirmClearQueue) {
       setConfirmClearQueue(false);
     }
-  }, [pendingCount, confirmClearQueue]);
+  }, [pendingCount, isAdmin, confirmClearQueue]);
+
+  const handleAdminSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = onUnlockAdmin(adminPinInput);
+    if (ok) {
+      setAdminPinInput('');
+      setAdminPinError('');
+    } else {
+      setAdminPinError('Code administrateur incorrect');
+    }
+  };
 
   // Refresh permission state whenever the tab becomes visible again (e.g. after changing phone settings)
   useEffect(() => {
@@ -777,7 +798,7 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                       );
                     })}
                   </ul>
-                  {confirmClearQueue ? (
+                  {isAdmin && confirmClearQueue ? (
                     <div className="rounded-xl border border-rose-300/70 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/30 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 font-sans">
                       <span className="text-[11px] font-semibold text-rose-900 dark:text-rose-200">
                         Supprimer {pendingCount} action{pendingCount > 1 ? 's' : ''} en attente ?
@@ -813,15 +834,17 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                         <RefreshCw className={`w-3.5 h-3.5 ${isFlushingQueue ? 'animate-spin' : ''}`} />
                         <span>{isFlushingQueue ? 'Envoi…' : 'Réessayer l’envoi'}</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearQueue(true)}
-                        disabled={isFlushingQueue}
-                        className="min-h-[40px] px-3 rounded-xl border border-rose-300 dark:border-rose-800/80 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition whitespace-nowrap"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Vider la file</span>
-                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearQueue(true)}
+                          disabled={isFlushingQueue}
+                          className="min-h-[40px] px-3 rounded-xl border border-rose-300 dark:border-rose-800/80 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Vider la file</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -947,6 +970,89 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                 </div>
               ))}
             </div>
+          </section>
+
+          {/* Administrator Mode (Unlock / Lock only — PIN cannot be created or modified here) */}
+          <section className="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    isAdmin
+                      ? 'bg-[#facc15] text-[#0a0a0b]'
+                      : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  {isAdmin ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display text-xl font-bold text-neutral-950 dark:text-white leading-tight truncate">
+                    Mode Administrateur
+                  </h2>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    Contrats, tarifs, validation et maintenance
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 ${
+                  isAdmin
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-neutral-100 dark:bg-neutral-800 border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300'
+                }`}
+              >
+                {isAdmin ? 'Déverrouillé' : 'Verrouillé'}
+              </span>
+            </div>
+
+            {isAdmin ? (
+              <div className="space-y-3">
+                <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+                  Toutes les actions d’administration sont actuellement actives sur cet appareil.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLockAdmin();
+                    setAdminPinError('');
+                    setAdminPinInput('');
+                  }}
+                  className="w-full min-h-[46px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-bold text-neutral-900 dark:text-white hover:border-[#eab308] inline-flex items-center justify-center gap-2 transition"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>Verrouiller</span>
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleAdminSubmit} className="space-y-2.5">
+                <div className="flex items-stretch gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={adminPinInput}
+                    onChange={(e) => {
+                      setAdminPinInput(e.target.value);
+                      if (adminPinError) setAdminPinError('');
+                    }}
+                    placeholder="Code PIN"
+                    aria-label="Code PIN administrateur"
+                    className="flex-1 min-w-0 min-h-[46px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm text-neutral-950 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:border-[#eab308]"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[46px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap shrink-0"
+                  >
+                    Déverrouiller
+                  </button>
+                </div>
+                {adminPinError && (
+                  <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                    {adminPinError}
+                  </p>
+                )}
+              </form>
+            )}
           </section>
         </div>
       </div>

@@ -47,6 +47,7 @@ interface SetlistsViewProps {
   onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
   onPdfCached?: () => Promise<void> | void;
   stageTimer: StageTimerController;
+  isAdmin: boolean;
 }
 
 const FREE_SESSION_ID = '__session_libre__';
@@ -72,6 +73,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   onCacheToggle,
   onPdfCached,
   stageTimer,
+  isAdmin,
 }) => {
   const confirmedContrats = useMemo(
     () => contrats.filter((c) => c.statut === 'Confirmé'),
@@ -137,7 +139,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
 
   useEffect(() => {
     setConfirmClearPart(false);
-  }, [effectiveContratId, activeSetIdx]);
+  }, [effectiveContratId, activeSetIdx, isAdmin]);
 
   useEffect(() => {
     return () => {
@@ -262,6 +264,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   };
 
   const clearActivePart = () => {
+    if (!isAdmin) return;
     const next = currentSets.map((s, idx) =>
       idx === safeSetIdx ? { ...s, items: [] } : s
     );
@@ -821,31 +824,33 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           </h1>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              disabled={totalItems === 0}
-              onClick={() => onValidateSetlist(effectiveContratId, currentSets)}
-              aria-label={
-                isValidated
-                  ? 'Setlist validée — cliquer pour renvoyer la notification'
-                  : 'Valider la setlist et notifier les musiciens'
-              }
-              title={
-                totalItems === 0
-                  ? 'Ajoutez au moins un morceau pour valider'
-                  : isValidated
-                  ? 'Setlist prête — cliquer pour renvoyer la notification'
-                  : 'Valider la setlist et notifier les musiciens'
-              }
-              className={`inline-flex items-center gap-1 min-h-[32px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold active:scale-[0.98] transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
-                isValidated
-                  ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
-                  : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-neutral-800 dark:text-neutral-200 hover:border-neutral-400 dark:hover:border-neutral-500'
-              }`}
-            >
-              <Check className="w-3.5 h-3.5 stroke-[2.25] shrink-0" />
-              <span>{isValidated ? 'Validé' : 'Valider'}</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                disabled={totalItems === 0}
+                onClick={() => onValidateSetlist(effectiveContratId, currentSets)}
+                aria-label={
+                  isValidated
+                    ? 'Setlist validée — cliquer pour renvoyer la notification'
+                    : 'Valider la setlist et notifier les musiciens'
+                }
+                title={
+                  totalItems === 0
+                    ? 'Ajoutez au moins un morceau pour valider'
+                    : isValidated
+                    ? 'Setlist prête — cliquer pour renvoyer la notification'
+                    : 'Valider la setlist et notifier les musiciens'
+                }
+                className={`inline-flex items-center gap-1 min-h-[32px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold active:scale-[0.98] transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                  isValidated
+                    ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+                    : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-neutral-800 dark:text-neutral-200 hover:border-neutral-400 dark:hover:border-neutral-500'
+                }`}
+              >
+                <Check className="w-3.5 h-3.5 stroke-[2.25] shrink-0" />
+                <span>{isValidated ? 'Validé' : 'Valider'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -987,7 +992,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                   {activeSet.items.length} morceau{activeSet.items.length > 1 ? 'x' : ''} · {playedCount} joué{playedCount > 1 ? 's' : ''}
                 </span>
               </div>
-              {activeSet.items.length > 0 && (
+              {isAdmin && activeSet.items.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setConfirmClearPart((v) => !v)}
@@ -999,7 +1004,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                 </button>
               )}
             </div>
-            {confirmClearPart && activeSet.items.length > 0 && (
+            {isAdmin && confirmClearPart && activeSet.items.length > 0 && (
               <div className="rounded-xl border border-rose-300/80 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-rose-900 dark:text-rose-200">
                   Vider les {activeSet.items.length} morceau{activeSet.items.length > 1 ? 'x' : ''} de {activeSet.name} ?

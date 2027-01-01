@@ -101,6 +101,26 @@
           partitionsViewMode: 'les_ziiics_partitions_view_v1',
           agendaViewMode: 'les_ziiics_agenda_view_v1',
           outilsPrefs: 'les_ziiics_outils_v1',
+          adminUnlocked: 'les_ziiics_admin_unlocked_v1',
+        };
+        const getConfiguredAdminPin = () => String(window.__LES_ZIIICS_ADMIN_PIN__ || '').trim();
+        const verifyAdminPin = (input) => {
+          const expected = getConfiguredAdminPin();
+          const candidate = String(input || '').trim();
+          if (!expected || !candidate || candidate.length !== expected.length) return false;
+          let diff = 0;
+          for (let i = 0; i < expected.length; i++) diff |= candidate.charCodeAt(i) ^ expected.charCodeAt(i);
+          return diff === 0;
+        };
+        const loadAdminUnlocked = () => {
+          if (!getConfiguredAdminPin()) return false;
+          try { return localStorage.getItem(STORAGE_KEYS.adminUnlocked) === 'true'; } catch { return false; }
+        };
+        const saveAdminUnlocked = (unlocked) => {
+          try {
+            if (unlocked && getConfiguredAdminPin()) localStorage.setItem(STORAGE_KEYS.adminUnlocked, 'true');
+            else localStorage.removeItem(STORAGE_KEYS.adminUnlocked);
+          } catch {}
         };
 
         const PARTITIONS_CACHE_NAME = 'les-ziiics-partitions-v1';
@@ -405,7 +425,7 @@
           }
           return out;
         };
-        const buildGoogleCalendarUrl = (c) => {
+        const buildGoogleCalendarUrl = (c, includeTarif = true) => {
           const params = new URLSearchParams();
           params.set('action', 'TEMPLATE');
           const eventName = String(c.titre || '').trim() || `Prestation ${c.numero || ''}`.trim();
@@ -435,8 +455,10 @@
           if (c.lieu && String(c.lieu).trim()) params.set('location', String(c.lieu).trim());
           const lines = [];
           if (c.numero) lines.push(`Contrat #${String(c.numero).trim()} (${c.statut})`);
-          const effTarif = getEffectiveTarif(c.tarif, c.statut);
-          if (effTarif) lines.push(`Tarif : ${formatTarif(effTarif)}`);
+          if (includeTarif) {
+            const effTarif = getEffectiveTarif(c.tarif, c.statut);
+            if (effTarif) lines.push(`Tarif : ${formatTarif(effTarif)}`);
+          }
           if (c.heureRdv) lines.push(`Heure de RDV : ${String(c.heureRdv).trim()}`);
           if (c.plageHoraire) lines.push(`Plage horaire : ${String(c.plageHoraire).trim()}`);
           if (c.tenue) lines.push(`Tenue : ${String(c.tenue).trim()}`);
@@ -1223,6 +1245,8 @@
           isFlushingQueue: false,
           confirmClearQueue: false,
           confirmClearPart: false,
+          isAdmin: loadAdminUnlocked(),
+          adminPinError: '',
           isPreloading: false,
           preloadProgress: null,
           syncError: '',
@@ -2184,6 +2208,7 @@
         }
 
         async function doCreateContrat(draft) {
+          if (!state.isAdmin) return;
           const c = { ...draft, id: `local-${Date.now()}`, votes: {}, source: 'local' };
           state.localContrats = [c, ...state.localContrats];
           writeJson(STORAGE_KEYS.localContrats, state.localContrats);
@@ -2208,6 +2233,7 @@
         }
 
         async function doUpdateContrat(contratId, updates, customLabel) {
+          if (!state.isAdmin) return;
           const existing = getContrats().find((x) => x.id === contratId);
           if (!existing) return;
           const updated = {
@@ -2350,6 +2376,7 @@
         }
 
         function validateSetlist(contratId) {
+          if (!state.isAdmin) return;
           const cur = (state.setlists[contratId] && state.setlists[contratId].sets) || [];
           const hasContent = cur.some((s) => Array.isArray(s.items) && s.items.length > 0);
           if (!hasContent) return;
@@ -2430,7 +2457,7 @@
             listHtml = `<div class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6">
               <h2 class="font-display text-xl font-bold">Aucun contrat synchronisé</h2>
               <p class="mt-2 text-sm text-neutral-600 dark:text-neutral-400">La feuille <strong>contrats</strong> de votre Google Sheet est actuellement vide. Créez un contrat ici pour l’envoyer immédiatement vers votre Google Sheet.</p>
-              <button data-action="open-create-contrat" class="mt-4 w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">+ Créer un contrat</button>
+              ${state.isAdmin ? `<button data-action="open-create-contrat" class="mt-4 w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">+ Créer un contrat</button>` : ''}
             </div>`;
           } else if (filtered.length === 0) {
             listHtml = `<div class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 text-center">
@@ -2497,8 +2524,8 @@
                 const st = getStatutCfg(c.statut);
                 const uv = activeMember ? c.votes[activeMember.ID] : undefined;
                 const uvTxt = uv === 'present' ? 'Présent' : uv === 'absent' ? 'Absent' : uv === 'incertain' ? 'Incertain' : 'Non voté';
-                const cardTarif = getEffectiveTarif(c.tarif, c.statut);
-                const gcalUrl = buildGoogleCalendarUrl(c);
+                const cardTarif = state.isAdmin ? getEffectiveTarif(c.tarif, c.statut) : '';
+                const gcalUrl = buildGoogleCalendarUrl(c, state.isAdmin);
                 return `<div role="button" tabindex="0" aria-expanded="${isSel ? 'true' : 'false'}" data-action="select-contrat" data-id="${esc(c.id)}" class="w-full text-left rounded-2xl p-4 border transition cursor-pointer ${
                   isSel
                     ? 'bg-[#0a0a0b] text-white border-[#facc15] dark:bg-[#1b1b1f]'
@@ -2533,7 +2560,7 @@
           if (active) {
             const st = getStatutCfg(active.statut);
             const decisionBox =
-              active.statut === 'Proposition' && quorum.isSufficient
+              state.isAdmin && active.statut === 'Proposition' && quorum.isSufficient
                 ? `<div class="rounded-xl border border-emerald-300 dark:border-emerald-700/80 bg-emerald-50 dark:bg-emerald-950/40 p-4 space-y-3">
                     <div>
                       <h3 class="font-display text-xl font-bold text-emerald-950 dark:text-emerald-100">Décision du groupe</h3>
@@ -2576,16 +2603,16 @@
                   <h2 class="mt-1 font-display text-3xl font-extrabold leading-tight">${esc(active.titre)}</h2>
                   <p class="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">${esc(st.desc)}</p>
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
+                ${state.isAdmin ? `<div class="flex items-center gap-1.5 shrink-0">
                   <button data-action="open-edit-contrat" data-id="${esc(active.id)}" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-bold">Modifier</button>
                   ${active.source === 'local' ? `<button data-action="delete-contrat" data-id="${esc(active.id)}" class="min-h-[44px] min-w-[44px] rounded-xl text-neutral-500 hover:text-red-500" title="Supprimer">✕</button>` : ''}
-                </div>
+                </div>` : ''}
               </div>
               ${decisionBox}
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 py-4 border-y border-neutral-200 dark:border-neutral-800 text-sm">
                 <div><div class="text-xs text-neutral-500">Heure de RDV</div><div class="font-mono-num font-semibold">${esc(active.heureRdv || 'À confirmer')}</div></div>
                 <div><div class="text-xs text-neutral-500">Plage horaire signée</div><div class="font-mono-num font-semibold">${esc(active.plageHoraire || 'À confirmer')}</div></div>
-                <div><div class="text-xs text-neutral-500">Tarif</div><div class="font-mono-num font-bold">${esc(formatTarif(getEffectiveTarif(active.tarif, active.statut)))}</div></div>
+                ${state.isAdmin ? `<div><div class="text-xs text-neutral-500">Tarif</div><div class="font-mono-num font-bold">${esc(formatTarif(getEffectiveTarif(active.tarif, active.statut)))}</div></div>` : ''}
                 <div><div class="text-xs text-neutral-500">Tenue</div><div class="font-semibold">${esc(active.tenue || 'Jaune & Noir')}</div></div>
                 <div class="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
                   <div><div class="text-xs text-neutral-500">Lieu</div><div class="font-semibold">${esc(active.lieu || 'À confirmer')}</div></div>
@@ -2681,7 +2708,7 @@
             <div class="space-y-1.5">
               <div class="flex items-center justify-between gap-3">
                 <h1 class="font-display text-3xl sm:text-4xl font-extrabold leading-none truncate">Agenda &amp; Sondages</h1>
-                <button type="button" data-action="open-create-contrat" aria-label="Ajouter un contrat" class="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] whitespace-nowrap shrink-0">+ Contrat</button>
+                ${state.isAdmin ? `<button type="button" data-action="open-create-contrat" aria-label="Ajouter un contrat" class="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] whitespace-nowrap shrink-0">+ Contrat</button>` : ''}
               </div>
               <div class="flex items-center justify-between gap-3">
                 <p class="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 truncate">${contrats.length} contrat(s) · Quorum sur 10 par pupitre</p>
@@ -2893,7 +2920,7 @@
               <div class="flex items-center justify-between gap-2">
                 <h1 class="font-display text-2xl sm:text-4xl font-extrabold leading-none truncate min-w-0">Setlists &amp; Live</h1>
                 <div class="flex items-center gap-1.5 shrink-0">
-                  <button type="button" data-action="validate-setlist" data-cid="${esc(effCid)}" ${totalItems === 0 ? 'disabled' : ''} aria-label="${isValidated ? 'Setlist validée — renvoyer la notification' : 'Valider la setlist'}" title="${totalItems === 0 ? 'Ajoutez au moins un morceau pour valider' : isValidated ? 'Setlist prête — cliquer pour renvoyer la notification' : 'Valider la setlist et notifier les musiciens'}" class="inline-flex items-center gap-1 min-h-[32px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${isValidated ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100' : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-neutral-800 dark:text-neutral-200 hover:border-neutral-400'}"><span>${isValidated ? '✓ Validé' : '✓ Valider'}</span></button>
+                  ${state.isAdmin ? `<button type="button" data-action="validate-setlist" data-cid="${esc(effCid)}" ${totalItems === 0 ? 'disabled' : ''} aria-label="${isValidated ? 'Setlist validée — renvoyer la notification' : 'Valider la setlist'}" title="${totalItems === 0 ? 'Ajoutez au moins un morceau pour valider' : isValidated ? 'Setlist prête — cliquer pour renvoyer la notification' : 'Valider la setlist et notifier les musiciens'}" class="inline-flex items-center gap-1 min-h-[32px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${isValidated ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100' : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-neutral-800 dark:text-neutral-200 hover:border-neutral-400'}"><span>${isValidated ? '✓ Validé' : '✓ Valider'}</span></button>` : ''}
                   <button type="button" data-action="toggle-stage" aria-label="Ouvrir le mode scène" title="Mode scène" class="inline-flex items-center gap-1 min-h-[32px] px-2.5 sm:px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] whitespace-nowrap"><span class="sm:hidden">▶ Scène</span><span class="hidden sm:inline">▶ Mode scène</span></button>
                 </div>
               </div>
@@ -2922,10 +2949,10 @@
                   <h2 class="font-display text-2xl font-bold">${esc(activeSet.name)}</h2>
                   <div class="flex items-center gap-1.5">
                     <span class="font-mono-num text-xs text-neutral-500">${activeSet.items.length} morceau(x)</span>
-                    ${activeSet.items.length > 0 ? `<button type="button" data-action="toggle-clear-part" aria-label="Vider ${esc(activeSet.name)}" title="Vider ${esc(activeSet.name)}" class="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"><svg class="w-4 h-4 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>` : ''}
+                    ${state.isAdmin && activeSet.items.length > 0 ? `<button type="button" data-action="toggle-clear-part" aria-label="Vider ${esc(activeSet.name)}" title="Vider ${esc(activeSet.name)}" class="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"><svg class="w-4 h-4 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>` : ''}
                   </div>
                 </div>
-                ${state.confirmClearPart && activeSet.items.length > 0 ? `<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/40 px-3 py-2">
+                ${state.isAdmin && state.confirmClearPart && activeSet.items.length > 0 ? `<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/40 px-3 py-2">
                   <span class="text-xs font-semibold text-rose-900 dark:text-rose-200">Vider tous les morceaux de ${esc(activeSet.name)} ?</span>
                   <div class="flex items-center gap-1.5">
                     <button type="button" data-action="cancel-clear-part" class="min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-700 dark:text-neutral-200">Annuler</button>
@@ -3196,7 +3223,7 @@
                           </li>`;
                         }).join('')}
                       </ul>
-                      ${state.confirmClearQueue
+                      ${state.isAdmin && state.confirmClearQueue
                         ? `<div class="rounded-xl border border-rose-300/70 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/30 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 font-sans">
                             <span class="text-[11px] font-semibold text-rose-900 dark:text-rose-200">Supprimer ${state.pendingSync.length} action${state.pendingSync.length > 1 ? 's' : ''} en attente ?</span>
                             <div class="flex items-center gap-1.5 shrink-0">
@@ -3206,7 +3233,7 @@
                           </div>`
                         : `<div class="flex gap-2 font-sans">
                             <button type="button" data-action="retry-pending" ${state.isFlushingQueue ? 'disabled' : ''} class="flex-1 min-h-[40px] px-3 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold disabled:opacity-60">${state.isFlushingQueue ? 'Envoi…' : 'Réessayer l’envoi'}</button>
-                            <button type="button" data-action="clear-pending" ${state.isFlushingQueue ? 'disabled' : ''} class="min-h-[40px] px-3 rounded-xl border border-rose-300 dark:border-rose-800/80 text-xs font-semibold text-rose-700 dark:text-rose-300 disabled:opacity-60 whitespace-nowrap">Vider la file</button>
+                            ${state.isAdmin ? `<button type="button" data-action="clear-pending" ${state.isFlushingQueue ? 'disabled' : ''} class="min-h-[40px] px-3 rounded-xl border border-rose-300 dark:border-rose-800/80 text-xs font-semibold text-rose-700 dark:text-rose-300 disabled:opacity-60 whitespace-nowrap">Vider la file</button>` : ''}
                           </div>`}
                     </div>` : ''}
                   </div>
@@ -3224,6 +3251,27 @@
                   <div class="mt-3 divide-y divide-neutral-200 dark:divide-neutral-800">
                     ${grouped.map((g) => `<div class="py-2.5"><div class="flex justify-between text-sm font-bold"><span>${esc(g.label)}</span><span class="font-mono-num text-xs text-[#ca8a04] dark:text-[#facc15]">${g.members.length}/${g.target}</span></div><ul class="mt-1 space-y-0.5 text-sm text-neutral-600 dark:text-neutral-300">${g.members.map((x) => `<li>${esc(displayFirstName(x.Nom))}</li>`).join('')}</ul></div>`).join('')}
                   </div>
+                </section>
+                <section class="rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
+                  <div class="flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <h2 class="font-display text-xl font-bold leading-tight truncate">Mode Administrateur</h2>
+                      <p class="text-xs text-neutral-500 dark:text-neutral-400">Contrats, tarifs, validation et maintenance</p>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 ${state.isAdmin ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200' : 'bg-neutral-100 dark:bg-neutral-800 border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300'}">${state.isAdmin ? 'Déverrouillé' : 'Verrouillé'}</span>
+                  </div>
+                  ${state.isAdmin
+                    ? `<div class="space-y-3">
+                        <p class="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">Toutes les actions d’administration sont actuellement actives sur cet appareil.</p>
+                        <button type="button" data-action="admin-lock" class="w-full min-h-[46px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-bold hover:border-[#eab308]">Verrouiller</button>
+                      </div>`
+                    : `<form id="admin-unlock-form" class="space-y-2.5">
+                        <div class="flex items-stretch gap-2">
+                          <input id="admin-pin-input" name="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Code PIN" aria-label="Code PIN administrateur" class="flex-1 min-w-0 min-h-[46px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm focus:outline-none focus:border-[#eab308]" />
+                          <button type="submit" class="min-h-[46px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold whitespace-nowrap shrink-0">Déverrouiller</button>
+                        </div>
+                        ${state.adminPinError ? `<p class="text-xs font-semibold text-rose-600 dark:text-rose-400">${esc(state.adminPinError)}</p>` : ''}
+                      </form>`}
                 </section>
               </div>
             </div>
@@ -4430,12 +4478,14 @@
             window.scrollTo({ top: state.agendaScrollY || 0, behavior: 'auto' });
           } else if (act === 'toggle-roster') { state.showRosterVotes = !state.showRosterVotes; render(); }
           else if (act === 'vote') doVote(btn.dataset.contrat, btn.dataset.member, btn.dataset.status);
-          else if (act === 'quick-decision') doUpdateContrat(btn.dataset.id, { statut: btn.dataset.statut }, btn.dataset.statut);
-          else if (act === 'open-create-contrat') { state.contratModal = { mode: 'create' }; renderModals(); }
+          else if (act === 'quick-decision') { if (!state.isAdmin) return; doUpdateContrat(btn.dataset.id, { statut: btn.dataset.statut }, btn.dataset.statut); }
+          else if (act === 'open-create-contrat') { if (!state.isAdmin) return; state.contratModal = { mode: 'create' }; renderModals(); }
           else if (act === 'open-edit-contrat') {
+            if (!state.isAdmin) return;
             const c = getContrats().find((x) => x.id === btn.dataset.id);
             if (c) { state.contratModal = { mode: 'edit', contrat: c }; renderModals(); }
           } else if (act === 'delete-contrat') {
+            if (!state.isAdmin) return;
             state.localContrats = state.localContrats.filter((x) => x.id !== btn.dataset.id);
             if (state.selectedContratId === btn.dataset.id) state.selectedContratId = null;
             writeJson(STORAGE_KEYS.localContrats, state.localContrats);
@@ -4584,9 +4634,10 @@
               btn.classList.remove('opacity-60');
             }
           } else if (act === 'select-set') { state.activeSetIdx = +btn.dataset.idx; state.confirmClearPart = false; render(); }
-          else if (act === 'toggle-clear-part') { state.confirmClearPart = !state.confirmClearPart; render(); }
+          else if (act === 'toggle-clear-part') { if (!state.isAdmin) return; state.confirmClearPart = !state.confirmClearPart; render(); }
           else if (act === 'cancel-clear-part') { state.confirmClearPart = false; render(); }
           else if (act === 'confirm-clear-part') {
+            if (!state.isAdmin) return;
             const cid = btn.dataset.cid;
             const si = +btn.dataset.idx;
             const cur = (state.setlists[cid] && state.setlists[cid].sets) || [];
@@ -4595,7 +4646,7 @@
             saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items: [] } : s)));
           }
           else if (act === 'toggle-stage') { state.stageMode = !state.stageMode; render(); }
-          else if (act === 'validate-setlist') { validateSetlist(btn.dataset.cid); }
+          else if (act === 'validate-setlist') { if (!state.isAdmin) return; validateSetlist(btn.dataset.cid); }
           else if (act === 'add-set') {
             const cid = btn.dataset.cid;
             const cur = (state.setlists[cid] && state.setlists[cid].sets) || [{ id: 'set-1', name: 'Partie 1', items: [] }];
@@ -4713,17 +4764,29 @@
           } else if (act === 'retry-pending') {
             await flushQueue(true);
           } else if (act === 'clear-pending') {
+            if (!state.isAdmin) return;
             state.confirmClearQueue = true;
             render();
           } else if (act === 'cancel-clear-pending') {
             state.confirmClearQueue = false;
             render();
           } else if (act === 'confirm-clear-pending') {
+            if (!state.isAdmin) return;
             state.pendingSync = [];
             state.confirmClearQueue = false;
             writeJson(STORAGE_KEYS.pendingSync, []);
             showToast('File d’attente vidée');
             render();
+          } else if (act === 'admin-lock') {
+            saveAdminUnlocked(false);
+            state.isAdmin = false;
+            state.adminPinError = '';
+            state.confirmClearPart = false;
+            state.confirmClearQueue = false;
+            state.contratModal = null;
+            showToast('Mode Administrateur verrouillé');
+            render();
+            renderModals();
           } else if (act === 'pwa-install' && state.deferredPrompt) {
             await state.deferredPrompt.prompt();
             state.deferredPrompt = null;
@@ -4810,8 +4873,24 @@
         });
 
         document.addEventListener('submit', (e) => {
+          if (e.target.id === 'admin-unlock-form') {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const pin = String(fd.get('pin') || '');
+            if (verifyAdminPin(pin)) {
+              saveAdminUnlocked(true);
+              state.isAdmin = true;
+              state.adminPinError = '';
+              showToast('Mode Administrateur déverrouillé', 'success');
+            } else {
+              state.adminPinError = 'Code administrateur incorrect';
+            }
+            render();
+            return;
+          }
           if (e.target.id === 'contrat-form') {
             e.preventDefault();
+            if (!state.isAdmin) return;
             const fd = new FormData(e.target);
             const draft = {
               numero: String(fd.get('numero') || '').trim(),
