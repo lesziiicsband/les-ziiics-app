@@ -13,7 +13,6 @@ import {
   Navigation,
   Pencil,
   Plus,
-  RefreshCw,
   Shirt,
   Trash2,
   X,
@@ -160,8 +159,6 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   membres,
   contrats,
   activeMember,
-  isSyncing,
-  onRefresh,
   onVote,
   onCreateContrat,
   onUpdateContrat,
@@ -363,72 +360,66 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header Row */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-none">
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-none truncate">
             Agenda &amp; Sondages
           </h1>
-          <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">
+          <button
+            type="button"
+            onClick={openCreateModal}
+            aria-label="Ajouter un contrat"
+            className="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] hover:text-neutral-950 dark:hover:text-[#facc15] active:scale-[0.98] transition whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
+            <span>Contrat</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 truncate">
             {contrats.length > 0
               ? `${contrats.length} ${contrats.length > 1 ? 'contrats' : 'contrat'} · Quorum sur 10 par pupitre`
               : 'Aucun contrat reçu du Google Sheet pour le moment'}
           </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
           <div
             role="group"
             aria-label="Mode d’affichage des contrats"
-            className="inline-flex p-1 rounded-xl bg-neutral-200/80 dark:bg-[#1b1b1f] gap-0.5 shrink-0"
+            className="inline-flex p-0.5 rounded-lg bg-neutral-200/70 dark:bg-[#1b1b1f] border border-neutral-200/80 dark:border-neutral-800 gap-0.5 shrink-0"
           >
             <button
               type="button"
               onClick={() => changeViewMode('list')}
               aria-pressed={viewMode === 'list'}
+              aria-label="Vue liste"
               title="Vue liste"
-              className={`min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition whitespace-nowrap ${
+              className={`h-[26px] px-2 rounded-md inline-flex items-center gap-1 text-[11px] font-medium transition whitespace-nowrap ${
                 viewMode === 'list'
-                  ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
-                  : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+                  ? 'bg-white dark:bg-neutral-800 text-neutral-950 dark:text-[#facc15] shadow-xs'
+                  : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200'
               }`}
             >
-              <List className="w-3.5 h-3.5 shrink-0" />
-              <span>Liste</span>
+              <List className="w-3 h-3 shrink-0" />
+              <span className="hidden sm:inline">Liste</span>
             </button>
             <button
               type="button"
               onClick={() => changeViewMode('compact')}
               aria-pressed={viewMode === 'compact'}
+              aria-label="Vue compacte"
               title="Vue compacte"
-              className={`min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition whitespace-nowrap ${
+              className={`h-[26px] px-2 rounded-md inline-flex items-center gap-1 text-[11px] font-medium transition whitespace-nowrap ${
                 viewMode === 'compact'
-                  ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
-                  : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+                  ? 'bg-white dark:bg-neutral-800 text-neutral-950 dark:text-[#facc15] shadow-xs'
+                  : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200'
               }`}
             >
-              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-              <span>Compact</span>
+              <LayoutGrid className="w-3 h-3 shrink-0" />
+              <span className="hidden sm:inline">Compact</span>
             </button>
           </div>
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isSyncing}
-            className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-medium text-neutral-900 dark:text-neutral-100 hover:border-[#eab308] disabled:opacity-60 transition whitespace-nowrap"
-          >
-            <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Actualiser</span>
-          </button>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>Contrat</span>
-          </button>
         </div>
       </div>
 
