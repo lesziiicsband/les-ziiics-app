@@ -4,8 +4,11 @@ import {
   Download,
   ExternalLink,
   FileMusic,
+  LayoutGrid,
+  List,
   Pencil,
   Plus,
+  ScrollText,
   Search,
   Trash2,
   X,
@@ -13,6 +16,7 @@ import {
 import {
   ALL_PUPITRES,
   PIECE_TYPES,
+  STORAGE_KEYS,
   findPartitionUrlForPupitre,
   getPieceTypeConfig,
   normalizeDriveShareUrl,
@@ -20,6 +24,7 @@ import {
   normalizeText,
 } from '../lib/constants';
 import { isPdfCachedInSet, type PdfCacheMeta } from '../lib/pdfCache';
+import { LyricsViewerModal } from './LyricsViewerModal';
 import { PdfViewerModal } from './PdfViewerModal';
 import type { PieceType, RepertoirePiece, RepertoireSort } from '../types';
 
@@ -51,6 +56,17 @@ interface PartitionsViewProps {
 
 type FilterMode = 'principal' | 'secondaire' | 'tous';
 type TypeFilterMode = 'tous' | PieceType;
+type ViewMode = 'list' | 'compact';
+
+function loadPartitionsViewMode(): ViewMode {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.partitionsViewMode) === 'compact'
+      ? 'compact'
+      : 'list';
+  } catch {
+    return 'list';
+  }
+}
 
 export const PartitionsView: React.FC<PartitionsViewProps> = ({
   repertoire,
@@ -67,10 +83,16 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
 }) => {
   const [filterMode, setFilterMode] = useState<FilterMode>('principal');
   const [typeFilter, setTypeFilter] = useState<TypeFilterMode>('tous');
+  const [viewMode, setViewMode] = useState<ViewMode>(() => loadPartitionsViewMode());
   const [search, setSearch] = useState('');
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingPiece, setEditingPiece] = useState<RepertoirePiece | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [activeLyrics, setActiveLyrics] = useState<{
+    title: string;
+    numero: number;
+    paroles: string;
+  } | null>(null);
   const [activePdf, setActivePdf] = useState<{
     title: string;
     numero: number;
@@ -78,6 +100,15 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     pupitreLabel: string;
     url: string;
   } | null>(null);
+
+  const changeViewMode = (mode: ViewMode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(STORAGE_KEYS.partitionsViewMode, mode);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   // Add / Edit piece form state
   const [newNum, setNewNum] = useState('');
@@ -298,14 +329,50 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
             )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>Partition</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <div
+            role="group"
+            aria-label="Mode d’affichage des partitions"
+            className="inline-flex p-1 rounded-xl bg-neutral-200/80 dark:bg-[#1b1b1f] gap-0.5 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => changeViewMode('list')}
+              aria-pressed={viewMode === 'list'}
+              title="Vue liste"
+              className={`min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition whitespace-nowrap ${
+                viewMode === 'list'
+                  ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                  : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+              }`}
+            >
+              <List className="w-3.5 h-3.5 shrink-0" />
+              <span>Liste</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => changeViewMode('compact')}
+              aria-pressed={viewMode === 'compact'}
+              title="Vue compacte 2×2"
+              className={`min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition whitespace-nowrap ${
+                viewMode === 'compact'
+                  ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                  : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              <span>Compact</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span>Partition</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Segmented Control + Search */}
@@ -433,6 +500,109 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
               <span>Ajouter un morceau / PDF</span>
             </button>
           )}
+        </div>
+      ) : viewMode === 'compact' ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+          {sortedPieces.map((piece) => {
+            const matched =
+              filterMode === 'tous'
+                ? (() => {
+                    const first = Object.entries(piece.partitions).find(([, u]) => Boolean(u));
+                    return first ? { url: first[1], matchedLabel: first[0] } : null;
+                  })()
+                : findPartitionUrlForPupitre(
+                    piece.partitions,
+                    targetPupitre,
+                    filterMode === 'principal' ? pupitreSecondaire : undefined
+                  );
+            const typeConfig = getPieceTypeConfig(piece.typeMorceau);
+            const hasLyrics = Boolean(piece.paroles && piece.paroles.trim());
+            const isCached = Boolean(
+              matched &&
+                isPdfCachedInSet(cachedUrls, matched.url, {
+                  pieceId: piece.id,
+                  pupitre: matched.matchedLabel,
+                })
+            );
+            const openPiecePdf = () => {
+              if (!matched) return;
+              setActivePdf({
+                title: piece.titre,
+                numero: piece.numero,
+                pieceId: piece.id,
+                pupitreLabel: matched.matchedLabel,
+                url: matched.url,
+              });
+            };
+            return (
+              <article
+                key={piece.id}
+                className={`rounded-2xl border p-3 flex flex-col justify-between gap-2 min-h-[144px] transition ${typeConfig.cardClass}`}
+              >
+                <div className="flex items-start justify-between gap-1.5">
+                  <span className="font-mono-num text-sm font-bold bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] min-w-[34px] h-[34px] px-1.5 rounded-lg inline-flex items-center justify-center shrink-0">
+                    {String(piece.numero).padStart(2, '0')}
+                  </span>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {hasLyrics && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveLyrics({
+                            title: piece.titre,
+                            numero: piece.numero,
+                            paroles: piece.paroles || '',
+                          })
+                        }
+                        aria-label={`Paroles de ${piece.titre}`}
+                        title="Paroles"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition"
+                      >
+                        <ScrollText className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(piece)}
+                      aria-label={`Modifier ${piece.titre}`}
+                      title="Modifier"
+                      className="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <h3
+                  onClick={matched ? openPiecePdf : undefined}
+                  className={`font-display text-base font-bold leading-tight text-neutral-950 dark:text-white line-clamp-2 break-words flex-1 flex items-center ${
+                    matched ? 'cursor-pointer' : ''
+                  }`}
+                >
+                  {piece.titre}
+                </h3>
+
+                {matched ? (
+                  <button
+                    type="button"
+                    onClick={openPiecePdf}
+                    className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-90 active:scale-[0.98] transition truncate"
+                  >
+                    <FileMusic className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      Ouvrir{isCached ? ' ✓' : ''}
+                    </span>
+                  </button>
+                ) : (
+                  <span
+                    className={`w-full min-h-[38px] px-2 rounded-xl border border-dashed border-black/15 dark:border-neutral-700 text-[11px] font-medium inline-flex items-center justify-center truncate ${typeConfig.metaClass}`}
+                  >
+                    Aucun PDF
+                  </span>
+                )}
+              </article>
+            );
+          })}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -870,6 +1040,15 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
           onCacheToggle={onCacheToggle}
           onPdfCached={onPdfCached}
           onClose={() => setActivePdf(null)}
+        />
+      )}
+      {/* Fullscreen Lyrics Reader Modal */}
+      {activeLyrics && (
+        <LyricsViewerModal
+          title={activeLyrics.title}
+          numero={activeLyrics.numero}
+          paroles={activeLyrics.paroles}
+          onClose={() => setActiveLyrics(null)}
         />
       )}
     </div>

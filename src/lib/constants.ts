@@ -32,6 +32,8 @@ export const STORAGE_KEYS = {
   offlineMeta: 'les_ziiics_offline_meta_v1',
   notifications: 'les_ziiics_notifications_v1',
   readNotifications: 'les_ziiics_read_notifications_v1',
+  partitionsViewMode: 'les_ziiics_partitions_view_v1',
+  agendaViewMode: 'les_ziiics_agenda_view_v1',
 } as const;
 
 export const PARTITIONS_CACHE_NAME = 'les-ziiics-partitions-v1';

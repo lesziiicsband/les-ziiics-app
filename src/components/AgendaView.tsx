@@ -7,6 +7,8 @@ import {
   Clock,
   Euro,
   HelpCircle,
+  LayoutGrid,
+  List,
   MapPin,
   Navigation,
   Pencil,
@@ -21,6 +23,7 @@ import {
   CONTRAT_STATUTS,
   DEFAULT_CANCELLED_TARIF,
   PUPITRE_GROUPS,
+  STORAGE_KEYS,
   TOTAL_QUORUM_TARGET,
   buildGoogleCalendarUrl,
   formatFrenchDate,
@@ -167,9 +170,25 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [statutFilter, setStatutFilter] = useState<StatutFilter>('Confirmé');
+  const [viewMode, setViewMode] = useState<'list' | 'compact'>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.agendaViewMode) === 'compact' ? 'compact' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingContratId, setEditingContratId] = useState<string | null>(null);
   const [showRoster, setShowRoster] = useState(false);
+
+  const changeViewMode = (mode: 'list' | 'compact') => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(STORAGE_KEYS.agendaViewMode, mode);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   // Unified Create / Edit form state
   const [numero, setNumero] = useState('');
@@ -358,7 +377,41 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Mode d’affichage des contrats"
+            className="inline-flex p-1 rounded-xl bg-neutral-200/80 dark:bg-[#1b1b1f] gap-0.5 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => changeViewMode('list')}
+              aria-pressed={viewMode === 'list'}
+              title="Vue liste"
+              className={`min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition whitespace-nowrap ${
+                viewMode === 'list'
+                  ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                  : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+              }`}
+            >
+              <List className="w-3.5 h-3.5 shrink-0" />
+              <span>Liste</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => changeViewMode('compact')}
+              aria-pressed={viewMode === 'compact'}
+              title="Vue compacte"
+              className={`min-h-[36px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition whitespace-nowrap ${
+                viewMode === 'compact'
+                  ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                  : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              <span>Compact</span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={onRefresh}
@@ -366,7 +419,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
             className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-medium text-neutral-900 dark:text-neutral-100 hover:border-[#eab308] disabled:opacity-60 transition whitespace-nowrap"
           >
             <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>Actualiser</span>
+            <span className="hidden sm:inline">Actualiser</span>
           </button>
           <button
             type="button"
@@ -479,6 +532,97 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
               >
                 Afficher tous les contrats
               </button>
+            </div>
+          ) : viewMode === 'compact' ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {filteredContrats.map((c) => {
+                const isSelected = activeContrat?.id === c.id;
+                const cq = computeQuorum(membres, c.votes);
+                const userVote = activeMember ? c.votes[activeMember.ID] : undefined;
+                const stCfg = getContratStatutConfig(c.statut);
+                const voteBadgeClass =
+                  userVote === 'present'
+                    ? isSelected
+                      ? 'bg-[#facc15]/20 text-[#facc15] border-[#facc15]/40'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70'
+                    : userVote === 'absent'
+                    ? isSelected
+                      ? 'bg-red-500/20 text-red-200 border-red-400/40'
+                      : 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800/70'
+                    : userVote === 'incertain'
+                    ? isSelected
+                      ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                      : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70'
+                    : isSelected
+                    ? 'bg-white/10 text-neutral-300 border-white/15'
+                    : 'bg-neutral-100 text-neutral-500 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700';
+                const secondaryPlace = c.lieu || c.tenue || 'Lieu à confirmer';
+                return (
+                  <div
+                    key={c.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isSelected}
+                    onClick={() => setSelectedId((prev) => (prev === c.id ? null : c.id))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedId((prev) => (prev === c.id ? null : c.id));
+                      }
+                    }}
+                    className={`w-full text-left rounded-xl px-3.5 py-2.5 border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#0a0a0b] text-white border-[#facc15] dark:bg-[#1b1b1f]'
+                        : 'bg-white dark:bg-[#121215] text-neutral-950 dark:text-white border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2.5 min-w-0">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`text-[11px] font-mono-num font-bold whitespace-nowrap shrink-0 ${
+                              isSelected ? 'text-[#facc15]' : 'text-[#ca8a04] dark:text-[#facc15]'
+                            }`}
+                          >
+                            {formatFrenchDate(c.date)}
+                          </span>
+                          <span className="text-neutral-400 text-[10px] shrink-0" aria-hidden="true">
+                            ·
+                          </span>
+                          <h3 className="font-display text-base font-bold leading-tight truncate min-w-0 flex-1">
+                            {c.titre}
+                          </h3>
+                        </div>
+                        <div
+                          className={`text-[11px] truncate flex items-center gap-1.5 min-w-0 ${
+                            isSelected ? 'text-neutral-300' : 'text-neutral-500 dark:text-neutral-400'
+                          }`}
+                        >
+                          <span className="font-mono-num font-semibold shrink-0">#{c.numero}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{secondaryPlace}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="shrink-0 font-semibold">{stCfg.label}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap ${voteBadgeClass}`}
+                        >
+                          {userVote ? VOTE_LABELS[userVote] : 'Non voté'}
+                        </span>
+                        <span
+                          className={`font-mono-num text-xs font-bold whitespace-nowrap ${
+                            isSelected ? 'text-[#facc15]' : 'text-neutral-700 dark:text-neutral-300'
+                          }`}
+                        >
+                          {cq.totalPresent}/{TOTAL_QUORUM_TARGET}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="space-y-3">
