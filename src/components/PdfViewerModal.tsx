@@ -982,9 +982,11 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                     <p className="font-display text-xl font-bold text-white">
                       Aucune parole enregistrée pour ce morceau
                     </p>
-                    <p className="text-sm text-neutral-400 leading-relaxed">
-                      Vous pouvez les ajouter via « Modifier le morceau ».
-                    </p>
+                    {onEditPiece && (
+                      <p className="text-sm text-neutral-400 leading-relaxed">
+                        Vous pouvez les ajouter via « Modifier le morceau ».
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                     {onEditPiece && (

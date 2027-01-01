@@ -52,6 +52,7 @@ interface PartitionsViewProps {
   onPdfCached?: () => Promise<void> | void;
   onSaveMorceau: (input: SaveMorceauInput) => void;
   onDeleteLocalPiece: (pieceId: string) => void;
+  isAdmin: boolean;
 }
 
 type FilterMode = 'principal' | 'secondaire' | 'tous';
@@ -70,6 +71,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   onPdfCached,
   onSaveMorceau,
   onDeleteLocalPiece,
+  isAdmin,
 }) => {
   const [filterMode, setFilterMode] = useState<FilterMode>('principal');
   const [typeFilter, setTypeFilter] = useState<TypeFilterMode>('tous');
@@ -94,6 +96,15 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   useEffect(() => {
     setViewMode(defaultViewMode);
   }, [defaultViewMode]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setModalMode(null);
+      setEditingPiece(null);
+      setDriveFormatHint('');
+      setFormError('');
+    }
+  }, [isAdmin]);
 
   const changeViewMode = (mode: ViewMode) => {
     setViewMode(mode);
@@ -153,6 +164,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   }, [repertoire, search, sortMode, typeFilter]);
 
   const openCreateModal = () => {
+    if (!isAdmin) return;
     setModalMode('create');
     setEditingPiece(null);
     setNewNum('');
@@ -169,6 +181,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   };
 
   const openEditModal = (piece: RepertoirePiece) => {
+    if (!isAdmin) return;
     setModalMode('edit');
     setEditingPiece(piece);
     setNewNum(String(piece.numero));
@@ -278,6 +291,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
 
   const handleSubmitMorceau = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     const parsedNum = parseInt(newNum.trim(), 10);
     if (!Number.isFinite(parsedNum) || parsedNum <= 0 || !newTitle.trim()) {
       setFormError('Indiquez un numéro valide et un titre.');
@@ -308,15 +322,17 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
           <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-none truncate">
             Partitions
           </h1>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            aria-label="Ajouter une partition"
-            className="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] hover:text-neutral-950 dark:hover:text-[#facc15] active:scale-[0.98] transition whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
-            <span>Partition</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              aria-label="Ajouter une partition"
+              className="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] hover:text-neutral-950 dark:hover:text-[#facc15] active:scale-[0.98] transition whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
+              <span>Partition</span>
+            </button>
+          )}
         </div>
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 truncate">
@@ -482,7 +498,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
               ? 'La feuille repertoire de votre Google Sheet est actuellement vide. Ajoutez vos morceaux et leurs liens PDF (ou Google Drive) dans le Sheet, ou ajoutez une fiche pour tester le lecteur intégré et le mode hors-ligne.'
               : 'Essayez un autre type de morceau, mot-clé ou numéro.'}
           </p>
-          {repertoire.length === 0 && (
+          {isAdmin && repertoire.length === 0 && (
             <button
               type="button"
               onClick={openCreateModal}
@@ -553,15 +569,17 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                         <ScrollText className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(piece)}
-                      aria-label={`Modifier ${piece.titre}`}
-                      title="Modifier"
-                      className="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(piece)}
+                        aria-label={`Modifier ${piece.titre}`}
+                        title="Modifier"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -673,16 +691,18 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                         <ScrollText className="w-4 h-4" />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(piece)}
-                      aria-label={`Modifier ${piece.titre}`}
-                      title="Modifier"
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition"
-                    >
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                    {piece.source === 'local' && (
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(piece)}
+                        aria-label={`Modifier ${piece.titre}`}
+                        title="Modifier"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
+                    {isAdmin && piece.source === 'local' && (
                       <button
                         type="button"
                         onClick={() => onDeleteLocalPiece(piece.id)}
@@ -1052,7 +1072,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
             onCacheToggle={onCacheToggle}
             onPdfCached={onPdfCached}
             onEditPiece={
-              activePiece
+              isAdmin && activePiece
                 ? () => {
                     setActivePdf(null);
                     openEditModal(activePiece);

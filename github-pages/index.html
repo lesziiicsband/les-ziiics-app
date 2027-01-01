@@ -2268,6 +2268,7 @@
         }
 
         async function doSaveMorceau(input) {
+          if (!state.isAdmin) return;
           const { existingId, Numero, Titre_Morceau, Style, Annee, paroles, typeMorceau, pupitre, lienPdf } = input;
           const cleanAnnee = String(Annee || '').trim();
           const rawParoles = String(paroles || '').replace(/\r\n?/g, '\n');
@@ -2363,16 +2364,6 @@
           state.setlists[contratId] = updated;
           writeJson(STORAGE_KEYS.setlists, state.setlists);
           render();
-          const payload = buildSetlistPayload(contratId, updated, updated.validated ? 'Validée' : 'Brouillon');
-          postSetlistAction('saveSetlist', payload).then((res) => {
-            if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
-            else {
-              const mc = getContrats().find((x) => x.id === contratId);
-              const tLbl = mc ? (mc.titre || `#${mc.numero}`) : (contratId === FREE_SESSION_ID ? 'Session libre' : `ID ${contratId}`);
-              enqueue('saveSetlist', payload, tLbl, res.error || 'Hors-ligne');
-              showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
-            }
-          });
         }
 
         function validateSetlist(contratId) {
@@ -2751,7 +2742,7 @@
                         <span class="font-mono-num text-sm font-bold bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] min-w-[34px] h-[34px] px-1.5 rounded-lg inline-flex items-center justify-center shrink-0">${String(p.numero).padStart(2, '0')}</span>
                         <div class="flex items-center gap-0.5 shrink-0">
                           ${hasLyrics ? `<button type="button" data-action="open-lyrics" data-pid="${esc(p.id)}" data-title="${esc(p.titre)}" data-num="${p.numero}" aria-label="Paroles de ${esc(p.titre)}" title="Paroles" class="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition">♪</button>` : ''}
-                          <button type="button" data-action="open-edit-piece" data-id="${esc(p.id)}" aria-label="Modifier ${esc(p.titre)}" title="Modifier" class="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition">✎</button>
+                          ${state.isAdmin ? `<button type="button" data-action="open-edit-piece" data-id="${esc(p.id)}" aria-label="Modifier ${esc(p.titre)}" title="Modifier" class="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition">✎</button>` : ''}
                         </div>
                       </div>
                       <h3 ${m ? `data-action="open-pdf" data-pid="${esc(p.id)}" data-title="${esc(p.titre)}" data-num="${p.numero}" data-label="${esc(m.label)}" data-url="${esc(m.url)}"` : ''} class="font-display text-base font-bold leading-tight text-neutral-950 dark:text-white line-clamp-2 break-words flex-1 flex items-center ${m ? 'cursor-pointer' : ''}">${esc(p.titre)}</h3>
@@ -2782,7 +2773,7 @@
                       </div>
                       <div class="flex items-center gap-0.5 shrink-0">
                         ${p.paroles && String(p.paroles).trim() ? `<button type="button" data-action="open-lyrics" data-pid="${esc(p.id)}" data-title="${esc(p.titre)}" data-num="${p.numero}" aria-label="Paroles de ${esc(p.titre)}" title="Paroles" class="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition">♪</button>` : ''}
-                        <button type="button" data-action="open-edit-piece" data-id="${esc(p.id)}" aria-label="Modifier ${esc(p.titre)}" class="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0" title="Modifier">✎</button>
+                        ${state.isAdmin ? `<button type="button" data-action="open-edit-piece" data-id="${esc(p.id)}" aria-label="Modifier ${esc(p.titre)}" class="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0" title="Modifier">✎</button>` : ''}
                       </div>
                     </div>
                     ${
@@ -2809,7 +2800,7 @@
             <div class="space-y-1.5">
               <div class="flex items-center justify-between gap-3">
                 <h1 class="font-display text-3xl sm:text-4xl font-extrabold leading-none truncate">Partitions</h1>
-                <button type="button" data-action="open-create-piece" aria-label="Ajouter une partition" class="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] whitespace-nowrap shrink-0">+ Partition</button>
+                ${state.isAdmin ? `<button type="button" data-action="open-create-piece" aria-label="Ajouter une partition" class="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] whitespace-nowrap shrink-0">+ Partition</button>` : ''}
               </div>
               <div class="flex items-center justify-between gap-3">
                 <p class="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 truncate">Pupitre actif : <b>${esc(pp)}</b> · ${list.length} morceau(x)</p>
@@ -2873,8 +2864,7 @@
               </div>
               <div class="h-2 bg-neutral-900"><div class="h-full bg-[#facc15]" style="width:${activeSet.items.length ? (played / activeSet.items.length) * 100 : 0}%"></div></div>
               ${(() => {
-                const stKind = getStageActiveTimerKind();
-                if (!stKind) return '';
+                const stKind = getStageActiveTimerKind() || outils.timerMode || 'chrono';
                 const isChrono = stKind === 'chrono';
                 const isRunning = isChrono ? outils.chronoRunning : outils.cdRunning;
                 const isDone = !isChrono && outils.cdDone;
@@ -2926,7 +2916,7 @@
               </div>
               <p class="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 truncate">1 à 5 parties maximum · Modification rapide avant de jouer</p>
             </div>
-            ${isValidated ? `<div class="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">✓ Setlist prête et validée — vous pouvez continuer à la modifier et la re-valider à tout moment.</div>` : ''}
+            ${isValidated ? `<div class="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">✓ Setlist prête et validée — vous pouvez continuer à la modifier et la re-valider à tout moment.</div>` : totalItems > 0 ? `<div class="flex items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/25 px-3.5 py-2 text-xs font-medium text-amber-900 dark:text-amber-200">${state.isAdmin ? 'Brouillon local — cliquez sur « Valider » pour enregistrer la setlist sur Google Sheets.' : 'Brouillon local — non envoyé sur Google Sheets tant que la setlist n’est pas validée.'}</div>` : ''}
             <select id="setlist-contrat-select" class="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-semibold">
               ${confirmedContrats.map((c) => `<option value="${esc(c.id)}" ${c.id === effCid ? 'selected' : ''}>Contrat #${esc(c.numero)} — ${esc(c.titre)}</option>`).join('')}
               <option value="${FREE_SESSION_ID}" ${effCid === FREE_SESSION_ID ? 'selected' : ''}>Répétition / Session libre</option>
@@ -3637,8 +3627,8 @@
           if (el) el.textContent = outils.timerMode === 'chrono' ? outilsFormatMs(outils.chronoElapsedMs) : outilsFormatMs(outils.cdRemainingMs);
           const stageEl = document.getElementById('stage-timer-display');
           if (stageEl) {
-            const stKind = getStageActiveTimerKind();
-            if (stKind) stageEl.textContent = stKind === 'chrono' ? outilsFormatMs(outils.chronoElapsedMs) : outilsFormatMs(outils.cdRemainingMs);
+            const stKind = getStageActiveTimerKind() || outils.timerMode || 'chrono';
+            stageEl.textContent = stKind === 'chrono' ? outilsFormatMs(outils.chronoElapsedMs) : outilsFormatMs(outils.cdRemainingMs);
           }
           if (outils.timerMode === 'minuteur') {
             const bar = document.getElementById('outils-cd-bar');
@@ -4075,10 +4065,10 @@
                           </div>
                           <div class="space-y-1.5">
                             <p class="font-display text-xl font-bold text-white">Aucune parole enregistrée pour ce morceau</p>
-                            <p class="text-sm text-neutral-400 leading-relaxed">Vous pouvez les ajouter via « Modifier le morceau ».</p>
+                            ${state.isAdmin && livePiece ? `<p class="text-sm text-neutral-400 leading-relaxed">Vous pouvez les ajouter via « Modifier le morceau ».</p>` : ''}
                           </div>
                           <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
-                            ${livePiece ? `<button type="button" data-action="pdf-edit-piece" data-id="${esc(livePiece.id)}" class="min-h-[42px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-xs font-bold hover:bg-[#eab308] transition">✎ Modifier le morceau</button>` : ''}
+                            ${state.isAdmin && livePiece ? `<button type="button" data-action="pdf-edit-piece" data-id="${esc(livePiece.id)}" class="min-h-[42px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-xs font-bold hover:bg-[#eab308] transition">✎ Modifier le morceau</button>` : ''}
                             <button type="button" data-action="pdf-toggle-lyrics" class="min-h-[42px] px-4 rounded-xl border border-neutral-700 bg-neutral-900 text-xs font-semibold text-neutral-200 hover:bg-neutral-800 transition">Retour à la partition</button>
                           </div>
                         </div>`}
@@ -4507,9 +4497,11 @@
             updatePrefs({ defaultAgendaView: btn.dataset.val === 'compact' ? 'compact' : 'list' });
           }
           else if (act === 'open-create-piece') {
+            if (!state.isAdmin) return;
             state.pieceModal = { mode: 'create', pupitre: getPupitrePrincipal(), url: '' };
             renderModals();
           } else if (act === 'open-edit-piece') {
+            if (!state.isAdmin) return;
             const p = getRepertoire().find((x) => x.id === btn.dataset.id);
             if (p) {
               const pp = getPupitrePrincipal();
@@ -4556,6 +4548,7 @@
               b.disabled = Number(b.dataset.d) < 0 ? pm.lyricsSizeIdx === 0 : pm.lyricsSizeIdx === 4;
             });
           } else if (act === 'pdf-edit-piece' && state.pdfModal) {
+            if (!state.isAdmin) return;
             const pid = btn.dataset.id || state.pdfModal.pieceId;
             const p = getRepertoire().find((x) => x.id === pid);
             if (p) {
@@ -4784,6 +4777,7 @@
             state.confirmClearPart = false;
             state.confirmClearQueue = false;
             state.contratModal = null;
+            state.pieceModal = null;
             showToast('Mode Administrateur verrouillé');
             render();
             renderModals();
@@ -4908,6 +4902,7 @@
             else doCreateContrat(draft);
           } else if (e.target.id === 'piece-form') {
             e.preventDefault();
+            if (!state.isAdmin) return;
             const fd = new FormData(e.target);
             doSaveMorceau({
               existingId: e.target.dataset.id || undefined,

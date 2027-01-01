@@ -570,9 +570,10 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           />
         </div>
 
-        {/* Synchronized Compact Timer / Stopwatch Bar (visible when active or paused with time) */}
-        {stageTimer.stageActiveKind && (() => {
-          const isChrono = stageTimer.stageActiveKind === 'chrono';
+        {/* Synchronized Compact Timer / Stopwatch Bar (always visible in Stage Mode) */}
+        {(() => {
+          const effectiveKind = stageTimer.stageActiveKind ?? stageTimer.mode;
+          const isChrono = effectiveKind === 'chrono';
           const isRunning = isChrono ? stageTimer.chronoRunning : stageTimer.countdownRunning;
           const isDone = !isChrono && stageTimer.countdownDone;
           const displayTime = isChrono
@@ -870,12 +871,20 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         </p>
       </div>
 
-      {isValidated && (
+      {isValidated ? (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
           <Check className="w-4 h-4 shrink-0" />
           <span>Setlist prête et validée — vous pouvez continuer à la modifier et la re-valider à tout moment.</span>
         </div>
-      )}
+      ) : totalItems > 0 ? (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/25 px-3.5 py-2 text-xs font-medium text-amber-900 dark:text-amber-200">
+          <span>
+            {isAdmin
+              ? 'Brouillon local — cliquez sur « Valider » pour enregistrer la setlist sur Google Sheets.'
+              : 'Brouillon local — non envoyé sur Google Sheets tant que la setlist n’est pas validée.'}
+          </span>
+        </div>
+      ) : null}
 
       {/* Contract Selector (Confirmé + Session libre only) */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">

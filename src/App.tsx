@@ -900,6 +900,7 @@ export default function App() {
 
   const handleSaveMorceau = useCallback(
     async (input: SaveMorceauInput) => {
+      if (!isAdmin) return;
       const { existingPieceId, Numero, Titre_Morceau, Style, Annee, paroles, typeMorceau, pupitre, lienPdf } =
         input;
       const cleanAnnee = (Annee || '').trim();
@@ -1048,11 +1049,12 @@ export default function App() {
         );
       }
     },
-    [allRepertoire, pushNotification, showToast]
+    [allRepertoire, isAdmin, pushNotification, showToast]
   );
 
   const handleDeleteLocalPiece = useCallback(
     (pieceId: string) => {
+      if (!isAdmin) return;
       setLocalPieces((prev) => {
         const next = prev.filter((p) => p.id !== pieceId);
         saveLocalPieces(next);
@@ -1060,7 +1062,7 @@ export default function App() {
       });
       showToast('Morceau local supprimé');
     },
-    [showToast]
+    [isAdmin, showToast]
   );
 
   const buildSetlistApiPayload = useCallback(
@@ -1111,38 +1113,8 @@ export default function App() {
         saveSetlists(next);
         return next;
       });
-
-      const payload = buildSetlistApiPayload(
-        contratId,
-        updated,
-        updated.validated ? 'Validée' : 'Brouillon'
-      );
-      postSetlistAction('saveSetlist', payload).then((res) => {
-        if (res.ok) {
-          showToast('Enregistré sur Google Sheet', 'success');
-        } else {
-          const matchedContrat = contratsRef.current.find((c) => c.id === contratId);
-          const targetLabel = matchedContrat
-            ? matchedContrat.titre || `#${matchedContrat.numero}`
-            : contratId === '__session_libre__'
-            ? 'Session libre'
-            : `ID ${contratId}`;
-          setPendingSync(
-            enqueuePendingSync({
-              type: 'saveSetlist',
-              payload,
-              label: targetLabel,
-              lastError: res.error || 'Hors-ligne',
-            })
-          );
-          showToast(
-            `Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`,
-            'error'
-          );
-        }
-      });
     },
-    [buildSetlistApiPayload, showToast]
+    []
   );
 
   const handleValidateSetlist = useCallback(
@@ -1439,6 +1411,7 @@ export default function App() {
               onPdfCached={refreshCachedUrls}
               onSaveMorceau={handleSaveMorceau}
               onDeleteLocalPiece={handleDeleteLocalPiece}
+              isAdmin={isAdmin}
             />
           )}
 
