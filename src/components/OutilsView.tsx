@@ -29,6 +29,7 @@ import {
   detectPitchAutocorrelation,
   frequencyToNoteInfo,
   getActiveTranspositionForInstrument,
+  getDefaultTunerInstrumentForPupitre,
   getTimeSignatureConfig,
   getTranspositionSemitones,
   getTunerInstrumentConfig,
@@ -277,22 +278,24 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
   const tunerBufferRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const tunerSmoothedFreqRef = useRef<number | null>(null);
   const tunerLastSignalAtRef = useRef<number>(0);
-  const tunerRefA4Ref = useRef<number>(outilsPrefs.tunerRefA4);
-  const tunerInstRef = useRef<TunerInstrumentId>(outilsPrefs.tunerInstrument);
-  const tunerTransRef = useRef<TranspositionKey>(
-    getActiveTranspositionForInstrument(outilsPrefs, outilsPrefs.tunerInstrument)
-  );
+  const activeTunerInstrument: TunerInstrumentId = outilsPrefs.tunerInstrumentCustomized
+    ? outilsPrefs.tunerInstrument
+    : getDefaultTunerInstrumentForPupitre(pupitrePrincipal);
 
   const activeTransposition = getActiveTranspositionForInstrument(
     outilsPrefs,
-    outilsPrefs.tunerInstrument
+    activeTunerInstrument
   );
+
+  const tunerRefA4Ref = useRef<number>(outilsPrefs.tunerRefA4);
+  const tunerInstRef = useRef<TunerInstrumentId>(activeTunerInstrument);
+  const tunerTransRef = useRef<TranspositionKey>(activeTransposition);
 
   useEffect(() => {
     tunerRefA4Ref.current = outilsPrefs.tunerRefA4;
-    tunerInstRef.current = outilsPrefs.tunerInstrument;
+    tunerInstRef.current = activeTunerInstrument;
     tunerTransRef.current = activeTransposition;
-  }, [outilsPrefs.tunerRefA4, outilsPrefs.tunerInstrument, activeTransposition]);
+  }, [outilsPrefs.tunerRefA4, activeTunerInstrument, activeTransposition]);
 
   const stopTuner = useCallback(() => {
     if (tunerRafRef.current !== null) {
@@ -406,7 +409,7 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
 
   const handleSelectInstrument = useCallback(
     (instId: TunerInstrumentId) => {
-      updateOutilsPrefs({ tunerInstrument: instId });
+      updateOutilsPrefs({ tunerInstrument: instId, tunerInstrumentCustomized: true });
       if (tunerSmoothedFreqRef.current !== null) {
         const trans =
           instId === 'trombone'
@@ -427,9 +430,11 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
 
   const handleSelectTransposition = useCallback(
     (trans: 'UT' | 'SI♭') => {
-      const instId = outilsPrefs.tunerInstrument;
+      const instId = activeTunerInstrument;
       if (instId !== 'trombone' && instId !== 'souba') return;
       updateOutilsPrefs({
+        tunerInstrument: instId,
+        tunerInstrumentCustomized: true,
         tunerTranspositionByInstrument: {
           ...outilsPrefs.tunerTranspositionByInstrument,
           [instId]: trans,
@@ -444,7 +449,7 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
         setTunerReading(info);
       }
     },
-    [outilsPrefs, updateOutilsPrefs]
+    [activeTunerInstrument, outilsPrefs, updateOutilsPrefs]
   );
 
   // =========================================================================
@@ -552,7 +557,7 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
   }, [activeTool, closeTool, openPdfState]);
 
   const activeSigConfig = getTimeSignatureConfig(outilsPrefs.timeSignature);
-  const activeInstConfig = getTunerInstrumentConfig(outilsPrefs.tunerInstrument);
+  const activeInstConfig = getTunerInstrumentConfig(activeTunerInstrument);
 
   // Tuner status styling
   const absCents = Math.abs(tunerReading?.cents ?? 0);
@@ -1162,7 +1167,7 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                       {TUNER_INSTRUMENTS.map((inst) => {
-                        const selected = inst.id === outilsPrefs.tunerInstrument;
+                        const selected = inst.id === activeTunerInstrument;
                         const labelKey =
                           inst.id === 'trombone'
                             ? outilsPrefs.tunerTranspositionByInstrument.trombone
@@ -1187,8 +1192,8 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                       })}
                     </div>
 
-                    {(outilsPrefs.tunerInstrument === 'trombone' ||
-                      outilsPrefs.tunerInstrument === 'souba') && (
+                    {(activeTunerInstrument === 'trombone' ||
+                      activeTunerInstrument === 'souba') && (
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
                         <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
                           Transposition {activeInstConfig.label} :

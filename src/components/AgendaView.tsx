@@ -51,7 +51,7 @@ interface AgendaViewProps {
   defaultViewMode?: ViewMode;
   isSyncing: boolean;
   onRefresh: () => void;
-  onVote: (contratId: string, memberId: string, status: VoteStatus) => void;
+  onVote: (contratId: string, memberId: string, status: VoteStatus | '') => void;
   onCreateContrat: (contrat: ContratEditableFields) => void;
   onUpdateContrat: (
     contratId: string,
@@ -445,7 +445,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         aria-label="Filtrer les contrats par statut"
         className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0"
       >
-        {ORDERED_FILTER_STATUTS.slice(0, 1).map((s) => {
+        {ORDERED_FILTER_STATUTS.map((s, idx) => {
           const isActive = statutFilter === s.value;
           const count = statutCounts[s.value];
           return (
@@ -455,7 +455,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
               role="tab"
               aria-selected={isActive}
               onClick={() => setStatutFilter(s.value)}
-              className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition ${
+              className={`min-h-[40px] ${idx === 0 ? 'px-3.5' : 'px-3'} rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition ${
                 isActive
                   ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
                   : `${s.badgeClass} opacity-90 hover:opacity-100`
@@ -479,27 +479,6 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         >
           Tous ({contrats.length})
         </button>
-
-        {ORDERED_FILTER_STATUTS.slice(1).map((s) => {
-          const isActive = statutFilter === s.value;
-          const count = statutCounts[s.value];
-          return (
-            <button
-              key={s.value}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setStatutFilter(s.value)}
-              className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition ${
-                isActive
-                  ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
-                  : `${s.badgeClass} opacity-90 hover:opacity-100`
-              }`}
-            >
-              {s.label} ({count})
-            </button>
-          );
-        })}
       </div>
 
       {/* Main Layout: Pure Contract Cards List */}
@@ -999,11 +978,15 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                         <button
                           key={id}
                           type="button"
-                          onClick={() => onVote(activeContrat.id, activeMember.ID, id)}
-                          className={`min-h-[48px] px-2 rounded-xl border inline-flex items-center justify-center gap-1.5 text-sm font-semibold active:scale-[0.98] transition ${classes}`}
+                          aria-pressed={active}
+                          onClick={() =>
+                            onVote(activeContrat.id, activeMember.ID, active ? '' : id)
+                          }
+                          title={active ? 'Cliquer à nouveau pour retirer votre vote' : undefined}
+                          className={`min-h-[56px] sm:min-h-[48px] px-1.5 sm:px-3 py-1.5 rounded-xl border inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap active:scale-[0.98] transition ${classes}`}
                         >
                           <Icon className="w-4 h-4 shrink-0" />
-                          <span className="truncate">{label}</span>
+                          <span>{label}</span>
                         </button>
                       );
                     })}

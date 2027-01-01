@@ -139,7 +139,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
 
   useEffect(() => {
     setConfirmClearPart(false);
-  }, [effectiveContratId, activeSetIdx, isAdmin]);
+  }, [effectiveContratId, activeSetIdx]);
 
   useEffect(() => {
     return () => {
@@ -264,7 +264,6 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   };
 
   const clearActivePart = () => {
-    if (!isAdmin) return;
     const next = currentSets.map((s, idx) =>
       idx === safeSetIdx ? { ...s, items: [] } : s
     );
@@ -1001,7 +1000,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                   {activeSet.items.length} morceau{activeSet.items.length > 1 ? 'x' : ''} · {playedCount} joué{playedCount > 1 ? 's' : ''}
                 </span>
               </div>
-              {isAdmin && activeSet.items.length > 0 && (
+              {activeSet.items.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setConfirmClearPart((v) => !v)}
@@ -1013,7 +1012,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                 </button>
               )}
             </div>
-            {isAdmin && confirmClearPart && activeSet.items.length > 0 && (
+            {confirmClearPart && activeSet.items.length > 0 && (
               <div className="rounded-xl border border-rose-300/80 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-rose-900 dark:text-rose-200">
                   Vider les {activeSet.items.length} morceau{activeSet.items.length > 1 ? 'x' : ''} de {activeSet.name} ?

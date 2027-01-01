@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from './constants';
+import { STORAGE_KEYS, getPupitreGroupKey } from './constants';
 
 export type TimeSignatureId =
   | '2/4'
@@ -96,6 +96,16 @@ export const TUNER_INSTRUMENTS: TunerInstrumentConfig[] = [
 
 export function getTunerInstrumentConfig(id: string): TunerInstrumentConfig {
   return TUNER_INSTRUMENTS.find((i) => i.id === id) ?? TUNER_INSTRUMENTS[0];
+}
+
+export function getDefaultTunerInstrumentForPupitre(pupitre?: string): TunerInstrumentId {
+  const key = getPupitreGroupKey(pupitre || '');
+  if (key === 'trompettes') return 'trompette';
+  if (key === 'sax_altos') return 'sax_alto';
+  if (key === 'sax_tenor') return 'sax_tenor';
+  if (key === 'trombone') return 'trombone';
+  if (key === 'souba') return 'souba';
+  return 'trombone';
 }
 
 /**
@@ -258,6 +268,7 @@ export interface OutilsPreferences {
   soundEnabled: boolean;
   tunerRefA4: number;
   tunerInstrument: TunerInstrumentId;
+  tunerInstrumentCustomized?: boolean;
   tunerTranspositionByInstrument: {
     trombone: 'UT' | 'SI♭';
     souba: 'SI♭' | 'UT';
@@ -271,6 +282,7 @@ export const DEFAULT_OUTILS_PREFS: OutilsPreferences = {
   soundEnabled: true,
   tunerRefA4: 442,
   tunerInstrument: 'trompette',
+  tunerInstrumentCustomized: false,
   tunerTranspositionByInstrument: {
     trombone: 'UT',
     souba: 'SI♭',
@@ -304,6 +316,7 @@ export function loadOutilsPrefs(): OutilsPreferences {
       soundEnabled: parsed.soundEnabled !== false,
       tunerRefA4: safeRef,
       tunerInstrument: safeInst,
+      tunerInstrumentCustomized: parsed.tunerInstrumentCustomized === true,
       tunerTranspositionByInstrument: {
         trombone: tromboneT,
         souba: soubaT,

@@ -125,11 +125,11 @@ export function savePieceOverrides(overrides: Record<string, PieceOverride>): vo
   writeJson(STORAGE_KEYS.pieceOverrides, overrides);
 }
 
-export function loadVotesOverride(): Record<string, Record<string, VoteStatus>> {
-  return readJson<Record<string, Record<string, VoteStatus>>>(STORAGE_KEYS.votesOverride, {});
+export function loadVotesOverride(): Record<string, Record<string, VoteStatus | ''>> {
+  return readJson<Record<string, Record<string, VoteStatus | ''>>>(STORAGE_KEYS.votesOverride, {});
 }
 
-export function saveVotesOverride(votes: Record<string, Record<string, VoteStatus>>): void {
+export function saveVotesOverride(votes: Record<string, Record<string, VoteStatus | ''>>): void {
   writeJson(STORAGE_KEYS.votesOverride, votes);
 }
 

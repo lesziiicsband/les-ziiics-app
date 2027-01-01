@@ -130,7 +130,7 @@ export default function App() {
   const [pieceOverrides, setPieceOverrides] = useState<Record<string, PieceOverride>>(() =>
     loadPieceOverrides()
   );
-  const [votesOverride, setVotesOverride] = useState<Record<string, Record<string, VoteStatus>>>(
+  const [votesOverride, setVotesOverride] = useState<Record<string, Record<string, VoteStatus | ''>>>(
     () => loadVotesOverride()
   );
   const [setlists, setSetlists] = useState<Record<string, ContractSetlist>>(() => loadSetlists());
@@ -460,6 +460,44 @@ export default function App() {
           });
         }
 
+        // Prune confirmed empty vote overrides once the remote Sheet no longer has the vote
+        if (fresh.contrats.length > 0) {
+          const pendingVoteKeys = new Set<string>();
+          for (const queued of loadPendingSync()) {
+            if (queued.type === 'vote') {
+              const cid = String(queued.payload.contratId ?? queued.payload.id ?? '');
+              const mid = String(queued.payload.memberId ?? '');
+              if (cid && mid) pendingVoteKeys.add(`${cid}::${mid}`);
+            }
+          }
+          setVotesOverride((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const remote of fresh.contrats) {
+              const ovMap = next[remote.id];
+              if (!ovMap) continue;
+              const updatedMap = { ...ovMap };
+              let mapChanged = false;
+              for (const [mid, val] of Object.entries(updatedMap)) {
+                if (val === '' && !remote.votes[mid] && !pendingVoteKeys.has(`${remote.id}::${mid}`)) {
+                  delete updatedMap[mid];
+                  mapChanged = true;
+                }
+              }
+              if (mapChanged) {
+                changed = true;
+                if (Object.keys(updatedMap).length === 0) delete next[remote.id];
+                else next[remote.id] = updatedMap;
+              }
+            }
+            if (changed) {
+              saveVotesOverride(next);
+              return next;
+            }
+            return prev;
+          });
+        }
+
         // Merge API setlists without clobbering more recent local edits
         if (fresh.setlists.length > 0) {
           setSetlists((prev) => {
@@ -542,11 +580,26 @@ export default function App() {
       const ovFields = contratOverrides[c.id];
       const ovVotes = votesOverride[c.id];
       const withFields = ovFields ? { ...c, ...ovFields } : c;
+      const mergedVotes: Record<string, VoteStatus> = {};
+      for (const [mid, val] of Object.entries(withFields.votes)) {
+        if (val === 'present' || val === 'absent' || val === 'incertain') {
+          mergedVotes[mid] = val;
+        }
+      }
+      if (ovVotes) {
+        for (const [mid, val] of Object.entries(ovVotes)) {
+          if (val === 'present' || val === 'absent' || val === 'incertain') {
+            mergedVotes[mid] = val;
+          } else {
+            delete mergedVotes[mid];
+          }
+        }
+      }
       return {
         ...withFields,
         tarif: withFields.tarif ?? '',
         statut: normalizeContratStatut(withFields.statut),
-        votes: ovVotes ? { ...withFields.votes, ...ovVotes } : withFields.votes,
+        votes: mergedVotes,
       };
     });
   }, [apiData.contrats, localContrats, contratOverrides, votesOverride]);
@@ -657,8 +710,8 @@ export default function App() {
 
   // Handlers
   const handleVote = useCallback(
-    async (contratId: string, memberId: string, status: VoteStatus) => {
-      // Update local state immediately so the UI always reflects the vote
+    async (contratId: string, memberId: string, status: VoteStatus | '') => {
+      // Update local state immediately so the UI always reflects the vote (or cleared vote)
       setVotesOverride((prev) => {
         const next = {
           ...prev,
@@ -682,6 +735,7 @@ export default function App() {
         ...(numeroContrat ? { Numero_Contrat: numeroContrat, numeroContrat } : {}),
         memberId,
         status,
+        statut: status,
       };
 
       let res = await postBandAction('vote', basePayload);
@@ -713,7 +767,10 @@ export default function App() {
       }
 
       if (res.ok) {
-        showToast('Enregistré sur Google Sheet', 'success');
+        showToast(
+          status === '' ? 'Vote retiré · Enregistré sur Google Sheet' : 'Enregistré sur Google Sheet',
+          'success'
+        );
       } else if (isNotFound(res.error)) {
         const label = existing?.titre
           ? `« ${existing.titre} » (ID ${resolvedId})`
@@ -725,7 +782,14 @@ export default function App() {
           'error'
         );
       } else {
-        const voteLabel = status === 'present' ? 'Présent' : status === 'incertain' ? 'Incertain' : 'Absent';
+        const voteLabel =
+          status === 'present'
+            ? 'Présent'
+            : status === 'incertain'
+            ? 'Incertain'
+            : status === 'absent'
+            ? 'Absent'
+            : 'Vote retiré';
         const cLabel = existing?.titre || (numeroContrat ? `#${numeroContrat}` : `ID ${resolvedId}`);
         setPendingSync(
           enqueuePendingSync({
