@@ -34,6 +34,7 @@ export const STORAGE_KEYS = {
   readNotifications: 'les_ziiics_read_notifications_v1',
   partitionsViewMode: 'les_ziiics_partitions_view_v1',
   agendaViewMode: 'les_ziiics_agenda_view_v1',
+  outilsPrefs: 'les_ziiics_outils_v1',
 } as const;
 
 export const PARTITIONS_CACHE_NAME = 'les-ziiics-partitions-v1';

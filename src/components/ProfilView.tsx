@@ -490,6 +490,7 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                   <option value="agenda">Agenda &amp; Sondages</option>
                   <option value="partitions">Partitions</option>
                   <option value="setlists">Setlists &amp; Live</option>
+                  <option value="outils">Outils</option>
                   <option value="profil">Profil</option>
                 </select>
               </label>

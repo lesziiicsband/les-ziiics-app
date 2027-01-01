@@ -1,4 +1,4 @@
-export type TabId = 'agenda' | 'partitions' | 'setlists' | 'profil';
+export type TabId = 'agenda' | 'partitions' | 'setlists' | 'outils' | 'profil';
 
 export type VoteStatus = 'present' | 'absent' | 'incertain';
 

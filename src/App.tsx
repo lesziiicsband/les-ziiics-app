@@ -56,6 +56,7 @@ import { BottomNav } from './components/BottomNav';
 import { AgendaView } from './components/AgendaView';
 import { PartitionsView, type SaveMorceauInput } from './components/PartitionsView';
 import { SetlistsView } from './components/SetlistsView';
+import { OutilsView } from './components/OutilsView';
 import { ProfilView } from './components/ProfilView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { NotificationsBell } from './components/NotificationsBell';
@@ -89,7 +90,13 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>(() => {
     try {
       const param = new URLSearchParams(window.location.search).get('tab');
-      if (param === 'agenda' || param === 'partitions' || param === 'setlists' || param === 'profil') {
+      if (
+        param === 'agenda' ||
+        param === 'partitions' ||
+        param === 'setlists' ||
+        param === 'outils' ||
+        param === 'profil'
+      ) {
         return param;
       }
     } catch {
@@ -173,6 +180,7 @@ export default function App() {
         rawTab === 'agenda' ||
         rawTab === 'partitions' ||
         rawTab === 'setlists' ||
+        rawTab === 'outils' ||
         rawTab === 'profil'
       ) {
         setActiveTab(rawTab);
@@ -1420,6 +1428,18 @@ export default function App() {
               pupitreSecondaire={effectivePupitreSecondaire}
               pdfZoom={prefs.pdfZoom}
               sortMode={prefs.repertoireSort}
+              cachedUrls={cachedUrls}
+              onCacheToggle={handleCacheToggle}
+              onPdfCached={refreshCachedUrls}
+            />
+          )}
+
+          {activeTab === 'outils' && (
+            <OutilsView
+              repertoire={allRepertoire}
+              pupitrePrincipal={effectivePupitrePrincipal}
+              pupitreSecondaire={effectivePupitreSecondaire}
+              pdfZoom={prefs.pdfZoom}
               cachedUrls={cachedUrls}
               onCacheToggle={handleCacheToggle}
               onPdfCached={refreshCachedUrls}
