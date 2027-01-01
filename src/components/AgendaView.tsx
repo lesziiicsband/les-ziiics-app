@@ -652,16 +652,21 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                             {stCfg.label}
                           </span>
                           <span
-                            className={`text-xs font-mono-num ${
-                              isSelected ? 'text-[#facc15]' : 'text-neutral-500 dark:text-neutral-400'
+                            className={`text-xs font-mono-num font-bold ${
+                              isSelected ? 'text-neutral-200' : 'text-neutral-700 dark:text-neutral-300'
                             }`}
                           >
-                            <span className="font-bold">#{c.numero}</span>
-                            <span aria-hidden="true"> · </span>
-                            <span>{formatFrenchDate(c.date)}</span>
+                            #{c.numero}
                           </span>
                         </div>
-                        <h3 className="mt-1.5 font-display text-xl font-bold tracking-tight truncate">
+                        <div
+                          className={`mt-1 text-xs font-mono-num font-bold ${
+                            isSelected ? 'text-[#facc15]' : 'text-[#ca8a04] dark:text-[#facc15]'
+                          }`}
+                        >
+                          {formatFrenchDate(c.date)}
+                        </div>
+                        <h3 className="mt-1 font-display text-xl font-bold tracking-tight truncate">
                           {c.titre}
                         </h3>
                         <p
@@ -747,12 +752,13 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
           {/* Sticky Stage-Style Header */}
           <header className="flex items-center justify-between gap-3 px-4 min-h-[64px] bg-[#0a0a0b] text-white border-b border-neutral-800 pt-safe shrink-0">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-xs font-mono-num text-[#facc15] font-bold truncate">
-                <span>CONTRAT #{activeContrat.numero}</span>
-                <span aria-hidden="true">·</span>
-                <span>{formatFrenchDate(activeContrat.date)}</span>
+              <div className="text-[11px] font-mono-num text-neutral-300 font-bold leading-tight truncate">
+                CONTRAT #{activeContrat.numero}
               </div>
-              <h2 className="font-display text-xl sm:text-2xl font-extrabold leading-tight truncate text-white">
+              <div className="text-xs font-mono-num text-[#facc15] font-bold leading-tight truncate">
+                {formatFrenchDate(activeContrat.date)}
+              </div>
+              <h2 className="mt-0.5 font-display text-xl sm:text-2xl font-extrabold leading-tight truncate text-white">
                 {activeContrat.titre}
               </h2>
             </div>
@@ -782,21 +788,15 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                     >
                       {activeStatutConfig.label}
                     </span>
-                    <span className="text-xs font-mono-num text-neutral-600 dark:text-neutral-400">
-                      <span className="font-bold text-[#ca8a04] dark:text-[#facc15]">
-                        Contrat #{activeContrat.numero}
-                      </span>
-                      <span aria-hidden="true"> · </span>
-                      <span>{formatFrenchDate(activeContrat.date)}</span>
-                      {activeContrat.source === 'local' && (
-                        <>
-                          <span aria-hidden="true"> · </span>
-                          <span>Local</span>
-                        </>
-                      )}
+                    <span className="text-xs font-mono-num font-bold text-neutral-700 dark:text-neutral-300">
+                      Contrat #{activeContrat.numero}
+                      {activeContrat.source === 'local' ? ' · Local' : ''}
                     </span>
                   </div>
-                  <h2 className="mt-2 font-display text-3xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-tight">
+                  <div className="mt-1.5 text-xs font-mono-num font-bold text-[#ca8a04] dark:text-[#facc15]">
+                    {formatFrenchDate(activeContrat.date)}
+                  </div>
+                  <h2 className="mt-1 font-display text-3xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-tight">
                     {activeContrat.titre}
                   </h2>
                   <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">

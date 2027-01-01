@@ -628,7 +628,7 @@
             }
             const rawType = pickStr(r, ['Type_Morceau', 'typeMorceau', 'Type', 'type', 'Categorie', 'Couleur'], '');
             const rawParolesVal = pickRaw(r, ['Paroles', 'paroles', 'Lyrics', 'lyrics']);
-            const parolesStr = rawParolesVal !== undefined && rawParolesVal !== null ? String(rawParolesVal).replace(/\r\n/g, '\n') : '';
+            const parolesStr = rawParolesVal !== undefined && rawParolesVal !== null ? String(rawParolesVal).replace(/\r\n?/g, '\n') : '';
             return {
               id: pickStr(r, ['ID', 'id', 'Code'], `PIECE-${numero}`),
               numero,
@@ -1649,7 +1649,7 @@
               titre: hasSheetTitle ? p.titre : (ov.titre ?? p.titre),
               style: p.style && p.style.trim() !== '' ? p.style : (ov.style !== undefined ? ov.style : p.style),
               annee: p.annee && p.annee.trim() !== '' ? p.annee : (ov.annee !== undefined ? ov.annee : p.annee),
-              paroles: p.paroles && p.paroles.trim() !== '' ? p.paroles : (ov.paroles !== undefined ? ov.paroles : p.paroles),
+              paroles: ov.paroles !== undefined ? ov.paroles : p.paroles,
               typeMorceau: p.typeMorceau !== undefined ? p.typeMorceau : ov.typeMorceau,
               partitions: ov.partitions ? { ...ov.partitions, ...p.partitions } : p.partitions,
             };
@@ -1801,8 +1801,28 @@
                 act.type === 'saveSetlist' || act.type === 'validateSetlist'
                   ? await postSetlistAction(act.type, act.payload)
                   : await postBandAction(act.type, act.payload);
-              if (res.ok) sentCount += 1;
-              else remaining.push({ ...act, lastError: res.error || 'Échec d’envoi' });
+              if (res.ok) {
+                sentCount += 1;
+                if (act.type === 'saveMorceau') {
+                  const sentNum = Number(act.payload.Numero);
+                  const rawSentParoles = act.payload.Paroles ?? act.payload.paroles;
+                  if (Number.isFinite(sentNum) && rawSentParoles !== undefined) {
+                    const sentParoles = String(rawSentParoles).replace(/\r\n?/g, '\n');
+                    const cleanSentParoles = sentParoles.trim() ? sentParoles : '';
+                    let ovChanged = false;
+                    for (const [pid, ov] of Object.entries(state.pieceOverrides)) {
+                      if (ov.numero === sentNum && ov.paroles === cleanSentParoles) {
+                        const updatedOv = { ...ov };
+                        delete updatedOv.paroles;
+                        ovChanged = true;
+                        if (Object.keys(updatedOv).length === 0) delete state.pieceOverrides[pid];
+                        else state.pieceOverrides[pid] = updatedOv;
+                      }
+                    }
+                    if (ovChanged) writeJson(STORAGE_KEYS.pieceOverrides, state.pieceOverrides);
+                  }
+                }
+              } else remaining.push({ ...act, lastError: res.error || 'Échec d’envoi' });
             }
             state.pendingSync = remaining;
             if (remaining.length === 0) state.confirmClearQueue = false;
@@ -1838,6 +1858,13 @@
             writeJson(STORAGE_KEYS.apiCache, fresh);
 
             if (fresh.repertoire.length) {
+              const pendingPieceNums = new Set();
+              for (const queued of state.pendingSync) {
+                if (queued.type === 'saveMorceau') {
+                  const qNum = Number(queued.payload.Numero);
+                  if (Number.isFinite(qNum)) pendingPieceNums.add(qNum);
+                }
+              }
               let ovChanged = false;
               for (const remote of fresh.repertoire) {
                 const ov = state.pieceOverrides[remote.id];
@@ -1861,7 +1888,7 @@
                   delete updatedOv.annee;
                   itemChanged = true;
                 }
-                if (remote.paroles && remote.paroles.trim() !== '' && updatedOv.paroles !== undefined) {
+                if (!pendingPieceNums.has(remote.numero) && updatedOv.paroles !== undefined) {
                   delete updatedOv.paroles;
                   itemChanged = true;
                 }
@@ -2168,7 +2195,7 @@
         async function doSaveMorceau(input) {
           const { existingId, Numero, Titre_Morceau, Style, Annee, paroles, typeMorceau, pupitre, lienPdf } = input;
           const cleanAnnee = String(Annee || '').trim();
-          const rawParoles = String(paroles || '').replace(/\r\n/g, '\n');
+          const rawParoles = String(paroles || '').replace(/\r\n?/g, '\n');
           const cleanParoles = rawParoles.trim() ? rawParoles : '';
           const safeType = normalizePieceType(typeMorceau);
           const sheetType = toSheetPieceType(safeType);
@@ -2207,8 +2234,19 @@
           const payload = { Numero, Titre_Morceau, Style, Annee: cleanAnnee, paroles: cleanParoles, Paroles: cleanParoles, typeMorceau: sheetType, Type: sheetType, pupitre, lienPdf };
           pushNotification('partition', `${existing ? 'Partition modifiée' : 'Nouvelle partition'} : #${Numero} ${Titre_Morceau}${pupitre ? ` (${pupitre})` : ''}`);
           const res = await postBandAction('saveMorceau', payload);
-          if (res.ok) showToast('Enregistré sur Google Sheet', 'success');
-          else {
+          if (res.ok) {
+            if (existing && existing.source === 'api') {
+              const ov = state.pieceOverrides[existing.id];
+              if (ov && ov.paroles === cleanParoles) {
+                const updatedOv = { ...ov };
+                delete updatedOv.paroles;
+                if (Object.keys(updatedOv).length === 0) delete state.pieceOverrides[existing.id];
+                else state.pieceOverrides[existing.id] = updatedOv;
+                writeJson(STORAGE_KEYS.pieceOverrides, state.pieceOverrides);
+              }
+            }
+            showToast('Enregistré sur Google Sheet', 'success');
+          } else {
             enqueue('saveMorceau', payload, `#${Numero} ${Titre_Morceau}${pupitre ? ` (${pupitre})` : ''}`, res.error || 'Hors-ligne');
             showToast(`Erreur d’envoi Google Sheet : ${res.error || 'hors-ligne'}`, 'error');
           }
@@ -2421,9 +2459,10 @@
                     <div class="min-w-0 flex-1">
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="px-2 py-0.5 rounded-md border text-[11px] font-bold ${isSel ? st.clsDark : st.cls}">${esc(st.label)}</span>
-                        <span class="text-xs font-mono-num ${isSel ? 'text-[#facc15]' : 'text-neutral-500 dark:text-neutral-400'}"><b>#${esc(c.numero)}</b> · ${esc(formatFrDate(c.date))}</span>
+                        <span class="text-xs font-mono-num font-bold ${isSel ? 'text-neutral-200' : 'text-neutral-700 dark:text-neutral-300'}">#${esc(c.numero)}</span>
                       </div>
-                      <h3 class="mt-1.5 font-display text-xl font-bold truncate">${esc(c.titre)}</h3>
+                      <div class="mt-1 text-xs font-mono-num font-bold ${isSel ? 'text-[#facc15]' : 'text-[#ca8a04] dark:text-[#facc15]'}">${esc(formatFrDate(c.date))}</div>
+                      <h3 class="mt-1 font-display text-xl font-bold truncate">${esc(c.titre)}</h3>
                       <p class="mt-0.5 text-xs truncate ${isSel ? 'text-neutral-300' : 'text-neutral-600 dark:text-neutral-400'}">${esc(c.lieu || 'Lieu à confirmer')}${cardTarif ? ' · ' + esc(formatTarif(cardTarif)) : ''}</p>
                     </div>
                     <div class="flex flex-col items-end shrink-0 gap-1.5">
@@ -2482,9 +2521,10 @@
                 <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="px-2.5 py-0.5 rounded-md border text-xs font-bold ${st.cls}">${esc(st.label)}</span>
-                    <span class="text-xs font-mono-num text-neutral-500 dark:text-neutral-400"><b class="text-[#ca8a04] dark:text-[#facc15]">Contrat #${esc(active.numero)}</b> · ${esc(formatFrDate(active.date))}</span>
+                    <span class="text-xs font-mono-num font-bold text-neutral-700 dark:text-neutral-300">Contrat #${esc(active.numero)}${active.source === 'local' ? ' · Local' : ''}</span>
                   </div>
-                  <h2 class="mt-2 font-display text-3xl font-extrabold leading-tight">${esc(active.titre)}</h2>
+                  <div class="mt-1.5 text-xs font-mono-num font-bold text-[#ca8a04] dark:text-[#facc15]">${esc(formatFrDate(active.date))}</div>
+                  <h2 class="mt-1 font-display text-3xl font-extrabold leading-tight">${esc(active.titre)}</h2>
                   <p class="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">${esc(st.desc)}</p>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
@@ -2576,12 +2616,9 @@
             ? `<div role="dialog" aria-modal="true" aria-label="Détails du contrat #${esc(active.numero)} : ${esc(active.titre)}" class="fixed inset-0 z-[55] flex flex-col bg-neutral-100 dark:bg-[#0a0a0b]">
                 <header class="flex items-center justify-between gap-3 px-4 min-h-[64px] bg-[#0a0a0b] text-white border-b border-neutral-800 pt-safe shrink-0">
                   <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-2 text-xs font-mono-num text-[#facc15] font-bold truncate">
-                      <span>CONTRAT #${esc(active.numero)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>${esc(formatFrDate(active.date))}</span>
-                    </div>
-                    <h2 class="font-display text-xl sm:text-2xl font-extrabold leading-tight truncate text-white">${esc(active.titre)}</h2>
+                    <div class="text-[11px] font-mono-num text-neutral-300 font-bold leading-tight truncate">CONTRAT #${esc(active.numero)}</div>
+                    <div class="text-xs font-mono-num text-[#facc15] font-bold leading-tight truncate">${esc(formatFrDate(active.date))}</div>
+                    <h2 class="mt-0.5 font-display text-xl sm:text-2xl font-extrabold leading-tight truncate text-white">${esc(active.titre)}</h2>
                   </div>
                   <button type="button" data-action="close-contrat-detail" aria-label="Fermer les détails du contrat" class="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold inline-flex items-center gap-1.5 hover:bg-[#eab308] shrink-0">✕ Quitter</button>
                 </header>
@@ -3849,7 +3886,7 @@
               Titre_Morceau: String(fd.get('Titre_Morceau') || '').trim(),
               Style: String(fd.get('Style') || '').trim(),
               Annee: String(fd.get('Annee') || '').trim(),
-              paroles: String(fd.get('paroles') || '').replace(/\r\n/g, '\n'),
+              paroles: String(fd.get('paroles') || '').replace(/\r\n?/g, '\n'),
               typeMorceau: String(fd.get('typeMorceau') || 'standard').trim(),
               pupitre: String(fd.get('pupitre') || '').trim(),
               lienPdf: normalizeDriveShareUrl(String(fd.get('lienPdf') || '')).url,
@@ -3951,11 +3988,20 @@
           const cardEl = handle.closest('li[data-set-item-idx]');
           const listEl = document.getElementById('active-set-list');
           if (!cardEl || !listEl) return;
+          const cards = Array.from(listEl.querySelectorAll('li[data-set-item-idx]'));
+          if (cards.length < 2) return;
           e.preventDefault();
+          try { handle.setPointerCapture(e.pointerId); } catch {}
           const fromIdx = +handle.dataset.idx;
           const cid = handle.dataset.cid;
+          const startScrollY = window.scrollY;
+          const rects = cards.map((c) => c.getBoundingClientRect());
+          const restingMids = rects.map((r) => r.top + r.height / 2 + startScrollY);
+          const gap = rects.length > 1 ? Math.max(0, Math.round(rects[1].top - rects[0].bottom)) : 8;
+          const shiftDistance = rects[fromIdx].height + gap;
+          cardEl.style.transition = 'none';
           cardEl.classList.add('relative', 'z-30', 'shadow-xl', 'ring-2', 'ring-[#facc15]', 'opacity-95');
-          activeSetDrag = { pointerId: e.pointerId, fromIdx, overIdx: fromIdx, cid, startY: e.clientY, startScrollY: window.scrollY, cardEl, listEl };
+          activeSetDrag = { pointerId: e.pointerId, handle, fromIdx, overIdx: fromIdx, cid, startY: e.clientY, startScrollY, cardEl, listEl, cards, restingMids, shiftDistance };
         });
         window.addEventListener('pointermove', (e) => {
           if (!activeSetDrag || e.pointerId !== activeSetDrag.pointerId) return;
@@ -3963,20 +4009,23 @@
           if (e.clientY < 80) window.scrollBy(0, -10);
           else if (e.clientY > window.innerHeight - 80) window.scrollBy(0, 10);
           const dy = (e.clientY - activeSetDrag.startY) + (window.scrollY - activeSetDrag.startScrollY);
+          activeSetDrag.cardEl.style.transition = 'none';
           activeSetDrag.cardEl.style.transform = `translate3d(0, ${dy}px, 0) scale(1.02)`;
-          const cards = Array.from(activeSetDrag.listEl.querySelectorAll('li[data-set-item-idx]'));
+          const pointerDocY = e.clientY + window.scrollY;
           let nextOver = activeSetDrag.fromIdx;
-          for (let i = 0; i < cards.length; i++) {
-            const rect = cards[i].getBoundingClientRect();
-            if (e.clientY < rect.top + rect.height / 2) { nextOver = i; break; }
-            nextOver = i;
+          for (let i = 0; i < activeSetDrag.restingMids.length; i++) {
+            if (i === activeSetDrag.fromIdx) continue;
+            if (i < activeSetDrag.fromIdx && pointerDocY < activeSetDrag.restingMids[i]) { nextOver = i; break; }
+            if (i > activeSetDrag.fromIdx && pointerDocY > activeSetDrag.restingMids[i]) { nextOver = i; }
           }
           if (nextOver !== activeSetDrag.overIdx) {
-            cards.forEach((c, idx) => {
-              const mark = idx === nextOver && idx !== activeSetDrag.fromIdx;
-              c.classList.toggle('ring-2', mark);
-              c.classList.toggle('ring-[#facc15]/60', mark);
-              c.classList.toggle('border-[#facc15]', mark);
+            activeSetDrag.cards.forEach((c, i) => {
+              if (i === activeSetDrag.fromIdx) return;
+              let offset = 0;
+              if (nextOver > activeSetDrag.fromIdx && i > activeSetDrag.fromIdx && i <= nextOver) offset = -activeSetDrag.shiftDistance;
+              else if (nextOver < activeSetDrag.fromIdx && i >= nextOver && i < activeSetDrag.fromIdx) offset = activeSetDrag.shiftDistance;
+              c.style.transition = 'transform 150ms cubic-bezier(0.22, 1, 0.36, 1)';
+              c.style.transform = offset ? `translate3d(0, ${offset}px, 0)` : '';
             });
             activeSetDrag.overIdx = nextOver;
           }
@@ -3985,10 +4034,11 @@
           if (!activeSetDrag || e.pointerId !== activeSetDrag.pointerId) return;
           const d = activeSetDrag;
           activeSetDrag = null;
-          d.cardEl.style.transform = '';
-          d.cardEl.classList.remove('relative', 'z-30', 'shadow-xl', 'ring-2', 'ring-[#facc15]', 'opacity-95');
-          d.listEl.querySelectorAll('li[data-set-item-idx]').forEach((c) => {
-            c.classList.remove('ring-2', 'ring-[#facc15]/60', 'border-[#facc15]');
+          try { if (d.handle.hasPointerCapture(e.pointerId)) d.handle.releasePointerCapture(e.pointerId); } catch {}
+          d.cards.forEach((c) => {
+            c.style.transform = '';
+            c.style.transition = '';
+            c.classList.remove('relative', 'z-30', 'shadow-xl', 'ring-2', 'ring-[#facc15]', 'opacity-95');
           });
           if (e.type === 'pointerup' && d.overIdx !== d.fromIdx) {
             const cur = (state.setlists[d.cid] && state.setlists[d.cid].sets) || [];

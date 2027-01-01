@@ -264,9 +264,13 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
 
   const startPointerDrag = useCallback((e: React.PointerEvent<HTMLElement>, fromIdx: number) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const cardEl = e.currentTarget.closest('li[data-set-item-idx]') as HTMLElement | null;
+    const handleEl = e.currentTarget;
+    const cardEl = handleEl.closest('li[data-set-item-idx]') as HTMLElement | null;
     const listEl = setListRef.current;
     if (!cardEl || !listEl) return;
+
+    const cards = Array.from(listEl.querySelectorAll<HTMLElement>('li[data-set-item-idx]'));
+    if (cards.length < 2) return;
 
     e.preventDefault();
     if (pointerDragCleanupRef.current) {
@@ -274,11 +278,42 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
     }
 
     const pointerId = e.pointerId;
+    try {
+      handleEl.setPointerCapture(pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
+
     const startY = e.clientY;
     const startScrollY = window.scrollY;
+
+    // Snapshot resting positions (in document coordinates) before any transform is applied
+    const rects = cards.map((c) => c.getBoundingClientRect());
+    const restingMids = rects.map((r) => r.top + r.height / 2 + startScrollY);
+    const draggedHeight = rects[fromIdx].height;
+    const gap =
+      rects.length > 1
+        ? Math.max(0, Math.round(rects[1].top - rects[0].bottom))
+        : 8;
+    const shiftDistance = draggedHeight + gap;
+
     let overIdx = fromIdx;
     setDragIndex(fromIdx);
     setDragOverIndex(fromIdx);
+
+    const updateSiblingShifts = (targetIdx: number) => {
+      cards.forEach((c, i) => {
+        if (i === fromIdx) return;
+        let offset = 0;
+        if (targetIdx > fromIdx && i > fromIdx && i <= targetIdx) {
+          offset = -shiftDistance;
+        } else if (targetIdx < fromIdx && i >= targetIdx && i < fromIdx) {
+          offset = shiftDistance;
+        }
+        c.style.transition = 'transform 150ms cubic-bezier(0.22, 1, 0.36, 1)';
+        c.style.transform = offset ? `translate3d(0, ${offset}px, 0)` : '';
+      });
+    };
 
     const handleMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
@@ -290,24 +325,29 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         window.scrollBy(0, 10);
       }
 
-      const dy = (ev.clientY - startY) + (window.scrollY - startScrollY);
+      const scrollDelta = window.scrollY - startScrollY;
+      const dy = ev.clientY - startY + scrollDelta;
+      cardEl.style.transition = 'none';
       cardEl.style.transform = `translate3d(0, ${dy}px, 0) scale(1.02)`;
 
-      const cards = Array.from(listEl.querySelectorAll<HTMLElement>('li[data-set-item-idx]'));
-      if (cards.length === 0) return;
+      const pointerDocY = ev.clientY + window.scrollY;
+      // Symmetric bidirectional target lookup against pre-drag resting midpoints
       let nextOver = fromIdx;
-      for (let i = 0; i < cards.length; i++) {
-        const rect = cards[i].getBoundingClientRect();
-        const mid = rect.top + rect.height / 2;
-        if (ev.clientY < mid) {
+      for (let i = 0; i < restingMids.length; i++) {
+        if (i === fromIdx) continue;
+        if (i < fromIdx && pointerDocY < restingMids[i]) {
           nextOver = i;
           break;
         }
-        nextOver = i;
+        if (i > fromIdx && pointerDocY > restingMids[i]) {
+          nextOver = i;
+        }
       }
+
       if (nextOver !== overIdx) {
         overIdx = nextOver;
         setDragOverIndex(nextOver);
+        updateSiblingShifts(nextOver);
       }
     };
 
@@ -335,7 +375,17 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
-      cardEl.style.transform = '';
+      try {
+        if (handleEl.hasPointerCapture(pointerId)) {
+          handleEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+      cards.forEach((c) => {
+        c.style.transform = '';
+        c.style.transition = '';
+      });
       setDragIndex(null);
       setDragOverIndex(null);
       pointerDragCleanupRef.current = null;

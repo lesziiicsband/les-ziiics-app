@@ -282,6 +282,32 @@ export default function App() {
               : await postBandAction(action.type, action.payload);
           if (res.ok) {
             sentCount += 1;
+            if (action.type === 'saveMorceau') {
+              const sentNum = Number(action.payload.Numero);
+              const rawSentParoles = action.payload.Paroles ?? action.payload.paroles;
+              if (Number.isFinite(sentNum) && rawSentParoles !== undefined) {
+                const sentParoles = String(rawSentParoles).replace(/\r\n?/g, '\n');
+                const cleanSentParoles = sentParoles.trim() ? sentParoles : '';
+                setPieceOverrides((prev) => {
+                  let changed = false;
+                  const next = { ...prev };
+                  for (const [pid, ov] of Object.entries(next)) {
+                    if (ov.numero === sentNum && ov.paroles === cleanSentParoles) {
+                      const updatedOv = { ...ov };
+                      delete updatedOv.paroles;
+                      changed = true;
+                      if (Object.keys(updatedOv).length === 0) delete next[pid];
+                      else next[pid] = updatedOv;
+                    }
+                  }
+                  if (changed) {
+                    savePieceOverrides(next);
+                    return next;
+                  }
+                  return prev;
+                });
+              }
+            }
           } else {
             remaining.push({
               ...action,
@@ -329,6 +355,13 @@ export default function App() {
 
         // Give Google Sheet data priority: clear stale local overrides for fields provided by the Sheet
         if (fresh.repertoire.length > 0) {
+          const pendingPieceNums = new Set<number>();
+          for (const queued of loadPendingSync()) {
+            if (queued.type === 'saveMorceau') {
+              const qNum = Number(queued.payload.Numero);
+              if (Number.isFinite(qNum)) pendingPieceNums.add(qNum);
+            }
+          }
           setPieceOverrides((prev) => {
             let changed = false;
             const next = { ...prev };
@@ -354,7 +387,7 @@ export default function App() {
                 delete updatedOv.annee;
                 itemChanged = true;
               }
-              if (remote.paroles && remote.paroles.trim() !== '' && updatedOv.paroles !== undefined) {
+              if (!pendingPieceNums.has(remote.numero) && updatedOv.paroles !== undefined) {
                 delete updatedOv.paroles;
                 itemChanged = true;
               }
@@ -513,12 +546,7 @@ export default function App() {
             : ov.annee !== undefined
               ? ov.annee
               : p.annee,
-        paroles:
-          p.paroles && p.paroles.trim() !== ''
-            ? p.paroles
-            : ov.paroles !== undefined
-              ? ov.paroles
-              : p.paroles,
+        paroles: ov.paroles !== undefined ? ov.paroles : p.paroles,
         typeMorceau: p.typeMorceau !== undefined ? p.typeMorceau : ov.typeMorceau,
         partitions: ov.partitions ? { ...ov.partitions, ...p.partitions } : p.partitions,
       };
@@ -842,7 +870,7 @@ export default function App() {
       const { existingPieceId, Numero, Titre_Morceau, Style, Annee, paroles, typeMorceau, pupitre, lienPdf } =
         input;
       const cleanAnnee = (Annee || '').trim();
-      const rawParoles = (paroles || '').replace(/\r\n/g, '\n');
+      const rawParoles = (paroles || '').replace(/\r\n?/g, '\n');
       const cleanParoles = rawParoles.trim() ? rawParoles : '';
       const safeType = normalizePieceType(typeMorceau);
       const sheetType = toSheetPieceType(safeType);
@@ -958,6 +986,19 @@ export default function App() {
       );
       const res = await postBandAction('saveMorceau', apiPayload);
       if (res.ok) {
+        if (existing && existing.source === 'api') {
+          setPieceOverrides((prev) => {
+            const ov = prev[existing.id];
+            if (!ov || ov.paroles !== cleanParoles) return prev;
+            const next = { ...prev };
+            const updatedOv = { ...ov };
+            delete updatedOv.paroles;
+            if (Object.keys(updatedOv).length === 0) delete next[existing.id];
+            else next[existing.id] = updatedOv;
+            savePieceOverrides(next);
+            return next;
+          });
+        }
         showToast('Enregistré sur Google Sheet', 'success');
       } else {
         setPendingSync(

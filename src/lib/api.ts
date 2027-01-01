@@ -196,7 +196,7 @@ function normalizePiece(row: RawRow, index: number): RepertoirePiece {
   const rawParolesVal = pickRaw(row, ['Paroles', 'paroles', 'Lyrics', 'lyrics']);
   const paroles =
     rawParolesVal !== undefined && rawParolesVal !== null
-      ? String(rawParolesVal).replace(/\r\n/g, '\n')
+      ? String(rawParolesVal).replace(/\r\n?/g, '\n')
       : '';
 
   return {

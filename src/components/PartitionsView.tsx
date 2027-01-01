@@ -292,7 +292,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
       Titre_Morceau: newTitle.trim(),
       Style: newStyle.trim(),
       Annee: newAnnee.trim(),
-      paroles: newParoles.replace(/\r\n/g, '\n'),
+      paroles: newParoles.replace(/\r\n?/g, '\n'),
       typeMorceau: newType,
       pupitre: newPupitre,
       lienPdf: normalizedPdf,
