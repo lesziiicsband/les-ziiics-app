@@ -68,10 +68,17 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   onCacheToggle,
   onPdfCached,
 }) => {
+  const confirmedContrats = useMemo(
+    () => contrats.filter((c) => c.statut === 'Confirmé'),
+    [contrats]
+  );
+
   const effectiveContratId =
-    selectedContratId && (selectedContratId === FREE_SESSION_ID || contrats.some((c) => c.id === selectedContratId))
+    selectedContratId &&
+    (selectedContratId === FREE_SESSION_ID ||
+      confirmedContrats.some((c) => c.id === selectedContratId))
       ? selectedContratId
-      : contrats[0]?.id ?? FREE_SESSION_ID;
+      : confirmedContrats[0]?.id ?? FREE_SESSION_ID;
 
   const currentSetlistRecord = setlists[effectiveContratId];
   const isValidated = Boolean(currentSetlistRecord?.validated);
@@ -88,7 +95,6 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   );
 
   const [activeSetIdx, setActiveSetIdx] = useState(0);
-  const [quickNum, setQuickNum] = useState('');
   const [repSearch, setRepSearch] = useState('');
   const [stageMode, setStageMode] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -159,7 +165,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   const safeSetIdx = Math.min(activeSetIdx, currentSets.length - 1);
   const activeSet = currentSets[safeSetIdx];
 
-  const activeContratObj = contrats.find((c) => c.id === effectiveContratId);
+  const activeContratObj = confirmedContrats.find((c) => c.id === effectiveContratId);
 
   const sortedRepertoire = useMemo(() => {
     const q = normalizeText(repSearch);
@@ -177,12 +183,6 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         : a.numero - b.numero
     );
   }, [repertoire, repSearch, sortMode]);
-
-  const quickMatch = useMemo(() => {
-    const n = parseInt(quickNum.trim(), 10);
-    if (!Number.isFinite(n) || n <= 0) return null;
-    return repertoire.find((p) => p.numero === n) ?? null;
-  }, [quickNum, repertoire]);
 
   const placedPartsMap = useMemo(() => {
     const byId = new Map<string, Set<number>>();
@@ -240,27 +240,6 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
       idx === safeSetIdx ? { ...s, items: [...s.items, newItem] } : s
     );
     saveSets(next);
-  };
-
-  const handleQuickAddSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const n = parseInt(quickNum.trim(), 10);
-    if (!Number.isFinite(n) || n <= 0) return;
-
-    if (quickMatch) {
-      addItemToActiveSet({
-        id: quickMatch.id,
-        numero: quickMatch.numero,
-        titre: quickMatch.titre,
-      });
-    } else {
-      addItemToActiveSet({
-        id: `num-${n}`,
-        numero: n,
-        titre: `Morceau #${n}`,
-      });
-    }
-    setQuickNum('');
   };
 
   const removeItem = (instanceId: string) => {
@@ -520,24 +499,43 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           />
         </div>
 
-        {/* Stage Set Switcher */}
+        {/* Stage Set Switcher (adaptive, no horizontal scroll) */}
         {currentSets.length > 1 && (
-          <div className="flex gap-2 px-4 py-2.5 border-b border-neutral-800 overflow-x-auto shrink-0">
+          <div className="flex items-stretch gap-1.5 px-3 py-2 border-b border-neutral-800 shrink-0">
             {currentSets.map((s, idx) => {
               const p = s.items.filter((i) => i.played).length;
               const isAct = idx === safeSetIdx;
+              const isDense = currentSets.length >= 4;
+              const isMedium = currentSets.length === 3;
               return (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => setActiveSetIdx(idx)}
-                  className={`min-h-[44px] px-4 rounded-xl text-sm font-bold whitespace-nowrap shrink-0 transition ${
+                  aria-label={`${s.name} (${p}/${s.items.length})`}
+                  className={`flex-1 min-w-0 h-[44px] px-1.5 sm:px-3 rounded-xl font-bold transition flex items-center justify-center ${
+                    isDense ? 'flex-col gap-0.5 leading-none' : 'gap-1'
+                  } ${
                     isAct
                       ? 'bg-[#facc15] text-[#0a0a0b]'
                       : 'bg-neutral-900 text-neutral-300 border border-neutral-700'
                   }`}
                 >
-                  {s.name} ({p}/{s.items.length})
+                  <span className={`${isDense ? 'text-xs' : 'text-xs sm:text-sm'} truncate`}>
+                    {isDense ? (
+                      `P${idx + 1}`
+                    ) : isMedium ? (
+                      <>
+                        <span className="sm:hidden">P{idx + 1}</span>
+                        <span className="hidden sm:inline">{s.name}</span>
+                      </>
+                    ) : (
+                      s.name
+                    )}
+                  </span>
+                  <span className={`font-mono-num opacity-80 ${isDense ? 'text-[10px]' : 'text-[11px]'}`}>
+                    {isDense ? `${p}/${s.items.length}` : `(${p}/${s.items.length})`}
+                  </span>
                 </button>
               );
             })}
@@ -660,49 +658,57 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-none">
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-none truncate min-w-0">
             Setlists &amp; Live
           </h1>
-          <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">
-            1 à 5 parties maximum · Modification rapide avant de jouer
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={totalItems === 0}
-            onClick={() => onValidateSetlist(effectiveContratId, currentSets)}
-            title={
-              totalItems === 0
-                ? 'Ajoutez au moins un morceau pour valider'
-                : isValidated
-                ? 'Setlist prête — cliquer pour renvoyer la notification'
-                : 'Valider la setlist et notifier les musiciens'
-            }
-            className={`inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl text-sm font-bold active:scale-[0.98] transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
-              isValidated
-                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                : 'bg-[#0a0a0b] text-white dark:bg-white dark:text-[#0a0a0b] hover:opacity-90'
-            }`}
-          >
-            <Check className="w-4 h-4 stroke-[2.5]" />
-            <span>Validé</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={totalItems === 0}
+              onClick={() => onValidateSetlist(effectiveContratId, currentSets)}
+              aria-label={
+                isValidated
+                  ? 'Setlist validée — cliquer pour renvoyer la notification'
+                  : 'Valider la setlist et notifier les musiciens'
+              }
+              title={
+                totalItems === 0
+                  ? 'Ajoutez au moins un morceau pour valider'
+                  : isValidated
+                  ? 'Setlist prête — cliquer pour renvoyer la notification'
+                  : 'Valider la setlist et notifier les musiciens'
+              }
+              className={`inline-flex items-center gap-1 min-h-[32px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold active:scale-[0.98] transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                isValidated
+                  ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+                  : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-neutral-800 dark:text-neutral-200 hover:border-neutral-400 dark:hover:border-neutral-500'
+              }`}
+            >
+              <Check className="w-3.5 h-3.5 stroke-[2.25] shrink-0" />
+              <span>{isValidated ? 'Validé' : 'Valider'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setStageMode(true)}
-            className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap"
-          >
-            <Play className="w-4 h-4 fill-current" />
-            <span>Mode scène</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setStageMode(true)}
+              aria-label="Ouvrir le mode scène"
+              title="Mode scène"
+              className="inline-flex items-center gap-1 min-h-[32px] px-2.5 sm:px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] hover:text-neutral-950 dark:hover:text-[#facc15] active:scale-[0.98] transition whitespace-nowrap"
+            >
+              <Play className="w-3 h-3 fill-current shrink-0" />
+              <span className="sm:hidden">Scène</span>
+              <span className="hidden sm:inline">Mode scène</span>
+            </button>
+          </div>
         </div>
+        <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 truncate">
+          1 à 5 parties maximum · Modification rapide avant de jouer
+        </p>
       </div>
 
       {isValidated && (
@@ -712,7 +718,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         </div>
       )}
 
-      {/* Contract Selector */}
+      {/* Contract Selector (Confirmé + Session libre only) */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <label className="flex-1 min-w-0">
           <span className="sr-only">Contrat sélectionné</span>
@@ -724,7 +730,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
             }}
             className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-semibold text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
           >
-            {contrats.map((c) => (
+            {confirmedContrats.map((c) => (
               <option key={c.id} value={c.id}>
                 Contrat #{c.numero} — {c.titre}
               </option>
@@ -734,48 +740,80 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         </label>
       </div>
 
-      {/* 1 to 5 Sets Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      {/* 1 to 5 Sets Tabs (adaptive, no horizontal scroll) */}
+      <div className="flex items-stretch gap-1.5">
         {currentSets.map((s, idx) => {
           const isAct = idx === safeSetIdx;
+          const totalParts = currentSets.length;
+          const isDense = totalParts >= 4;
+          const isMedium = totalParts === 3;
           return (
-            <div key={s.id} className="inline-flex items-center shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveSetIdx(idx)}
-                className={`min-h-[44px] px-4 rounded-xl text-sm font-bold transition whitespace-nowrap ${
-                  isAct
-                    ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
-                    : 'bg-white dark:bg-[#121215] text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800 hover:border-[#eab308]'
-                }`}
-              >
-                {s.name}
-                <span className="ml-1.5 font-mono-num text-xs opacity-75">
-                  ({s.items.length})
-                </span>
-              </button>
-              {isAct && currentSets.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => removeSetPart(idx)}
-                  aria-label={`Supprimer ${s.name}`}
-                  className="ml-1 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 transition"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setActiveSetIdx(idx)}
+              aria-label={`${s.name} (${s.items.length} morceaux)`}
+              className={`flex-1 min-w-0 h-[42px] px-1.5 sm:px-3 rounded-xl font-bold transition flex items-center justify-center ${
+                isDense ? 'flex-col gap-0.5 leading-none' : 'gap-1'
+              } ${
+                isAct
+                  ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
+                  : 'bg-white dark:bg-[#121215] text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800 hover:border-[#eab308]'
+              }`}
+            >
+              <span className={`${isDense ? 'text-xs' : totalParts === 1 ? 'text-sm' : 'text-xs sm:text-sm'} truncate`}>
+                {isDense ? (
+                  `P${idx + 1}`
+                ) : isMedium ? (
+                  <>
+                    <span className="sm:hidden">P{idx + 1}</span>
+                    <span className="hidden sm:inline">{s.name}</span>
+                  </>
+                ) : totalParts === 2 ? (
+                  <>
+                    <span className="sm:hidden">P{idx + 1}</span>
+                    <span className="hidden sm:inline">{s.name}</span>
+                  </>
+                ) : (
+                  s.name
+                )}
+              </span>
+              <span className={`font-mono-num opacity-75 ${isDense ? 'text-[10px]' : 'text-[11px]'}`}>
+                {isDense ? s.items.length : `(${s.items.length})`}
+              </span>
+            </button>
           );
         })}
+
+        {currentSets.length > 1 && (
+          <button
+            type="button"
+            onClick={() => removeSetPart(safeSetIdx)}
+            aria-label={`Supprimer ${activeSet.name}`}
+            title={`Supprimer ${activeSet.name}`}
+            className="h-[42px] w-[36px] shrink-0 flex items-center justify-center rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 transition"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         {currentSets.length < MAX_SETS && (
           <button
             type="button"
             onClick={addSetPart}
-            className="min-h-[44px] px-3.5 rounded-xl border border-dashed border-neutral-400 dark:border-neutral-600 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:border-[#eab308] hover:text-[#ca8a04] dark:hover:text-[#facc15] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            aria-label={`Ajouter une partie (${currentSets.length}/${MAX_SETS})`}
+            title={`Ajouter partie (${currentSets.length}/${MAX_SETS})`}
+            className={`h-[42px] rounded-xl border border-dashed border-neutral-400 dark:border-neutral-600 text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:border-[#eab308] hover:text-[#ca8a04] dark:hover:text-[#facc15] inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition ${
+              currentSets.length >= 3 ? 'w-[42px] px-0' : 'px-2.5 sm:px-3.5'
+            }`}
           >
-            <Plus className="w-4 h-4" />
-            <span>Ajouter partie ({currentSets.length}/{MAX_SETS})</span>
+            <Plus className="w-4 h-4 shrink-0" />
+            {currentSets.length < 3 && (
+              <>
+                <span className="sm:hidden">{currentSets.length}/{MAX_SETS}</span>
+                <span className="hidden sm:inline">Ajouter partie ({currentSets.length}/{MAX_SETS})</span>
+              </>
+            )}
           </button>
         )}
       </div>
@@ -784,40 +822,8 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Active Set Builder */}
         <section className="xl:col-span-7 rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 space-y-4">
-          {/* Ultra-fast add by number */}
-          <form onSubmit={handleQuickAddSubmit} className="flex gap-2">
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              value={quickNum}
-              onChange={(e) => setQuickNum(e.target.value)}
-              placeholder="N° du morceau (ex. 12)"
-              className="flex-1 min-w-0 min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-base font-mono-num font-bold text-neutral-950 dark:text-white placeholder:font-sans placeholder:font-normal placeholder:text-neutral-400 focus:outline-none focus:border-[#eab308]"
-            />
-            <button
-              type="submit"
-              className="min-h-[48px] px-5 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.98] transition whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>Ajouter</span>
-            </button>
-          </form>
-
-          {quickNum.trim() !== '' && (
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 -mt-2 px-1">
-              {quickMatch ? (
-                <>
-                  Trouvé : <strong className="text-neutral-950 dark:text-white">{quickMatch.titre}</strong>
-                </>
-              ) : (
-                'Numéro libre : sera ajouté sous le libellé « Morceau #' + quickNum.trim() + ' »'
-              )}
-            </div>
-          )}
-
           {/* Set Header Info */}
-          <div className="flex items-center justify-between pt-1">
+          <div className="flex items-center justify-between">
             <h2 className="font-display text-2xl font-bold text-neutral-950 dark:text-white">
               {activeSet.name}
             </h2>
@@ -833,7 +839,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                 Aucun morceau dans {activeSet.name}
               </p>
               <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                Tapez un numéro ci-dessus ou choisissez dans le répertoire annuel.
+                Ajoutez des morceaux depuis le répertoire annuel.
               </p>
             </div>
           ) : (
@@ -987,7 +993,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           {sortedRepertoire.length === 0 ? (
             <p className="py-6 text-sm text-neutral-500 dark:text-neutral-400">
               {repertoire.length === 0
-                ? 'Le répertoire du Google Sheet est vide. Vous pouvez déjà composer votre setlist en saisissant des numéros à gauche.'
+                ? 'Le répertoire du Google Sheet est vide pour le moment.'
                 : 'Aucun morceau ne correspond au filtre.'}
             </p>
           ) : (

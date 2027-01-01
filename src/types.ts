@@ -8,6 +8,8 @@ export type TextSize = 'normal' | 'large' | 'xlarge';
 
 export type RepertoireSort = 'numero' | 'titre';
 
+export type ViewMode = 'list' | 'compact';
+
 export type PupitreGroupKey =
   | 'trompettes'
   | 'sax_altos'
@@ -106,6 +108,8 @@ export interface UserPreferences {
   pdfZoom: number;
   defaultTab: TabId;
   repertoireSort: RepertoireSort;
+  defaultPartitionsView: ViewMode;
+  defaultAgendaView: ViewMode;
   notificationsEnabled: boolean;
   notificationCategories: Record<NotificationCategory, boolean>;
 }

@@ -146,6 +146,8 @@
           pdfZoom: 100,
           defaultTab: 'agenda',
           repertoireSort: 'numero',
+          defaultPartitionsView: 'list',
+          defaultAgendaView: 'list',
           notificationsEnabled: false,
           notificationCategories: { contrat: true, partition: true, setlist: true },
         };
@@ -250,6 +252,14 @@
             month: 'short',
             year: 'numeric',
           }).format(new Date(ts));
+        };
+
+        const formatShortFrDate = (dateStr) => {
+          if (!dateStr) return 'À confirmer';
+          const ts = parseDateTs(dateStr);
+          if (ts === Infinity) return String(dateStr);
+          const d = new Date(ts);
+          return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
         };
 
         const formatSyncTime = (iso) => {
@@ -1180,9 +1190,12 @@
           prefs: (() => {
             const saved = readJson(STORAGE_KEYS.prefs, {});
             const sc = saved && saved.notificationCategories ? saved.notificationCategories : {};
+            const readLegacyView = (k) => { try { return localStorage.getItem(k) === 'compact' ? 'compact' : 'list'; } catch { return 'list'; } };
             return {
               ...DEFAULT_PREFS,
               ...saved,
+              defaultPartitionsView: saved && (saved.defaultPartitionsView === 'compact' || saved.defaultPartitionsView === 'list') ? saved.defaultPartitionsView : readLegacyView(STORAGE_KEYS.partitionsViewMode),
+              defaultAgendaView: saved && (saved.defaultAgendaView === 'compact' || saved.defaultAgendaView === 'list') ? saved.defaultAgendaView : readLegacyView(STORAGE_KEYS.agendaViewMode),
               notificationCategories: {
                 contrat: sc.contrat !== false,
                 partition: sc.partition !== false,
@@ -1213,13 +1226,13 @@
           syncError: '',
           // UI state
           statutFilter: 'Confirmé',
-          agendaViewMode: (() => { try { return localStorage.getItem(STORAGE_KEYS.agendaViewMode) === 'compact' ? 'compact' : 'list'; } catch { return 'list'; } })(),
+          agendaViewMode: (() => { try { const p = readJson(STORAGE_KEYS.prefs, {}); if (p && (p.defaultAgendaView === 'compact' || p.defaultAgendaView === 'list')) return p.defaultAgendaView; return localStorage.getItem(STORAGE_KEYS.agendaViewMode) === 'compact' ? 'compact' : 'list'; } catch { return 'list'; } })(),
           selectedContratId: null,
           agendaScrollY: 0,
           showRosterVotes: false,
           partFilter: 'principal',
           partTypeFilter: 'tous',
-          partViewMode: (() => { try { return localStorage.getItem(STORAGE_KEYS.partitionsViewMode) === 'compact' ? 'compact' : 'list'; } catch { return 'list'; } })(),
+          partViewMode: (() => { try { const p = readJson(STORAGE_KEYS.prefs, {}); if (p && (p.defaultPartitionsView === 'compact' || p.defaultPartitionsView === 'list')) return p.defaultPartitionsView; return localStorage.getItem(STORAGE_KEYS.partitionsViewMode) === 'compact' ? 'compact' : 'list'; } catch { return 'list'; } })(),
           partSearch: '',
           setlistContratId: '',
           activeSetIdx: 0,
@@ -1695,6 +1708,8 @@
 
         function updatePrefs(patch) {
           state.prefs = { ...state.prefs, ...patch };
+          if (patch.defaultPartitionsView) state.partViewMode = patch.defaultPartitionsView;
+          if (patch.defaultAgendaView) state.agendaViewMode = patch.defaultAgendaView;
           writeJson(STORAGE_KEYS.prefs, state.prefs);
           applyThemeAndScale();
           render();
@@ -2360,29 +2375,28 @@
                     ? 'bg-white/10 text-neutral-300 border-white/15'
                     : 'bg-neutral-100 text-neutral-500 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700';
                 const place = c.lieu || c.tenue || 'Lieu à confirmer';
-                return `<div role="button" tabindex="0" aria-expanded="${isSel ? 'true' : 'false'}" data-action="select-contrat" data-id="${esc(c.id)}" class="w-full text-left rounded-xl px-3.5 py-2.5 border transition cursor-pointer ${
+                return `<div role="button" tabindex="0" aria-expanded="${isSel ? 'true' : 'false'}" data-action="select-contrat" data-id="${esc(c.id)}" class="w-full text-left rounded-xl px-2.5 py-2 border transition cursor-pointer ${
                   isSel
                     ? 'bg-[#0a0a0b] text-white border-[#facc15] dark:bg-[#1b1b1f]'
                     : 'bg-white dark:bg-[#121215] text-neutral-950 dark:text-white border-neutral-200 dark:border-neutral-800'
                 }">
-                  <div class="flex items-center justify-between gap-2.5 min-w-0">
-                    <div class="min-w-0 flex-1 space-y-0.5">
-                      <div class="flex items-center gap-1.5 min-w-0">
-                        <span class="text-[11px] font-mono-num font-bold whitespace-nowrap shrink-0 ${isSel ? 'text-[#facc15]' : 'text-[#ca8a04] dark:text-[#facc15]'}">${esc(formatFrDate(c.date))}</span>
-                        <span class="text-neutral-400 text-[10px] shrink-0" aria-hidden="true">·</span>
-                        <h3 class="font-display text-base font-bold leading-tight truncate min-w-0 flex-1">${esc(c.titre)}</h3>
-                      </div>
-                      <div class="text-[11px] truncate flex items-center gap-1.5 min-w-0 ${isSel ? 'text-neutral-300' : 'text-neutral-500 dark:text-neutral-400'}">
+                  <div class="space-y-1 min-w-0">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="text-[10px] font-mono-num font-bold whitespace-nowrap shrink-0 leading-none ${isSel ? 'text-[#facc15]' : 'text-[#ca8a04] dark:text-[#facc15]'}">${esc(formatShortFrDate(c.date))}</span>
+                      <h3 class="font-display text-[15px] font-bold leading-tight truncate min-w-0 flex-1">${esc(c.titre)}</h3>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 min-w-0">
+                      <div class="text-[10.5px] truncate flex items-center gap-1 min-w-0 flex-1 ${isSel ? 'text-neutral-300' : 'text-neutral-500 dark:text-neutral-400'}">
                         <span class="font-mono-num font-semibold shrink-0">#${esc(c.numero)}</span>
                         <span aria-hidden="true">·</span>
                         <span class="truncate">${esc(place)}</span>
                         <span aria-hidden="true">·</span>
                         <span class="shrink-0 font-semibold">${esc(st.label)}</span>
                       </div>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap ${voteCls}">${esc(uvTxt)}</span>
-                      <span class="font-mono-num text-xs font-bold whitespace-nowrap ${isSel ? 'text-[#facc15]' : 'text-neutral-700 dark:text-neutral-300'}">${cq.totalPresent}/10</span>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <span class="px-1.5 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap leading-none ${voteCls}">${esc(uvTxt)}</span>
+                        <span class="font-mono-num text-[11px] font-bold whitespace-nowrap ${isSel ? 'text-[#facc15]' : 'text-neutral-700 dark:text-neutral-300'}">${cq.totalPresent}/10</span>
+                      </div>
                     </div>
                   </div>
                 </div>`;
@@ -2707,11 +2721,12 @@
 
         function renderSetlists() {
           const contrats = getContrats();
+          const confirmedContrats = contrats.filter((c) => c.statut === 'Confirmé');
           const rep = getRepertoire();
           const effCid =
-            state.setlistContratId && (state.setlistContratId === FREE_SESSION_ID || contrats.some((c) => c.id === state.setlistContratId))
+            state.setlistContratId && (state.setlistContratId === FREE_SESSION_ID || confirmedContrats.some((c) => c.id === state.setlistContratId))
               ? state.setlistContratId
-              : (contrats[0] && contrats[0].id) || FREE_SESSION_ID;
+              : (confirmedContrats[0] && confirmedContrats[0].id) || FREE_SESSION_ID;
           const curRecord = state.setlists[effCid];
           const isValidated = Boolean(curRecord && curRecord.validated);
           const sets = (curRecord && curRecord.sets && curRecord.sets.length)
@@ -2741,7 +2756,7 @@
                 </div>
               </div>
               <div class="h-2 bg-neutral-900"><div class="h-full bg-[#facc15]" style="width:${activeSet.items.length ? (played / activeSet.items.length) * 100 : 0}%"></div></div>
-              ${sets.length > 1 ? `<div class="flex gap-2 px-4 py-2 border-b border-neutral-800 overflow-x-auto">${sets.map((s, si) => `<button data-action="select-set" data-idx="${si}" class="min-h-[44px] px-4 rounded-xl text-sm font-bold shrink-0 ${si === idx ? 'bg-[#facc15] text-[#0a0a0b]' : 'bg-neutral-900 text-neutral-300 border border-neutral-700'}">${esc(s.name)}</button>`).join('')}</div>` : ''}
+              ${sets.length > 1 ? `<div class="flex items-stretch gap-1.5 px-3 py-2 border-b border-neutral-800 shrink-0">${sets.map((s, si) => { const p = s.items.filter((i) => i.played).length; const isDense = sets.length >= 4; const isMedium = sets.length === 3; return `<button data-action="select-set" data-idx="${si}" aria-label="${esc(s.name)} (${p}/${s.items.length})" class="flex-1 min-w-0 h-[44px] px-1.5 sm:px-3 rounded-xl font-bold transition flex items-center justify-center ${isDense ? 'flex-col gap-0.5 leading-none' : 'gap-1'} ${si === idx ? 'bg-[#facc15] text-[#0a0a0b]' : 'bg-neutral-900 text-neutral-300 border border-neutral-700'}"><span class="${isDense ? 'text-xs' : 'text-xs sm:text-sm'} truncate">${isDense ? `P${si + 1}` : isMedium ? `<span class="sm:hidden">P${si + 1}</span><span class="hidden sm:inline">${esc(s.name)}</span>` : esc(s.name)}</span><span class="font-mono-num opacity-80 ${isDense ? 'text-[10px]' : 'text-[11px]'}">${isDense ? `${p}/${s.items.length}` : `(${p}/${s.items.length})`}</span></button>`; }).join('')}</div>` : ''}
               <div class="flex-1 overflow-y-auto overflow-x-hidden p-4 pb-8 space-y-2.5 max-w-4xl w-full mx-auto box-border">
                 ${activeSet.items.length === 0 ? `<p class="text-center text-neutral-400 py-16">Set vide</p>` : activeSet.items
                   .map((it, itemIdx) => {
@@ -2766,37 +2781,36 @@
             </div>`;
           }
 
-          return `<div class="space-y-5">
-            <div class="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <h1 class="font-display text-3xl sm:text-4xl font-extrabold leading-none">Setlists &amp; Live</h1>
-                <p class="mt-1.5 text-sm text-neutral-600 dark:text-neutral-400">1 à 5 parties maximum · Modification rapide avant de jouer</p>
+          return `<div class="space-y-4">
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <h1 class="font-display text-2xl sm:text-4xl font-extrabold leading-none truncate min-w-0">Setlists &amp; Live</h1>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button type="button" data-action="validate-setlist" data-cid="${esc(effCid)}" ${totalItems === 0 ? 'disabled' : ''} aria-label="${isValidated ? 'Setlist validée — renvoyer la notification' : 'Valider la setlist'}" title="${totalItems === 0 ? 'Ajoutez au moins un morceau pour valider' : isValidated ? 'Setlist prête — cliquer pour renvoyer la notification' : 'Valider la setlist et notifier les musiciens'}" class="inline-flex items-center gap-1 min-h-[32px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${isValidated ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100' : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-neutral-800 dark:text-neutral-200 hover:border-neutral-400'}"><span>${isValidated ? '✓ Validé' : '✓ Valider'}</span></button>
+                  <button type="button" data-action="toggle-stage" aria-label="Ouvrir le mode scène" title="Mode scène" class="inline-flex items-center gap-1 min-h-[32px] px-2.5 sm:px-3 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#eab308] whitespace-nowrap"><span class="sm:hidden">▶ Scène</span><span class="hidden sm:inline">▶ Mode scène</span></button>
+                </div>
               </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <button type="button" data-action="validate-setlist" data-cid="${esc(effCid)}" ${totalItems === 0 ? 'disabled' : ''} title="${totalItems === 0 ? 'Ajoutez au moins un morceau pour valider' : isValidated ? 'Setlist prête — cliquer pour renvoyer la notification' : 'Valider la setlist et notifier les musiciens'}" class="min-h-[44px] px-4 rounded-xl text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${isValidated ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-[#0a0a0b] text-white dark:bg-white dark:text-[#0a0a0b] hover:opacity-90'}">✓ Validé</button>
-                <button data-action="toggle-stage" class="min-h-[44px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">▶ Mode scène</button>
-              </div>
+              <p class="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 truncate">1 à 5 parties maximum · Modification rapide avant de jouer</p>
             </div>
             ${isValidated ? `<div class="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">✓ Setlist prête et validée — vous pouvez continuer à la modifier et la re-valider à tout moment.</div>` : ''}
             <select id="setlist-contrat-select" class="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-semibold">
-              ${contrats.map((c) => `<option value="${esc(c.id)}" ${c.id === effCid ? 'selected' : ''}>Contrat #${esc(c.numero)} — ${esc(c.titre)}</option>`).join('')}
+              ${confirmedContrats.map((c) => `<option value="${esc(c.id)}" ${c.id === effCid ? 'selected' : ''}>Contrat #${esc(c.numero)} — ${esc(c.titre)}</option>`).join('')}
               <option value="${FREE_SESSION_ID}" ${effCid === FREE_SESSION_ID ? 'selected' : ''}>Répétition / Session libre</option>
             </select>
-            <div class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            <div class="flex items-stretch gap-1.5">
               ${sets
-                .map((s, si) => `<div class="inline-flex items-center shrink-0">
-                  <button data-action="select-set" data-idx="${si}" class="min-h-[44px] px-4 rounded-xl text-sm font-bold ${si === idx ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : 'bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800'}">${esc(s.name)} (${s.items.length})</button>
-                  ${si === idx && sets.length > 1 ? `<button data-action="delete-set" data-cid="${esc(effCid)}" data-idx="${si}" class="ml-1 min-h-[40px] min-w-[40px] text-neutral-500 hover:text-red-500">✕</button>` : ''}
-                </div>`)
+                .map((s, si) => {
+                  const tp = sets.length;
+                  const isDense = tp >= 4;
+                  const showShort = tp === 2 || tp === 3;
+                  return `<button data-action="select-set" data-idx="${si}" aria-label="${esc(s.name)} (${s.items.length} morceaux)" class="flex-1 min-w-0 h-[42px] px-1.5 sm:px-3 rounded-xl font-bold transition flex items-center justify-center ${isDense ? 'flex-col gap-0.5 leading-none' : 'gap-1'} ${si === idx ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]' : 'bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800'}"><span class="${isDense ? 'text-xs' : tp === 1 ? 'text-sm' : 'text-xs sm:text-sm'} truncate">${isDense ? `P${si + 1}` : showShort ? `<span class="sm:hidden">P${si + 1}</span><span class="hidden sm:inline">${esc(s.name)}</span>` : esc(s.name)}</span><span class="font-mono-num opacity-75 ${isDense ? 'text-[10px]' : 'text-[11px]'}">${isDense ? s.items.length : `(${s.items.length})`}</span></button>`;
+                })
                 .join('')}
-              ${sets.length < MAX_SETS ? `<button data-action="add-set" data-cid="${esc(effCid)}" class="min-h-[44px] px-3.5 rounded-xl border border-dashed border-neutral-400 text-xs font-bold shrink-0">+ Partie (${sets.length}/5)</button>` : ''}
+              ${sets.length > 1 ? `<button data-action="delete-set" data-cid="${esc(effCid)}" data-idx="${idx}" aria-label="Supprimer ${esc(activeSet.name)}" title="Supprimer ${esc(activeSet.name)}" class="h-[42px] w-[36px] shrink-0 flex items-center justify-center rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] text-neutral-500 hover:text-red-500">✕</button>` : ''}
+              ${sets.length < MAX_SETS ? `<button data-action="add-set" data-cid="${esc(effCid)}" aria-label="Ajouter une partie (${sets.length}/${MAX_SETS})" title="Ajouter partie (${sets.length}/${MAX_SETS})" class="h-[42px] rounded-xl border border-dashed border-neutral-400 dark:border-neutral-600 text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${sets.length >= 3 ? 'w-[42px] px-0' : 'px-2.5 sm:px-3.5'}">+${sets.length < 3 ? ` <span class="sm:hidden">${sets.length}/5</span><span class="hidden sm:inline">Partie (${sets.length}/5)</span>` : ''}</button>` : ''}
             </div>
             <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
               <section class="xl:col-span-7 rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 space-y-4">
-                <form id="quick-add-form" data-cid="${esc(effCid)}" class="flex gap-2">
-                  <input id="quick-num-input" type="number" inputmode="numeric" min="1" placeholder="N° du morceau (ex. 12)" class="flex-1 min-h-[48px] px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num font-bold focus:outline-none focus:border-[#eab308]" />
-                  <button type="submit" class="min-h-[48px] px-5 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">+ Ajouter</button>
-                </form>
                 <div class="flex items-center justify-between">
                   <h2 class="font-display text-2xl font-bold">${esc(activeSet.name)}</h2>
                   <span class="font-mono-num text-xs text-neutral-500">${activeSet.items.length} morceau(x)</span>
@@ -2976,6 +2990,20 @@
                         <option value="titre" ${state.prefs.repertoireSort === 'titre' ? 'selected' : ''}>Par titre (A–Z)</option>
                       </select>
                     </label>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <div class="text-xs font-semibold text-neutral-500 mb-1.5">Affichage par défaut des Partitions</div>
+                      <div role="group" aria-label="Affichage par défaut des Partitions" class="grid grid-cols-2 gap-2">
+                        ${[['list', 'Liste'], ['compact', 'Compact']].map(([id, lbl]) => `<button type="button" data-action="set-default-part-view" data-val="${id}" aria-pressed="${state.prefs.defaultPartitionsView === id ? 'true' : 'false'}" class="min-h-[44px] rounded-xl border text-sm font-bold transition ${state.prefs.defaultPartitionsView === id ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]' : 'bg-neutral-50 dark:bg-[#1b1b1f] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800'}">${lbl}</button>`).join('')}
+                      </div>
+                    </div>
+                    <div>
+                      <div class="text-xs font-semibold text-neutral-500 mb-1.5">Affichage par défaut de l’Agenda</div>
+                      <div role="group" aria-label="Affichage par défaut de l’Agenda" class="grid grid-cols-2 gap-2">
+                        ${[['list', 'Liste'], ['compact', 'Compact']].map(([id, lbl]) => `<button type="button" data-action="set-default-agenda-view" data-val="${id}" aria-pressed="${state.prefs.defaultAgendaView === id ? 'true' : 'false'}" class="min-h-[44px] rounded-xl border text-sm font-bold transition ${state.prefs.defaultAgendaView === id ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]' : 'bg-neutral-50 dark:bg-[#1b1b1f] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800'}">${lbl}</button>`).join('')}
+                      </div>
+                    </div>
                   </div>
                 </section>
                 ${(() => {
@@ -3220,12 +3248,12 @@
           }
           if (state.contratModal) {
             const cm = state.contratModal;
-            const c = cm.contrat || { numero: '', titre: '', date: '', heureRdv: '', plageHoraire: '', lieu: '', tenue: 'Jaune & Noir', tarif: '800', statut: 'Proposition', notes: '' };
+            const c = cm.contrat || { numero: '', titre: '', date: '', heureRdv: '', plageHoraire: '', lieu: '', tenue: 'Jaune & Noir', tarif: '', statut: 'Proposition', notes: '' };
             root.innerHTML = `<div data-action="close-modal" class="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
               <form id="contrat-form" data-mode="${cm.mode}" data-id="${esc(c.id || '')}" onclick="event.stopPropagation()" class="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 space-y-3">
                 <div class="flex justify-between items-center"><h2 class="font-display text-2xl font-bold">${cm.mode === 'edit' ? 'Modifier le contrat' : 'Nouveau contrat'}</h2><button type="button" data-action="close-modal" class="min-h-[44px] min-w-[44px]">✕</button></div>
                 <div class="grid grid-cols-2 gap-3">
-                  <input name="numero" value="${esc(c.numero)}" placeholder="N° contrat *" required class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                  <input name="numero" value="${esc(c.numero)}" placeholder="LZB-C2027-XXX" required class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
                   <select name="statut" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-semibold">
                     ${CONTRAT_STATUTS.map((s) => `<option value="${esc(s.value)}" ${c.statut === s.value ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
                   </select>
@@ -3233,7 +3261,7 @@
                 <input name="titre" value="${esc(c.titre)}" placeholder="Titre / Événement" class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
                 <div class="grid grid-cols-2 gap-3">
                   <input type="date" name="date" value="${esc(c.date)}" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
-                  <input name="tarif" value="${esc(getEffectiveTarif(c.tarif, c.statut) || DEFAULT_CANCELLED_TARIF)}" inputmode="decimal" placeholder="800" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
+                  <input name="tarif" value="${esc(String(c.tarif ?? '').trim())}" inputmode="decimal" placeholder="800 €" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
                 </div>
                 <div class="grid grid-cols-2 gap-3">
                   <input name="heureRdv" value="${esc(c.heureRdv)}" placeholder="Heure de RDV" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] font-mono-num text-sm" />
@@ -3429,7 +3457,14 @@
           if (!btn) return;
           const act = btn.dataset.action;
 
-          if (act === 'tab') { state.activeTab = btn.dataset.val; state.stageMode = false; render(); }
+          if (act === 'tab') {
+            const nextTab = btn.dataset.val;
+            if (nextTab === 'agenda' && state.activeTab !== 'agenda') state.agendaViewMode = state.prefs.defaultAgendaView === 'compact' ? 'compact' : 'list';
+            if (nextTab === 'partitions' && state.activeTab !== 'partitions') state.partViewMode = state.prefs.defaultPartitionsView === 'compact' ? 'compact' : 'list';
+            state.activeTab = nextTab;
+            state.stageMode = false;
+            render();
+          }
           else if (act === 'refresh') refreshData(false);
           else if (act === 'filter-statut') { state.statutFilter = btn.dataset.val; render(); }
           else if (act === 'select-contrat') {
@@ -3465,12 +3500,14 @@
           else if (act === 'part-type-filter') { state.partTypeFilter = btn.dataset.val; render(); }
           else if (act === 'part-view') {
             state.partViewMode = btn.dataset.val === 'compact' ? 'compact' : 'list';
-            try { localStorage.setItem(STORAGE_KEYS.partitionsViewMode, state.partViewMode); } catch {}
             render();
           } else if (act === 'agenda-view') {
             state.agendaViewMode = btn.dataset.val === 'compact' ? 'compact' : 'list';
-            try { localStorage.setItem(STORAGE_KEYS.agendaViewMode, state.agendaViewMode); } catch {}
             render();
+          } else if (act === 'set-default-part-view') {
+            updatePrefs({ defaultPartitionsView: btn.dataset.val === 'compact' ? 'compact' : 'list' });
+          } else if (act === 'set-default-agenda-view') {
+            updatePrefs({ defaultAgendaView: btn.dataset.val === 'compact' ? 'compact' : 'list' });
           }
           else if (act === 'open-create-piece') {
             state.pieceModal = { mode: 'create', pupitre: getPupitrePrincipal(), url: '' };
@@ -3817,18 +3854,6 @@
               pupitre: String(fd.get('pupitre') || '').trim(),
               lienPdf: normalizeDriveShareUrl(String(fd.get('lienPdf') || '')).url,
             });
-          } else if (e.target.id === 'quick-add-form') {
-            e.preventDefault();
-            const inp = document.getElementById('quick-num-input');
-            const n = parseInt(inp.value, 10);
-            if (!isFinite(n) || n <= 0) return;
-            const cid = e.target.dataset.cid;
-            const rep = getRepertoire();
-            const m = rep.find((p) => p.numero === n);
-            const cur = (state.setlists[cid] && state.setlists[cid].sets) || [{ id: 'set-1', name: 'Partie 1', items: [] }];
-            const si = Math.min(state.activeSetIdx, cur.length - 1);
-            const item = { instanceId: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, pieceId: m ? m.id : `num-${n}`, numero: n, titre: m ? m.titre : `Morceau #${n}`, played: false };
-            saveSetlist(cid, cur.map((s, i) => (i === si ? { ...s, items: [...s.items, item] } : s)));
           }
         });
 

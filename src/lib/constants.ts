@@ -111,6 +111,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   pdfZoom: 100,
   defaultTab: 'agenda',
   repertoireSort: 'numero',
+  defaultPartitionsView: 'list',
+  defaultAgendaView: 'list',
   notificationsEnabled: false,
   notificationCategories: {
     contrat: true,
@@ -262,6 +264,17 @@ export function formatFrenchDate(dateStr: string): string {
     month: 'short',
     year: 'numeric',
   }).format(new Date(ts));
+}
+
+export function formatShortFrenchDate(dateStr: string): string {
+  if (!dateStr) return 'À confirmer';
+  const ts = parseDateTimestamp(dateStr);
+  if (ts === Number.POSITIVE_INFINITY) return dateStr;
+  const d = new Date(ts);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yy = String(d.getFullYear()).slice(-2);
+  return `${dd}/${mm}/${yy}`;
 }
 
 export function parseDateTimestamp(dateStr?: string): number {

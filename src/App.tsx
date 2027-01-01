@@ -1335,6 +1335,7 @@ export default function App() {
               contrats={allContrats}
               activeMember={activeMember}
               effectivePupitrePrincipal={effectivePupitrePrincipal}
+              defaultViewMode={prefs.defaultAgendaView}
               isSyncing={isSyncing}
               onRefresh={() => refreshData(false)}
               onVote={handleVote}
@@ -1355,6 +1356,7 @@ export default function App() {
               pupitreSecondaire={effectivePupitreSecondaire}
               pdfZoom={prefs.pdfZoom}
               sortMode={prefs.repertoireSort}
+              defaultViewMode={prefs.defaultPartitionsView}
               cachedUrls={cachedUrls}
               onCacheToggle={handleCacheToggle}
               onDownloadPdf={handleDownloadPdf}

@@ -510,6 +510,75 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                 </select>
               </label>
             </div>
+
+            {/* Default View Modes (Partitions & Agenda) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-1.5">
+                  Affichage par défaut des Partitions
+                </div>
+                <div
+                  role="group"
+                  aria-label="Affichage par défaut des Partitions"
+                  className="grid grid-cols-2 gap-2"
+                >
+                  {([
+                    { id: 'list', label: 'Liste' },
+                    { id: 'compact', label: 'Compact' },
+                  ] as const).map((opt) => {
+                    const active = prefs.defaultPartitionsView === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdatePrefs({ defaultPartitionsView: opt.id })}
+                        className={`min-h-[44px] rounded-xl border text-sm font-bold transition ${
+                          active
+                            ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
+                            : 'bg-neutral-50 dark:bg-[#1b1b1f] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800 hover:border-neutral-400'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-1.5">
+                  Affichage par défaut de l’Agenda
+                </div>
+                <div
+                  role="group"
+                  aria-label="Affichage par défaut de l’Agenda"
+                  className="grid grid-cols-2 gap-2"
+                >
+                  {([
+                    { id: 'list', label: 'Liste' },
+                    { id: 'compact', label: 'Compact' },
+                  ] as const).map((opt) => {
+                    const active = prefs.defaultAgendaView === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdatePrefs({ defaultAgendaView: opt.id })}
+                        className={`min-h-[44px] rounded-xl border text-sm font-bold transition ${
+                          active
+                            ? 'bg-[#0a0a0b] text-[#facc15] border-[#0a0a0b] dark:bg-[#facc15] dark:text-[#0a0a0b] dark:border-[#facc15]'
+                            : 'bg-neutral-50 dark:bg-[#1b1b1f] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800 hover:border-neutral-400'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </section>
 
           {/* Native Push Notifications Settings */}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -16,7 +16,6 @@ import {
 import {
   ALL_PUPITRES,
   PIECE_TYPES,
-  STORAGE_KEYS,
   findPartitionUrlForPupitre,
   getPieceTypeConfig,
   normalizeDriveShareUrl,
@@ -26,7 +25,7 @@ import {
 import { isPdfCachedInSet, type PdfCacheMeta } from '../lib/pdfCache';
 import { LyricsViewerModal } from './LyricsViewerModal';
 import { PdfViewerModal } from './PdfViewerModal';
-import type { PieceType, RepertoirePiece, RepertoireSort } from '../types';
+import type { PieceType, RepertoirePiece, RepertoireSort, ViewMode } from '../types';
 
 export interface SaveMorceauInput {
   existingPieceId?: string;
@@ -46,6 +45,7 @@ interface PartitionsViewProps {
   pupitreSecondaire: string;
   pdfZoom: number;
   sortMode: RepertoireSort;
+  defaultViewMode?: ViewMode;
   cachedUrls: Set<string>;
   onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
   onDownloadPdf?: (url: string, filename: string, meta?: PdfCacheMeta) => Promise<void>;
@@ -56,17 +56,6 @@ interface PartitionsViewProps {
 
 type FilterMode = 'principal' | 'secondaire' | 'tous';
 type TypeFilterMode = 'tous' | PieceType;
-type ViewMode = 'list' | 'compact';
-
-function loadPartitionsViewMode(): ViewMode {
-  try {
-    return localStorage.getItem(STORAGE_KEYS.partitionsViewMode) === 'compact'
-      ? 'compact'
-      : 'list';
-  } catch {
-    return 'list';
-  }
-}
 
 export const PartitionsView: React.FC<PartitionsViewProps> = ({
   repertoire,
@@ -74,6 +63,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   pupitreSecondaire,
   pdfZoom,
   sortMode,
+  defaultViewMode = 'list',
   cachedUrls,
   onCacheToggle,
   onDownloadPdf,
@@ -83,7 +73,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
 }) => {
   const [filterMode, setFilterMode] = useState<FilterMode>('principal');
   const [typeFilter, setTypeFilter] = useState<TypeFilterMode>('tous');
-  const [viewMode, setViewMode] = useState<ViewMode>(() => loadPartitionsViewMode());
+  const [viewMode, setViewMode] = useState<ViewMode>(defaultViewMode);
   const [search, setSearch] = useState('');
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingPiece, setEditingPiece] = useState<RepertoirePiece | null>(null);
@@ -101,13 +91,12 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     url: string;
   } | null>(null);
 
+  useEffect(() => {
+    setViewMode(defaultViewMode);
+  }, [defaultViewMode]);
+
   const changeViewMode = (mode: ViewMode) => {
     setViewMode(mode);
-    try {
-      localStorage.setItem(STORAGE_KEYS.partitionsViewMode, mode);
-    } catch {
-      // Ignore storage errors
-    }
   };
 
   // Add / Edit piece form state

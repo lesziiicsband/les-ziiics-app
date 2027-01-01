@@ -36,10 +36,27 @@ export function loadPreferences(): UserPreferences {
     Number.isFinite(rawZoom) && rawZoom >= 75 && rawZoom <= 200
       ? Math.round(rawZoom)
       : DEFAULT_PREFERENCES.pdfZoom;
+  const readLegacyView = (key: string): 'list' | 'compact' => {
+    try {
+      return localStorage.getItem(key) === 'compact' ? 'compact' : 'list';
+    } catch {
+      return 'list';
+    }
+  };
+  const safePartitionsView: 'list' | 'compact' =
+    saved.defaultPartitionsView === 'compact' || saved.defaultPartitionsView === 'list'
+      ? saved.defaultPartitionsView
+      : readLegacyView(STORAGE_KEYS.partitionsViewMode);
+  const safeAgendaView: 'list' | 'compact' =
+    saved.defaultAgendaView === 'compact' || saved.defaultAgendaView === 'list'
+      ? saved.defaultAgendaView
+      : readLegacyView(STORAGE_KEYS.agendaViewMode);
   return {
     ...DEFAULT_PREFERENCES,
     ...saved,
     pdfZoom: safeZoom,
+    defaultPartitionsView: safePartitionsView,
+    defaultAgendaView: safeAgendaView,
     notificationsEnabled: saved.notificationsEnabled === true,
     notificationCategories: {
       contrat: saved.notificationCategories?.contrat !== false,

@@ -20,12 +20,11 @@ import {
 } from 'lucide-react';
 import {
   CONTRAT_STATUTS,
-  DEFAULT_CANCELLED_TARIF,
   PUPITRE_GROUPS,
-  STORAGE_KEYS,
   TOTAL_QUORUM_TARGET,
   buildGoogleCalendarUrl,
   formatFrenchDate,
+  formatShortFrenchDate,
   formatTarif,
   getContratStatutConfig,
   getEffectiveTarif,
@@ -33,7 +32,14 @@ import {
   getPupitreGroupKey,
   parseDateTimestamp,
 } from '../lib/constants';
-import type { Contrat, ContratStatut, Membre, PupitreGroupKey, VoteStatus } from '../types';
+import type {
+  Contrat,
+  ContratStatut,
+  Membre,
+  PupitreGroupKey,
+  ViewMode,
+  VoteStatus,
+} from '../types';
 
 export type ContratEditableFields = Omit<Contrat, 'id' | 'votes' | 'source'>;
 
@@ -42,6 +48,7 @@ interface AgendaViewProps {
   contrats: Contrat[];
   activeMember: Membre | null;
   effectivePupitrePrincipal: string;
+  defaultViewMode?: ViewMode;
   isSyncing: boolean;
   onRefresh: () => void;
   onVote: (contratId: string, memberId: string, status: VoteStatus) => void;
@@ -159,6 +166,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   membres,
   contrats,
   activeMember,
+  defaultViewMode = 'list',
   onVote,
   onCreateContrat,
   onUpdateContrat,
@@ -167,24 +175,17 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [statutFilter, setStatutFilter] = useState<StatutFilter>('Confirmé');
-  const [viewMode, setViewMode] = useState<'list' | 'compact'>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEYS.agendaViewMode) === 'compact' ? 'compact' : 'list';
-    } catch {
-      return 'list';
-    }
-  });
+  const [viewMode, setViewMode] = useState<ViewMode>(defaultViewMode);
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingContratId, setEditingContratId] = useState<string | null>(null);
   const [showRoster, setShowRoster] = useState(false);
 
-  const changeViewMode = (mode: 'list' | 'compact') => {
+  useEffect(() => {
+    setViewMode(defaultViewMode);
+  }, [defaultViewMode]);
+
+  const changeViewMode = (mode: ViewMode) => {
     setViewMode(mode);
-    try {
-      localStorage.setItem(STORAGE_KEYS.agendaViewMode, mode);
-    } catch {
-      // Ignore storage errors
-    }
   };
 
   // Unified Create / Edit form state
@@ -277,7 +278,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     setPlageHoraire('');
     setLieu('');
     setTenue('Jaune & Noir');
-    setTarif(DEFAULT_CANCELLED_TARIF);
+    setTarif('');
     setStatut('Proposition');
     setNotes('');
     setFormError('');
@@ -293,7 +294,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     setPlageHoraire(contrat.plageHoraire);
     setLieu(contrat.lieu);
     setTenue(contrat.tenue);
-    setTarif(getEffectiveTarif(contrat.tarif, contrat.statut) || DEFAULT_CANCELLED_TARIF);
+    setTarif((contrat.tarif ?? '').trim());
     setStatut(contrat.statut);
     setNotes(contrat.notes || '');
     setFormError('');
@@ -561,31 +562,28 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                         setSelectedId((prev) => (prev === c.id ? null : c.id));
                       }
                     }}
-                    className={`w-full text-left rounded-xl px-3.5 py-2.5 border transition-colors cursor-pointer ${
+                    className={`w-full text-left rounded-xl px-2.5 py-2 border transition-colors cursor-pointer ${
                       isSelected
                         ? 'bg-[#0a0a0b] text-white border-[#facc15] dark:bg-[#1b1b1f]'
                         : 'bg-white dark:bg-[#121215] text-neutral-950 dark:text-white border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2.5 min-w-0">
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className={`text-[11px] font-mono-num font-bold whitespace-nowrap shrink-0 ${
-                              isSelected ? 'text-[#facc15]' : 'text-[#ca8a04] dark:text-[#facc15]'
-                            }`}
-                          >
-                            {formatFrenchDate(c.date)}
-                          </span>
-                          <span className="text-neutral-400 text-[10px] shrink-0" aria-hidden="true">
-                            ·
-                          </span>
-                          <h3 className="font-display text-base font-bold leading-tight truncate min-w-0 flex-1">
-                            {c.titre}
-                          </h3>
-                        </div>
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`text-[10px] font-mono-num font-bold whitespace-nowrap shrink-0 leading-none ${
+                            isSelected ? 'text-[#facc15]' : 'text-[#ca8a04] dark:text-[#facc15]'
+                          }`}
+                        >
+                          {formatShortFrenchDate(c.date)}
+                        </span>
+                        <h3 className="font-display text-[15px] font-bold leading-tight truncate min-w-0 flex-1">
+                          {c.titre}
+                        </h3>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 min-w-0">
                         <div
-                          className={`text-[11px] truncate flex items-center gap-1.5 min-w-0 ${
+                          className={`text-[10.5px] truncate flex items-center gap-1 min-w-0 flex-1 ${
                             isSelected ? 'text-neutral-300' : 'text-neutral-500 dark:text-neutral-400'
                           }`}
                         >
@@ -595,20 +593,20 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                           <span aria-hidden="true">·</span>
                           <span className="shrink-0 font-semibold">{stCfg.label}</span>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className={`px-2 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap ${voteBadgeClass}`}
-                        >
-                          {userVote ? VOTE_LABELS[userVote] : 'Non voté'}
-                        </span>
-                        <span
-                          className={`font-mono-num text-xs font-bold whitespace-nowrap ${
-                            isSelected ? 'text-[#facc15]' : 'text-neutral-700 dark:text-neutral-300'
-                          }`}
-                        >
-                          {cq.totalPresent}/{TOTAL_QUORUM_TARGET}
-                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap leading-none ${voteBadgeClass}`}
+                          >
+                            {userVote ? VOTE_LABELS[userVote] : 'Non voté'}
+                          </span>
+                          <span
+                            className={`font-mono-num text-[11px] font-bold whitespace-nowrap ${
+                              isSelected ? 'text-[#facc15]' : 'text-neutral-700 dark:text-neutral-300'
+                            }`}
+                          >
+                            {cq.totalPresent}/{TOTAL_QUORUM_TARGET}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1184,7 +1182,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                   type="text"
                   value={numero}
                   onChange={(e) => setNumero(e.target.value)}
-                  placeholder="2026-014"
+                  placeholder="LZB-C2027-XXX"
                   required
                   className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white font-mono-num focus:outline-none focus:border-[#eab308]"
                 />
@@ -1195,13 +1193,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 </span>
                 <select
                   value={statut}
-                  onChange={(e) => {
-                    const nextStatut = e.target.value as ContratStatut;
-                    setStatut(nextStatut);
-                    if (nextStatut === 'Annulé' && !tarif.trim()) {
-                      setTarif(DEFAULT_CANCELLED_TARIF);
-                    }
-                  }}
+                  onChange={(e) => setStatut(e.target.value as ContratStatut)}
                   className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-semibold text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
                 >
                   {CONTRAT_STATUTS.map((s) => (
