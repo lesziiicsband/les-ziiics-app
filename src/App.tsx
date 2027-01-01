@@ -1510,6 +1510,7 @@ export default function App() {
               onCacheToggle={handleCacheToggle}
               onPdfCached={refreshCachedUrls}
               stageTimer={stageTimer}
+              isOnline={isOnline}
             />
           )}
 

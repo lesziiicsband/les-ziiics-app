@@ -3441,9 +3441,31 @@
           };
         }
 
+        const BAND_ENGAGEMENT_FORM_URL = 'https://forms.gle/TLR5nnXYW7qcxuwC9';
+        const BAND_VCARD_URL = 'https://qrcc.me/reaq3ils';
+        const BAND_BUSINESS_CARD = {
+          name: 'Les Ziiics',
+          tagline: 'Brass Band du Sud-Ouest',
+          description: 'Reprises de variétés françaises & internationales · LIVE / BRASS / MUZiiics',
+          email: 'lesziiicsband@gmail.com',
+          phoneDisplay: '+33 6 43 22 61 20',
+          whatsappUrl: 'https://wa.me/+33643226120',
+          vcardUrl: BAND_VCARD_URL,
+          vcardShortLabel: 'qrcc.me/reaq3ils',
+          socials: [
+            { id: 'instagram', label: 'Instagram', handle: '@lesziiics', url: 'https://www.instagram.com/lesziiics' },
+            { id: 'facebook', label: 'Facebook', handle: 'Les Ziiics', url: 'https://www.facebook.com/lesziiics' },
+            { id: 'youtube', label: 'YouTube', handle: '@lesziiics', url: 'https://www.youtube.com/@lesziiics' },
+          ],
+        };
+
         const outils = {
           prefs: loadOutilsPrefs(),
-          activeTool: null, // 'metronome' | 'accordeur' | 'chrono' | 'tirage'
+          activeTool: null, // 'metronome' | 'accordeur' | 'chrono' | 'tirage' | 'carte'
+          copiedKey: null,
+          copiedTimer: null,
+          offlineEngagementNotice: false,
+          cardLinkNotice: '',
           // Metronome
           metroRunning: false,
           metroBeat: -1,
@@ -3692,14 +3714,62 @@
           outils.activeTool = null;
           renderModals();
         }
+        function copyOutilsText(text, key) {
+          const finish = () => {
+            outils.copiedKey = key;
+            if (outils.copiedTimer) clearTimeout(outils.copiedTimer);
+            outils.copiedTimer = setTimeout(() => {
+              if (outils.copiedKey === key) {
+                outils.copiedKey = null;
+                if (outils.activeTool) renderModals(); else if (state.activeTab === 'outils') render();
+              }
+            }, 2200);
+            if (outils.activeTool) renderModals(); else if (state.activeTab === 'outils') render();
+          };
+          const fallback = () => {
+            try {
+              const ta = document.createElement('textarea');
+              ta.value = text;
+              ta.setAttribute('readonly', '');
+              ta.style.position = 'fixed';
+              ta.style.opacity = '0';
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand('copy');
+              document.body.removeChild(ta);
+              finish();
+            } catch {
+              outils.cardLinkNotice = 'Impossible de copier automatiquement sur cet appareil.';
+              if (outils.activeTool) renderModals();
+            }
+          };
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(text).then(finish).catch(fallback);
+          } else {
+            fallback();
+          }
+        }
+        function shareOutilsCard() {
+          if (typeof navigator.share === 'function') {
+            navigator.share({
+              title: 'Les Ziiics — Carte de visite',
+              text: `${BAND_BUSINESS_CARD.name} · ${BAND_BUSINESS_CARD.tagline}`,
+              url: BAND_VCARD_URL,
+            }).catch((err) => {
+              if (!err || err.name !== 'AbortError') copyOutilsText(BAND_VCARD_URL, 'vcard');
+            });
+            return;
+          }
+          copyOutilsText(BAND_VCARD_URL, 'vcard');
+        }
         function renderOutils() {
           const repLen = getRepertoire().length;
           return `<div class="space-y-5">
             <div class="space-y-1">
               <h1 class="font-display text-3xl sm:text-4xl font-extrabold tracking-tight leading-none">Outils</h1>
-              <p class="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400">Utilitaires scène &amp; répétition · Hors ligne</p>
+              <p class="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400">Utilitaires scène, répétition &amp; liens du groupe</p>
             </div>
-            <div class="grid grid-cols-2 gap-3 sm:gap-4">
+            <div class="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
               <button type="button" data-action="outils-open" data-tool="metronome" class="text-left rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 sm:p-5 flex flex-col justify-between gap-4 min-h-[152px] hover:border-[#eab308] active:scale-[0.98] transition">
                 <div class="w-11 h-11 rounded-xl bg-[#facc15] text-[#0a0a0b] flex items-center justify-center shrink-0">
                   <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -3736,12 +3806,49 @@
                   <p class="text-xs text-neutral-500 dark:text-neutral-400">Tirage aléatoire · <span class="font-mono-num">${repLen}</span> titres</p>
                 </div>
               </button>
+              <a href="${esc(BAND_ENGAGEMENT_FORM_URL)}" target="_blank" rel="noopener noreferrer" data-action="outils-engagement-link" class="group text-left rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 sm:p-5 flex flex-col justify-between gap-4 min-h-[152px] hover:border-[#eab308] active:scale-[0.98] transition">
+                <div class="flex items-start justify-between gap-2 w-full">
+                  <div class="w-11 h-11 rounded-xl bg-[#facc15] text-[#0a0a0b] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+                  </div>
+                  <svg class="w-4 h-4 text-neutral-400 group-hover:text-[#ca8a04] dark:group-hover:text-[#facc15] shrink-0 mt-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+                </div>
+                <div class="space-y-1">
+                  <h2 class="font-display text-lg sm:text-xl font-bold leading-tight">Formulaire d'engagement</h2>
+                  <p class="text-xs text-neutral-500 dark:text-neutral-400">${state.isOnline ? 'Ouvrir · Google Forms' : 'Connexion requise · Hors ligne'}</p>
+                </div>
+              </a>
+              <button type="button" data-action="outils-open" data-tool="carte" class="text-left rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 sm:p-5 flex flex-col justify-between gap-4 min-h-[152px] hover:border-[#eab308] active:scale-[0.98] transition">
+                <div class="w-11 h-11 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M16 10h2"/><path d="M16 14h2"/><path d="M6.17 15a3 3 0 0 1 5.66 0"/></svg>
+                </div>
+                <div class="space-y-1">
+                  <h2 class="font-display text-lg sm:text-xl font-bold leading-tight">Carte de visite</h2>
+                  <p class="text-xs text-neutral-500 dark:text-neutral-400">Infos, contact &amp; réseaux</p>
+                </div>
+              </button>
             </div>
+            ${outils.offlineEngagementNotice ? `<div role="alert" class="rounded-2xl border border-amber-400/70 bg-amber-50 dark:bg-amber-950/35 p-4 space-y-3">
+              <div class="flex items-start justify-between gap-3">
+                <div class="flex items-start gap-2.5 min-w-0">
+                  <svg class="w-4 h-4 text-amber-700 dark:text-[#facc15] shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></svg>
+                  <div class="min-w-0 space-y-1">
+                    <p class="text-sm font-bold">Connexion Internet requise</p>
+                    <p class="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">Le formulaire d'engagement est hébergé sur Google Forms et ne peut pas se charger hors ligne. Reconnectez-vous pour y accéder ou copiez le lien pour plus tard.</p>
+                  </div>
+                </div>
+                <button type="button" data-action="outils-close-offline-engagement" aria-label="Fermer le message" class="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center hover:bg-amber-200/50 dark:hover:bg-neutral-800 shrink-0">✕</button>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" data-action="outils-copy-text" data-key="engagement" data-text="${esc(BAND_ENGAGEMENT_FORM_URL)}" class="min-h-[38px] px-3.5 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold">${outils.copiedKey === 'engagement' ? '✓ Lien copié' : 'Copier le lien'}</button>
+                <a href="${esc(BAND_ENGAGEMENT_FORM_URL)}" target="_blank" rel="noopener noreferrer" class="min-h-[38px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold inline-flex items-center gap-1.5">Essayer d'ouvrir ↗</a>
+              </div>
+            </div>` : ''}
           </div>`;
         }
         function renderOutilsModalHtml() {
           const t = outils.activeTool;
-          const title = t === 'metronome' ? 'Métronome' : t === 'accordeur' ? 'Accordeur' : t === 'chrono' ? 'Chrono & Minuteur' : 'Morceau surprise';
+          const title = t === 'metronome' ? 'Métronome' : t === 'accordeur' ? 'Accordeur' : t === 'chrono' ? 'Chrono & Minuteur' : t === 'carte' ? 'Carte de visite' : 'Morceau surprise';
           let body = '';
           if (t === 'metronome') {
             const sig = getOutilsTimeSig(outils.prefs.timeSignature);
@@ -3902,6 +4009,71 @@
                   <button type="button" data-action="outils-cd-toggle" class="min-h-[54px] rounded-2xl text-base font-extrabold ${outils.cdRunning ? 'bg-neutral-900 dark:bg-neutral-800 text-[#facc15] border border-[#facc15]/40' : 'bg-[#facc15] text-[#0a0a0b]'}">${outils.cdRunning ? 'Pause' : 'Démarrer'}</button>
                   <button type="button" data-action="outils-cd-reset" class="min-h-[54px] rounded-2xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-sm font-bold">Réinitialiser</button>
                 </div>`}`;
+          } else if (t === 'carte') {
+            body = `
+              <div class="rounded-3xl bg-[#0a0a0b] text-white border border-neutral-800 p-5 sm:p-6 space-y-4">
+                <div class="flex items-center gap-4">
+                  <img src="./logo.png" alt="Logo Les Ziiics" class="w-16 h-16 rounded-2xl object-contain bg-white/5 border border-[#facc15]/30 p-1 shrink-0" />
+                  <div class="min-w-0 space-y-0.5">
+                    <h3 class="font-display text-3xl font-extrabold tracking-tight text-[#facc15] leading-none">${esc(BAND_BUSINESS_CARD.name)}</h3>
+                    <p class="text-sm font-semibold text-white">${esc(BAND_BUSINESS_CARD.tagline)}</p>
+                  </div>
+                </div>
+                <p class="text-xs sm:text-sm text-neutral-300 leading-relaxed">${esc(BAND_BUSINESS_CARD.description)}</p>
+              </div>
+              ${(!state.isOnline || outils.cardLinkNotice) ? `<div role="status" class="rounded-2xl border border-amber-400/60 bg-amber-50 dark:bg-amber-950/35 px-4 py-3 flex items-start gap-2.5 text-xs text-neutral-800 dark:text-amber-100">
+                <svg class="w-4 h-4 text-amber-700 dark:text-[#facc15] shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></svg>
+                <span class="leading-relaxed">${esc(outils.cardLinkNotice || 'Mode hors ligne : la fiche et les coordonnées restent consultables et copiables ici. Une connexion Internet est requise pour ouvrir les liens externes.')}</span>
+              </div>` : ''}
+              <div class="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-semibold text-neutral-600 dark:text-neutral-400">Carte numérique</span>
+                  <span class="font-mono-num text-xs font-semibold text-neutral-500 dark:text-neutral-400 truncate">${esc(BAND_BUSINESS_CARD.vcardShortLabel)}</span>
+                </div>
+                <a href="${esc(BAND_VCARD_URL)}" target="_blank" rel="noopener noreferrer" data-action="outils-ext-link" data-label="la carte numérique en ligne" class="w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-extrabold inline-flex items-center justify-center gap-2 hover:bg-[#eab308] active:scale-[0.98] transition">
+                  <span>Ouvrir la carte virtuelle</span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" data-action="outils-copy-text" data-key="vcard" data-text="${esc(BAND_VCARD_URL)}" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-bold hover:border-[#eab308] transition">${outils.copiedKey === 'vcard' ? '✓ Lien copié' : 'Copier le lien'}</button>
+                  <button type="button" data-action="outils-share-card" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-bold hover:border-[#eab308] transition">Partager</button>
+                </div>
+              </div>
+              <div class="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-2.5">
+                <div class="text-xs font-semibold text-neutral-600 dark:text-neutral-400">Coordonnées du groupe</div>
+                <div class="flex items-center gap-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] p-2.5">
+                  <a href="mailto:${esc(BAND_BUSINESS_CARD.email)}" class="flex items-center gap-3 min-w-0 flex-1">
+                    <div class="w-9 h-9 rounded-lg bg-[#0a0a0b] text-[#facc15] flex items-center justify-center shrink-0 text-sm font-bold">@</div>
+                    <div class="min-w-0">
+                      <div class="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">Email</div>
+                      <div class="text-xs sm:text-sm font-bold truncate">${esc(BAND_BUSINESS_CARD.email)}</div>
+                    </div>
+                  </a>
+                  <button type="button" data-action="outils-copy-text" data-key="email" data-text="${esc(BAND_BUSINESS_CARD.email)}" aria-label="Copier l'email du groupe" class="min-h-[38px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-bold hover:border-[#eab308] shrink-0">${outils.copiedKey === 'email' ? '✓' : 'Copier'}</button>
+                </div>
+                <div class="flex items-center gap-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] p-2.5">
+                  <a href="${esc(BAND_BUSINESS_CARD.whatsappUrl)}" target="_blank" rel="noopener noreferrer" data-action="outils-ext-link" data-label="WhatsApp" class="flex items-center gap-3 min-w-0 flex-1">
+                    <div class="w-9 h-9 rounded-lg bg-[#facc15] text-[#0a0a0b] flex items-center justify-center shrink-0 text-sm font-bold">WA</div>
+                    <div class="min-w-0">
+                      <div class="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">WhatsApp</div>
+                      <div class="font-mono-num text-xs sm:text-sm font-bold truncate">${esc(BAND_BUSINESS_CARD.phoneDisplay)}</div>
+                    </div>
+                  </a>
+                  <button type="button" data-action="outils-copy-text" data-key="phone" data-text="${esc(BAND_BUSINESS_CARD.phoneDisplay)}" aria-label="Copier le numéro WhatsApp du groupe" class="min-h-[38px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-bold hover:border-[#eab308] shrink-0">${outils.copiedKey === 'phone' ? '✓' : 'Copier'}</button>
+                </div>
+              </div>
+              <div class="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-2.5">
+                <div class="text-xs font-semibold text-neutral-600 dark:text-neutral-400">Réseaux sociaux</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  ${BAND_BUSINESS_CARD.socials.map((soc) => `<a href="${esc(soc.url)}" target="_blank" rel="noopener noreferrer" data-action="outils-ext-link" data-label="${esc(soc.label)}" class="min-h-[48px] px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] hover:border-[#eab308] flex sm:flex-col items-center sm:items-start justify-between gap-1 transition">
+                    <div class="min-w-0">
+                      <div class="text-xs font-bold leading-tight">${esc(soc.label)}</div>
+                      <div class="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">${esc(soc.handle)}</div>
+                    </div>
+                    <span class="text-xs text-neutral-400 shrink-0" aria-hidden="true">↗</span>
+                  </a>`).join('')}
+                </div>
+              </div>`;
           } else {
             const rep = getRepertoire();
             const filt = outils.randFilter === 'tous' ? rep : rep.filter((p) => normalizePieceType(p.typeMorceau) === outils.randFilter);
@@ -4374,8 +4546,27 @@
             state.stageMode = false;
             render();
           }
-          else if (act === 'outils-open') { outils.activeTool = btn.dataset.tool; renderModals(); }
+          else if (act === 'outils-open') { outils.cardLinkNotice = ''; outils.activeTool = btn.dataset.tool; renderModals(); }
           else if (act === 'outils-close') { closeOutilsTool(); render(); }
+          else if (act === 'outils-engagement-link') {
+            if (!state.isOnline) {
+              e.preventDefault();
+              outils.offlineEngagementNotice = true;
+              render();
+            }
+          } else if (act === 'outils-close-offline-engagement') {
+            outils.offlineEngagementNotice = false;
+            render();
+          } else if (act === 'outils-copy-text') {
+            copyOutilsText(btn.dataset.text || '', btn.dataset.key || '');
+          } else if (act === 'outils-share-card') {
+            shareOutilsCard();
+          } else if (act === 'outils-ext-link') {
+            if (!state.isOnline) {
+              outils.cardLinkNotice = `Appareil hors ligne : ${btn.dataset.label || 'ce lien'} nécessite une connexion Internet.`;
+              renderModals();
+            }
+          }
           else if (act === 'outils-bpm-step') {
             outils.prefs.bpm = Math.max(40, Math.min(220, outils.prefs.bpm + Number(btn.dataset.delta || 0)));
             saveOutilsPrefs(outils.prefs);
@@ -5136,7 +5327,7 @@
         window.addEventListener('pointercancel', finishSetDrag);
 
         // Connectivity & PWA install events
-        window.addEventListener('online', () => { state.isOnline = true; flushQueue(); render(); });
+        window.addEventListener('online', () => { state.isOnline = true; outils.offlineEngagementNotice = false; outils.cardLinkNotice = ''; flushQueue(); render(); });
         window.addEventListener('offline', () => { state.isOnline = false; render(); });
         window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.deferredPrompt = e; render(); });
         window.addEventListener('appinstalled', () => { state.isInstalled = true; state.deferredPrompt = null; render(); });

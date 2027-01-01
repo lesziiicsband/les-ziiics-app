@@ -2,9 +2,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   ArrowLeft,
+  Check,
+  ClipboardCheck,
   Clock,
+  Copy,
   Dices,
+  ExternalLink,
   FileMusic,
+  Globe,
+  IdCard,
+  Mail,
+  MessageCircle,
   Mic,
   MicOff,
   Minus,
@@ -12,13 +20,18 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Share2,
   Shuffle,
   Timer,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
+  BAND_BUSINESS_CARD,
+  BAND_ENGAGEMENT_FORM_URL,
+  BAND_VCARD_URL,
   findPartitionUrlForPupitre,
   getPieceTypeConfig,
   normalizePieceType,
@@ -48,7 +61,7 @@ import type { StageTimerController } from '../lib/useStageTimer';
 import type { PieceType, RepertoirePiece } from '../types';
 import { PdfViewerModal } from './PdfViewerModal';
 
-type ToolId = 'metronome' | 'accordeur' | 'chrono' | 'tirage';
+type ToolId = 'metronome' | 'accordeur' | 'chrono' | 'tirage' | 'carte';
 
 interface OutilsViewProps {
   repertoire: RepertoirePiece[];
@@ -59,6 +72,7 @@ interface OutilsViewProps {
   onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
   onPdfCached: () => Promise<void> | void;
   stageTimer: StageTimerController;
+  isOnline: boolean;
 }
 
 function formatElapsed(ms: number): string {
@@ -98,9 +112,68 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
   onCacheToggle,
   onPdfCached,
   stageTimer,
+  isOnline,
 }) => {
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
   const [outilsPrefs, setOutilsPrefs] = useState<OutilsPreferences>(() => loadOutilsPrefs());
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [offlineEngagementNotice, setOfflineEngagementNotice] = useState(false);
+  const [cardLinkNotice, setCardLinkNotice] = useState<string>('');
+  const copiedTimerRef = useRef<number | null>(null);
+
+  const handleCopyText = useCallback(async (text: string, key: string) => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedKey(key);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 2200);
+    } catch {
+      setCardLinkNotice('Impossible de copier automatiquement sur cet appareil.');
+    }
+  }, []);
+
+  const handleShareCard = useCallback(async () => {
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'Les Ziiics — Carte de visite',
+          text: `${BAND_BUSINESS_CARD.name} · ${BAND_BUSINESS_CARD.tagline}`,
+          url: BAND_VCARD_URL,
+        });
+        return;
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+      }
+    }
+    await handleCopyText(BAND_VCARD_URL, 'vcard');
+  }, [handleCopyText]);
+
+  useEffect(() => {
+    if (isOnline) {
+      setOfflineEngagementNotice(false);
+      setCardLinkNotice('');
+    }
+  }, [isOnline]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
 
   const updateOutilsPrefs = useCallback((patch: Partial<OutilsPreferences>) => {
     setOutilsPrefs((prev) => {
@@ -583,12 +656,12 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
           Outils
         </h1>
         <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400">
-          Utilitaires scène &amp; répétition · Hors ligne
+          Utilitaires scène, répétition &amp; liens du groupe
         </p>
       </div>
 
-      {/* 2x2 Tool Grid */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+      {/* Responsive Tool Grid (2 cols mobile, 3 cols desktop) */}
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
         <button
           type="button"
           onClick={() => setActiveTool('metronome')}
@@ -660,7 +733,107 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
             </p>
           </div>
         </button>
+
+        <a
+          href={BAND_ENGAGEMENT_FORM_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => {
+            if (!isOnline) {
+              e.preventDefault();
+              setOfflineEngagementNotice(true);
+            }
+          }}
+          className="group text-left rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 sm:p-5 flex flex-col justify-between gap-4 min-h-[152px] hover:border-[#eab308] active:scale-[0.98] transition"
+        >
+          <div className="flex items-start justify-between gap-2 w-full">
+            <div className="w-11 h-11 rounded-xl bg-[#facc15] text-[#0a0a0b] flex items-center justify-center shrink-0">
+              <ClipboardCheck className="w-5 h-5 stroke-[2.25]" />
+            </div>
+            <ExternalLink className="w-4 h-4 text-neutral-400 group-hover:text-[#ca8a04] dark:group-hover:text-[#facc15] transition shrink-0 mt-1" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-neutral-950 dark:text-white leading-tight">
+              Formulaire d&apos;engagement
+            </h2>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-snug">
+              {isOnline ? 'Ouvrir · Google Forms' : 'Connexion requise · Hors ligne'}
+            </p>
+          </div>
+        </a>
+
+        <button
+          type="button"
+          onClick={() => {
+            setCardLinkNotice('');
+            setActiveTool('carte');
+          }}
+          className="group text-left rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 sm:p-5 flex flex-col justify-between gap-4 min-h-[152px] hover:border-[#eab308] active:scale-[0.98] transition"
+        >
+          <div className="w-11 h-11 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] flex items-center justify-center shrink-0">
+            <IdCard className="w-5 h-5 stroke-[2.25]" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-neutral-950 dark:text-white leading-tight">
+              Carte de visite
+            </h2>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-snug">
+              Infos, contact &amp; réseaux
+            </p>
+          </div>
+        </button>
       </div>
+
+      {/* Offline notice when tapping Formulaire d'engagement offline */}
+      {offlineEngagementNotice && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-400/70 bg-amber-50 dark:bg-amber-950/35 p-4 space-y-3"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <WifiOff className="w-4 h-4 text-amber-700 dark:text-[#facc15] shrink-0 mt-0.5" />
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm font-bold text-neutral-950 dark:text-white">
+                  Connexion Internet requise
+                </p>
+                <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                  Le formulaire d&apos;engagement est hébergé sur Google Forms et ne peut pas se charger hors ligne. Reconnectez-vous pour y accéder ou copiez le lien pour plus tard.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOfflineEngagementNotice(false)}
+              aria-label="Fermer le message"
+              className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-amber-200/50 dark:hover:bg-neutral-800 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                void handleCopyText(BAND_ENGAGEMENT_FORM_URL, 'engagement');
+              }}
+              className="min-h-[38px] px-3.5 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              {copiedKey === 'engagement' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedKey === 'engagement' ? 'Lien copié' : 'Copier le lien'}</span>
+            </button>
+            <a
+              href={BAND_ENGAGEMENT_FORM_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[38px] px-3.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-900 dark:text-neutral-100 inline-flex items-center gap-1.5"
+            >
+              <span>Essayer d&apos;ouvrir</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+      )}
 
       {/* Tool Panel Modal */}
       {activeTool && (
@@ -674,6 +847,8 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
               ? 'Accordeur chromatique'
               : activeTool === 'chrono'
               ? 'Chronomètre et Minuteur'
+              : activeTool === 'carte'
+              ? 'Carte de visite virtuelle'
               : 'Morceau surprise'
           }
           className="fixed inset-0 z-50 flex flex-col sm:items-center sm:justify-center bg-black/70 backdrop-blur-xs sm:p-4"
@@ -696,6 +871,8 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                   ? 'Accordeur'
                   : activeTool === 'chrono'
                   ? 'Chrono & Minuteur'
+                  : activeTool === 'carte'
+                  ? 'Carte de visite'
                   : 'Morceau surprise'}
               </h2>
               <button
@@ -1597,6 +1774,219 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                         <span>Réinitialiser la session ({drawnIds.length} tiré{drawnIds.length > 1 ? 's' : ''})</span>
                       </button>
                     )}
+                  </div>
+                </>
+              )}
+
+              {/* -------------------- 5. CARTE DE VISITE VIRTUELLE -------------------- */}
+              {activeTool === 'carte' && (
+                <>
+                  {/* Band Identity Card */}
+                  <div className="rounded-3xl bg-[#0a0a0b] text-white border border-neutral-800 p-5 sm:p-6 space-y-4">
+                    <div className="flex items-center gap-4">
+                      <img
+                        src="./logo.png"
+                        alt="Logo Les Ziiics"
+                        className="w-16 h-16 rounded-2xl object-contain bg-white/5 border border-[#facc15]/30 p-1 shrink-0"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <h3 className="font-display text-3xl font-extrabold tracking-tight text-[#facc15] leading-none">
+                          {BAND_BUSINESS_CARD.name}
+                        </h3>
+                        <p className="text-sm font-semibold text-white">
+                          {BAND_BUSINESS_CARD.tagline}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed">
+                      {BAND_BUSINESS_CARD.description}
+                    </p>
+                  </div>
+
+                  {/* Offline Notice */}
+                  {(!isOnline || cardLinkNotice) && (
+                    <div
+                      role="status"
+                      className="rounded-2xl border border-amber-400/60 bg-amber-50 dark:bg-amber-950/35 px-4 py-3 flex items-start gap-2.5 text-xs text-neutral-800 dark:text-amber-100"
+                    >
+                      <WifiOff className="w-4 h-4 text-amber-700 dark:text-[#facc15] shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">
+                        {cardLinkNotice ||
+                          'Mode hors ligne : la fiche et les coordonnées restent consultables et copiables ici. Une connexion Internet est requise pour ouvrir les liens externes.'}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Digital Card Direct Access */}
+                  <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                        Carte numérique
+                      </span>
+                      <span className="font-mono-num text-xs font-semibold text-neutral-500 dark:text-neutral-400 truncate">
+                        {BAND_BUSINESS_CARD.vcardShortLabel}
+                      </span>
+                    </div>
+                    <a
+                      href={BAND_VCARD_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        if (!isOnline) {
+                          setCardLinkNotice(
+                            'Appareil hors ligne : la carte numérique en ligne pourra ne pas se charger tant que la connexion n’est pas rétablie.'
+                          );
+                        }
+                      }}
+                      className="w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-extrabold inline-flex items-center justify-center gap-2 hover:bg-[#eab308] active:scale-[0.98] transition"
+                    >
+                      <Globe className="w-4 h-4" />
+                      <span>Ouvrir la carte virtuelle</span>
+                      <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                    </a>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleCopyText(BAND_VCARD_URL, 'vcard');
+                        }}
+                        className="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-bold text-neutral-900 dark:text-neutral-100 inline-flex items-center justify-center gap-1.5 hover:border-[#eab308] transition"
+                      >
+                        {copiedKey === 'vcard' ? (
+                          <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                        <span>{copiedKey === 'vcard' ? 'Lien copié' : 'Copier le lien'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleShareCard();
+                        }}
+                        className="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-xs font-bold text-neutral-900 dark:text-neutral-100 inline-flex items-center justify-center gap-1.5 hover:border-[#eab308] transition"
+                      >
+                        <Share2 className="w-4 h-4" />
+                        <span>Partager</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Contact Details */}
+                  <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-2.5">
+                    <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                      Coordonnées du groupe
+                    </div>
+
+                    <div className="flex items-center gap-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] p-2.5">
+                      <a
+                        href={`mailto:${BAND_BUSINESS_CARD.email}`}
+                        className="flex items-center gap-3 min-w-0 flex-1"
+                      >
+                        <div className="w-9 h-9 rounded-lg bg-[#0a0a0b] text-[#facc15] flex items-center justify-center shrink-0">
+                          <Mail className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                            Email
+                          </div>
+                          <div className="text-xs sm:text-sm font-bold text-neutral-950 dark:text-white truncate">
+                            {BAND_BUSINESS_CARD.email}
+                          </div>
+                        </div>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleCopyText(BAND_BUSINESS_CARD.email, 'email');
+                        }}
+                        aria-label="Copier l'email du groupe"
+                        className="min-h-[38px] min-w-[38px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#121215] flex items-center justify-center text-neutral-700 dark:text-neutral-200 hover:border-[#eab308] shrink-0"
+                      >
+                        {copiedKey === 'email' ? (
+                          <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] p-2.5">
+                      <a
+                        href={BAND_BUSINESS_CARD.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          if (!isOnline) {
+                            setCardLinkNotice(
+                              'Appareil hors ligne : WhatsApp nécessite une connexion Internet.'
+                            );
+                          }
+                        }}
+                        className="flex items-center gap-3 min-w-0 flex-1"
+                      >
+                        <div className="w-9 h-9 rounded-lg bg-[#facc15] text-[#0a0a0b] flex items-center justify-center shrink-0">
+                          <MessageCircle className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                            WhatsApp
+                          </div>
+                          <div className="font-mono-num text-xs sm:text-sm font-bold text-neutral-950 dark:text-white truncate">
+                            {BAND_BUSINESS_CARD.phoneDisplay}
+                          </div>
+                        </div>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleCopyText(BAND_BUSINESS_CARD.phoneDisplay, 'phone');
+                        }}
+                        aria-label="Copier le numéro WhatsApp du groupe"
+                        className="min-h-[38px] min-w-[38px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#121215] flex items-center justify-center text-neutral-700 dark:text-neutral-200 hover:border-[#eab308] shrink-0"
+                      >
+                        {copiedKey === 'phone' ? (
+                          <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Social Links */}
+                  <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#121215] p-4 space-y-2.5">
+                    <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                      Réseaux sociaux
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {BAND_BUSINESS_CARD.socials.map((soc) => (
+                        <a
+                          key={soc.id}
+                          href={soc.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => {
+                            if (!isOnline) {
+                              setCardLinkNotice(
+                                `Appareil hors ligne : ${soc.label} nécessite une connexion Internet.`
+                              );
+                            }
+                          }}
+                          className="min-h-[48px] px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] hover:border-[#eab308] flex sm:flex-col items-center sm:items-start justify-between gap-1 transition"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-neutral-950 dark:text-white leading-tight">
+                              {soc.label}
+                            </div>
+                            <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                              {soc.handle}
+                            </div>
+                          </div>
+                          <ExternalLink className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                        </a>
+                      ))}
+                    </div>
                   </div>
                 </>
               )}

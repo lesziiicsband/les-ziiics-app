@@ -9,6 +9,41 @@ import type {
 export const APPS_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbzJs3TzXzWoCrZG2Ys9r5Fn6qeGXblwgjGaYUvuoNoecDxxtTK9Yl4rbBt-g7QsQ2LI4w/exec';
 
+export const BAND_ENGAGEMENT_FORM_URL = 'https://forms.gle/TLR5nnXYW7qcxuwC9';
+export const BAND_VCARD_URL = 'https://qrcc.me/reaq3ils';
+
+export const BAND_BUSINESS_CARD = {
+  name: 'Les Ziiics',
+  tagline: 'Brass Band du Sud-Ouest',
+  description:
+    'Reprises de variétés françaises & internationales · LIVE / BRASS / MUZiiics',
+  email: 'lesziiicsband@gmail.com',
+  phoneDisplay: '+33 6 43 22 61 20',
+  whatsappUrl: 'https://wa.me/+33643226120',
+  vcardUrl: BAND_VCARD_URL,
+  vcardShortLabel: 'qrcc.me/reaq3ils',
+  socials: [
+    {
+      id: 'instagram',
+      label: 'Instagram',
+      handle: '@lesziiics',
+      url: 'https://www.instagram.com/lesziiics',
+    },
+    {
+      id: 'facebook',
+      label: 'Facebook',
+      handle: 'Les Ziiics',
+      url: 'https://www.facebook.com/lesziiics',
+    },
+    {
+      id: 'youtube',
+      label: 'YouTube',
+      handle: '@lesziiics',
+      url: 'https://www.youtube.com/@lesziiics',
+    },
+  ],
+} as const;
+
 /**
  * Date et heure de la dernière mise à jour du code (heure française).
  * Injectée automatiquement à chaque build/déploiement (ex. Vercel) via vite.config.ts -> define.__APP_LAST_UPDATED__.
