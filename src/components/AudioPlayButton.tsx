@@ -208,9 +208,10 @@ export const MiniAudioBar: React.FC = () => {
               rel="noopener noreferrer"
               aria-label="Ouvrir l’audio dans Google Drive"
               title="Ouvrir dans Drive"
-              className="min-h-[34px] min-w-[34px] rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white"
+              className="min-h-[34px] px-2.5 rounded-lg bg-white/15 hover:bg-white/25 inline-flex items-center justify-center gap-1 text-white text-[11px] font-bold whitespace-nowrap"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Drive</span>
+              <ExternalLink className="w-3 h-3 shrink-0" />
             </a>
           )}
           <button

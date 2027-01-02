@@ -1715,10 +1715,10 @@
         // -------------------------------------------------------------------
         // SHARED BAND AUDIO PLAYER (ONE TRACK AT A TIME + DRIVE RELAY)
         // -------------------------------------------------------------------
-        const MAX_AUDIO_CACHE_ITEMS = 10;
-        const audioBlobCache = new Map();
+        const AUDIO_RELAY_TIMEOUT_MS = 18000;
+        const AUDIO_PLAY_STALL_TIMEOUT_MS = 15000;
         const bandAudioEl = document.createElement('audio');
-        bandAudioEl.preload = 'none';
+        bandAudioEl.preload = 'metadata';
         bandAudioEl.playsInline = true;
         bandAudioEl.setAttribute('playsinline', '');
         const bandAudio = {
@@ -1730,7 +1730,60 @@
           duration: 0,
           token: 0,
           relayUnsupported: false,
+          activeBlobUrl: null,
+          relayAbortCtrl: null,
         };
+
+        function isAudioWavHint(...hints) {
+          return hints.some((h) => h && /\.wav(?:[?#]|$)|\baudio\/(?:x-|vnd\.)?wave?\b|\bwav\b/i.test(String(h)));
+        }
+
+        function hasRiffWaveHeader(bytes) {
+          if (!bytes || bytes.length < 12) return false;
+          return (
+            bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+            bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45
+          );
+        }
+
+        function resolveAudioMimeType(rawHint, fileNameHint, urlHint, bytes) {
+          const hint = String(rawHint || '').trim().toLowerCase();
+          if (
+            (bytes && hasRiffWaveHeader(bytes)) ||
+            /^audio\/(?:x-wav|wave|vnd\.wave|wav)$/.test(hint) ||
+            isAudioWavHint(rawHint, fileNameHint, urlHint)
+          ) {
+            return { mime: 'audio/wav', isWav: true };
+          }
+          if (/^audio\/[a-z0-9.+-]+$/i.test(hint)) {
+            return { mime: hint, isWav: false };
+          }
+          const combined = `${fileNameHint || ''} ${urlHint || ''}`.toLowerCase();
+          if (/\.m4a(?:[?#]|$)/.test(combined)) return { mime: 'audio/mp4', isWav: false };
+          if (/\.ogg(?:[?#]|$)/.test(combined)) return { mime: 'audio/ogg', isWav: false };
+          if (/\.aac(?:[?#]|$)/.test(combined)) return { mime: 'audio/aac', isWav: false };
+          if (/\.flac(?:[?#]|$)/.test(combined)) return { mime: 'audio/flac', isWav: false };
+          return { mime: 'audio/mpeg', isWav: false };
+        }
+
+        function base64ToAudioBlob(rawBase64, mimeHint, fileNameHint, urlHint) {
+          const str = String(rawBase64 || '');
+          const dataUriMatch = str.match(/^data:([^;]+);base64,/i);
+          const detectedMime = (dataUriMatch && dataUriMatch[1]) || mimeHint;
+          const wavCandidate = isAudioWavHint(detectedMime, fileNameHint, urlHint);
+          const cleaned = str.trim().replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+          if (!cleaned) return { ok: false, tooLarge: false, isWav: wavCandidate };
+          try {
+            const bin = atob(cleaned);
+            if (bin.length < 16) return { ok: false, tooLarge: false, isWav: wavCandidate };
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+            const resolved = resolveAudioMimeType(detectedMime, fileNameHint, urlHint, bytes);
+            return { ok: true, blob: new Blob([bytes], { type: resolved.mime }), mime: resolved.mime, isWav: resolved.isWav };
+          } catch {
+            return { ok: false, tooLarge: wavCandidate || cleaned.length > 4000000, isWav: wavCandidate };
+          }
+        }
 
         function formatAudioTime(sec) {
           if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -1750,29 +1803,36 @@
             : 'idle';
         }
 
-        function cacheAudioBlobUrl(cacheKey, blob) {
-          if (audioBlobCache.has(cacheKey)) {
-            const old = audioBlobCache.get(cacheKey);
-            audioBlobCache.delete(cacheKey);
-            if (old) { try { URL.revokeObjectURL(old); } catch {} }
+        function revokeActiveBandAudioBlob() {
+          if (bandAudio.activeBlobUrl) {
+            const oldUrl = bandAudio.activeBlobUrl;
+            bandAudio.activeBlobUrl = null;
+            try { URL.revokeObjectURL(oldUrl); } catch {}
           }
-          const objUrl = URL.createObjectURL(blob);
-          audioBlobCache.set(cacheKey, objUrl);
-          if (audioBlobCache.size > MAX_AUDIO_CACHE_ITEMS) {
-            const firstKey = audioBlobCache.keys().next().value;
-            if (firstKey !== undefined) {
-              const old = audioBlobCache.get(firstKey);
-              audioBlobCache.delete(firstKey);
-              if (old) { try { URL.revokeObjectURL(old); } catch {} }
-            }
-          }
-          return objUrl;
         }
 
-        async function fetchAudioViaAppsScript(fileId) {
-          if (!fileId || !APPS_SCRIPT_URL || bandAudio.relayUnsupported) return { ok: false };
+        function releaseBandAudioMedia() {
+          try {
+            bandAudioEl.pause();
+            bandAudioEl.currentTime = 0;
+          } catch {}
+          try {
+            bandAudioEl.src = '';
+            bandAudioEl.removeAttribute('src');
+            bandAudioEl.load();
+          } catch {}
+          revokeActiveBandAudioBlob();
+        }
+
+        async function fetchAudioViaAppsScript(fileId, urlHint) {
+          const urlIsWav = isAudioWavHint(urlHint);
+          if (!fileId || !APPS_SCRIPT_URL || bandAudio.relayUnsupported) {
+            return { ok: false, isWav: urlIsWav };
+          }
           const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 20000);
+          bandAudio.relayAbortCtrl = ctrl;
+          let timedOut = false;
+          const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, AUDIO_RELAY_TIMEOUT_MS);
           try {
             const r = await fetch(`${APPS_SCRIPT_URL}?action=getAudioBase64&fileId=${encodeURIComponent(fileId)}`, {
               method: 'GET',
@@ -1780,29 +1840,62 @@
               signal: ctrl.signal,
             });
             clearTimeout(timer);
-            if (!r.ok) return { ok: false };
-            const ct = String(r.headers.get('content-type') || '').toLowerCase();
+            if (!r.ok) return { ok: false, isWav: urlIsWav };
+            const ct = String(r.headers.get('content-type') || '').trim().toLowerCase();
             if (ct.startsWith('audio/')) {
-              const blob = await r.blob();
-              if (blob.size > 0) return { ok: true, blob };
+              const rawBlob = await r.blob();
+              if (rawBlob.size > 0) {
+                const resolved = resolveAudioMimeType(ct, undefined, urlHint);
+                const typedBlob = rawBlob.type === resolved.mime ? rawBlob : new Blob([rawBlob], { type: resolved.mime });
+                return { ok: true, blob: typedBlob, mime: resolved.mime, isWav: resolved.isWav };
+              }
+              return { ok: false, isWav: urlIsWav || isAudioWavHint(ct) };
             }
-            const json = await r.json();
+            const text = (await r.text()).trim();
+            if (!text) return { ok: false, isWav: urlIsWav };
+            if (/^data:audio\/[^;]+;base64,/i.test(text)) {
+              const decoded = base64ToAudioBlob(text, undefined, undefined, urlHint);
+              return decoded.ok
+                ? { ok: true, blob: decoded.blob, mime: decoded.mime, isWav: decoded.isWav }
+                : { ok: false, tooLarge: decoded.tooLarge, isWav: decoded.isWav };
+            }
+            const json = JSON.parse(text);
+            const fileNameHint = (json && (json.fileName || json.filename || json.name)) || undefined;
+            const mimeHint = (json && (json.mimeType || json.mime || json.contentType)) || undefined;
+            const detectedWav = isAudioWavHint(mimeHint, fileNameHint, urlHint);
+            const msg = String((json && (json.message || json.error)) || '');
+            const isTooLarge = Boolean(
+              json && (
+                json.status === 'too_large' ||
+                json.tooLarge === true ||
+                /too[_\s-]?large|trop\s+volumineux|trop\s+lourd|size\s+limit|d[eé]passe/i.test(msg)
+              )
+            );
+            if (isTooLarge) {
+              return { ok: false, tooLarge: true, isWav: detectedWav };
+            }
+            if (json && (json.status === 'error' || json.ok === false || json.error)) {
+              const authError = /autoris|permission|auth|scope|acces|access/i.test(msg);
+              return { ok: false, authError, isWav: detectedWav };
+            }
+            const b64 = String((json && (json.base64 || json.audioBase64 || json.data || json.content)) || '').trim();
+            if (b64) {
+              const decoded = base64ToAudioBlob(b64, mimeHint, fileNameHint, urlHint);
+              if (decoded.ok) {
+                return { ok: true, blob: decoded.blob, mime: decoded.mime, isWav: decoded.isWav };
+              }
+              return { ok: false, tooLarge: decoded.tooLarge, isWav: decoded.isWav };
+            }
             if (json && (Array.isArray(json.repertoire) || Array.isArray(json.contrats))) {
               bandAudio.relayUnsupported = true;
-              return { ok: false };
+              return { ok: false, isWav: detectedWav };
             }
-            const b64 = String((json && (json.base64 || json.data)) || '').replace(/\s+/g, '');
-            if (json && json.ok !== false && b64.length > 64) {
-              const mime = String(json.mimeType || json.contentType || 'audio/mpeg');
-              const bin = atob(b64);
-              const bytes = new Uint8Array(bin.length);
-              for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-              return { ok: true, blob: new Blob([bytes], { type: mime }) };
-            }
-            return { ok: false };
+            return { ok: false, isWav: detectedWav };
           } catch {
             clearTimeout(timer);
-            return { ok: false };
+            return { ok: false, tooLarge: timedOut && urlIsWav, isWav: urlIsWav };
+          } finally {
+            if (bandAudio.relayAbortCtrl === ctrl) bandAudio.relayAbortCtrl = null;
           }
         }
 
@@ -1965,7 +2058,7 @@
                   : `<div id="audio-bar-time" class="text-[11px] font-mono-num text-neutral-300 mt-0.5">${isLoad ? 'Chargement de l’audio…' : `${formatAudioTime(bandAudio.currentTime)}${bandAudio.duration > 0 ? ` / ${formatAudioTime(bandAudio.duration)}` : ''}`}</div>`}
               </div>
               <div class="flex items-center gap-1 shrink-0">
-                ${isErr && bandAudio.errorExternalUrl && isSafeUrl(bandAudio.errorExternalUrl) ? `<a href="${esc(bandAudio.errorExternalUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir dans Google Drive" title="Ouvrir dans Drive" class="min-h-[34px] min-w-[34px] rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-xs font-bold">↗</a>` : ''}
+                ${isErr && bandAudio.errorExternalUrl && isSafeUrl(bandAudio.errorExternalUrl) ? `<a href="${esc(bandAudio.errorExternalUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir dans Google Drive" title="Ouvrir dans Drive" class="min-h-[34px] px-2.5 rounded-lg bg-white/15 hover:bg-white/25 inline-flex items-center justify-center gap-1 text-white text-[11px] font-bold whitespace-nowrap">Drive ↗</a>` : ''}
                 <button type="button" data-action="${isErr ? 'audio-clear-error' : 'audio-stop'}" aria-label="${isErr ? 'Fermer le message audio' : 'Arrêter la lecture audio'}" title="${isErr ? 'Fermer' : 'Arrêter'}" class="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center transition ${isErr ? 'bg-white/10 hover:bg-white/20 text-white' : 'bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] text-white'}">${isErr ? '✕' : '<svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>'}</button>
               </div>
             </div>
@@ -1975,12 +2068,11 @@
 
         function stopBandAudio() {
           bandAudio.token += 1;
-          try {
-            bandAudioEl.pause();
-            bandAudioEl.currentTime = 0;
-            bandAudioEl.removeAttribute('src');
-            bandAudioEl.load();
-          } catch {}
+          if (bandAudio.relayAbortCtrl) {
+            try { bandAudio.relayAbortCtrl.abort(); } catch {}
+            bandAudio.relayAbortCtrl = null;
+          }
+          releaseBandAudioMedia();
           bandAudio.activeTrack = null;
           bandAudio.status = 'idle';
           bandAudio.error = '';
@@ -1991,6 +2083,7 @@
         }
 
         function clearBandAudioError() {
+          releaseBandAudioMedia();
           if (bandAudio.status === 'error') {
             bandAudio.activeTrack = null;
             bandAudio.status = 'idle';
@@ -2003,7 +2096,12 @@
         async function playAudioCandidate(src, token) {
           return new Promise((resolve) => {
             let settled = false;
+            let stallTimer = null;
             const cleanup = () => {
+              if (stallTimer !== null) {
+                clearTimeout(stallTimer);
+                stallTimer = null;
+              }
               bandAudioEl.removeEventListener('error', onErr);
               bandAudioEl.removeEventListener('playing', onOk);
             };
@@ -2018,9 +2116,11 @@
             bandAudioEl.addEventListener('error', onErr, { once: true });
             bandAudioEl.addEventListener('playing', onOk, { once: true });
             if (token !== bandAudio.token) { finish('aborted'); return; }
+            stallTimer = setTimeout(() => finish('timeout'), AUDIO_PLAY_STALL_TIMEOUT_MS);
             try {
+              bandAudioEl.preload = 'metadata';
               bandAudioEl.src = src;
-              bandAudioEl.currentTime = 0;
+              bandAudioEl.load();
               const p = bandAudioEl.play();
               if (p && typeof p.then === 'function') {
                 p.then(() => finish('ok')).catch((err) => {
@@ -2049,7 +2149,12 @@
           }
 
           const token = ++bandAudio.token;
-          try { bandAudioEl.pause(); bandAudioEl.currentTime = 0; } catch {}
+          if (bandAudio.relayAbortCtrl) {
+            try { bandAudio.relayAbortCtrl.abort(); } catch {}
+            bandAudio.relayAbortCtrl = null;
+          }
+          releaseBandAudioMedia();
+
           bandAudio.activeTrack = { ...track, url: cleanUrl };
           bandAudio.status = 'loading';
           bandAudio.error = '';
@@ -2065,22 +2170,10 @@
             syncAudioButtonsDom();
             return;
           }
-          const cacheKey = info.driveId ? `drive:${info.driveId}` : info.canonicalUrl;
 
-          const cachedObjUrl = audioBlobCache.get(cacheKey);
-          if (cachedObjUrl) {
-            const r = await playAudioCandidate(cachedObjUrl, token);
-            if (token !== bandAudio.token || r === 'aborted') return;
-            if (r === 'ok') { bandAudio.status = 'playing'; syncAudioButtonsDom(); return; }
-            if (r === 'autoplay_blocked') {
-              bandAudio.status = 'error';
-              bandAudio.error = 'Lecture bloquée par le navigateur. Appuyez à nouveau sur Lecture.';
-              bandAudio.errorExternalUrl = info.externalUrl;
-              syncAudioButtonsDom();
-              return;
-            }
-            audioBlobCache.delete(cacheKey);
-          }
+          let isWav = isAudioWavHint(cleanUrl, track && track.title);
+          let tooLargeHint = false;
+          let authHint = false;
 
           if (!navigator.onLine) {
             bandAudio.status = 'error';
@@ -2091,20 +2184,27 @@
           }
 
           if (info.isDrive && info.driveId) {
-            const relay = await fetchAudioViaAppsScript(info.driveId);
+            const relay = await fetchAudioViaAppsScript(info.driveId, cleanUrl);
             if (token !== bandAudio.token) return;
+            if (relay.isWav) isWav = true;
+            if (relay.tooLarge) tooLargeHint = true;
+            if (relay.authError) authHint = true;
             if (relay.ok && relay.blob) {
-              const objUrl = cacheAudioBlobUrl(cacheKey, relay.blob);
+              revokeActiveBandAudioBlob();
+              const objUrl = URL.createObjectURL(relay.blob);
+              bandAudio.activeBlobUrl = objUrl;
               const r = await playAudioCandidate(objUrl, token);
               if (token !== bandAudio.token || r === 'aborted') return;
               if (r === 'ok') { bandAudio.status = 'playing'; syncAudioButtonsDom(); return; }
               if (r === 'autoplay_blocked') {
+                releaseBandAudioMedia();
                 bandAudio.status = 'error';
                 bandAudio.error = 'Lecture bloquée par le navigateur. Appuyez à nouveau sur Lecture.';
                 bandAudio.errorExternalUrl = info.externalUrl;
                 syncAudioButtonsDom();
                 return;
               }
+              revokeActiveBandAudioBlob();
             }
           }
 
@@ -2114,6 +2214,7 @@
             if (token !== bandAudio.token || r === 'aborted') return;
             if (r === 'ok') { bandAudio.status = 'playing'; syncAudioButtonsDom(); return; }
             if (r === 'autoplay_blocked') {
+              releaseBandAudioMedia();
               bandAudio.status = 'error';
               bandAudio.error = 'Lecture bloquée par le navigateur. Appuyez à nouveau sur Lecture.';
               bandAudio.errorExternalUrl = info.externalUrl;
@@ -2123,10 +2224,19 @@
           }
 
           if (token !== bandAudio.token) return;
+          releaseBandAudioMedia();
           bandAudio.status = 'error';
-          bandAudio.error = info.isDrive
-            ? 'Impossible de lire ce fichier audio Google Drive. Vérifiez le partage (« Tous les utilisateurs disposant du lien ») ou ouvrez-le dans Drive.'
-            : 'Impossible de lire ce fichier audio. Vérifiez l’URL et le format (MP3/M4A/WAV).';
+          if (info.isDrive && authHint) {
+            bandAudio.error = 'Fichier Drive protégé : autorisez l’accès « Tous les utilisateurs disposant du lien ».';
+          } else if (info.isDrive && (isWav || tooLargeHint)) {
+            bandAudio.error = 'Ce fichier WAV est trop volumineux ou incompatible avec la lecture intégrée sur cet appareil. Ouvrez-le directement dans Google Drive pour l’écouter.';
+          } else if (isWav || tooLargeHint) {
+            bandAudio.error = 'Ce fichier WAV est trop volumineux ou son format ne peut pas être décodé par ce navigateur.';
+          } else if (info.isDrive) {
+            bandAudio.error = 'Impossible de lire ce fichier audio Google Drive. Vérifiez le partage (« Tous les utilisateurs disposant du lien ») ou ouvrez-le dans Drive.';
+          } else {
+            bandAudio.error = 'Impossible de lire ce fichier audio. Vérifiez l’URL et le format (MP3/M4A/WAV).';
+          }
           bandAudio.errorExternalUrl = info.externalUrl;
           syncAudioButtonsDom();
         }

@@ -34,38 +34,112 @@ export interface BandAudioContextValue {
 
 const BandAudioContext = createContext<BandAudioContextValue | null>(null);
 
-const MAX_BLOB_CACHE = 10;
+const AUDIO_RELAY_TIMEOUT_MS = 18000;
+const AUDIO_PLAY_STALL_TIMEOUT_MS = 15000;
 
-function base64ToAudioBlob(rawBase64: string, mimeHint?: string): Blob | null {
+function isWavHint(...hints: (string | undefined)[]): boolean {
+  return hints.some((h) => {
+    if (!h) return false;
+    return /\.wav(?:[?#]|$)|\baudio\/(?:x-|vnd\.)?wave?\b|\bwav\b/i.test(h);
+  });
+}
+
+function hasRiffWaveHeader(bytes: Uint8Array): boolean {
+  if (bytes.length < 12) return false;
+  return (
+    bytes[0] === 0x52 && // R
+    bytes[1] === 0x49 && // I
+    bytes[2] === 0x46 && // F
+    bytes[3] === 0x46 && // F
+    bytes[8] === 0x57 && // W
+    bytes[9] === 0x41 && // A
+    bytes[10] === 0x56 && // V
+    bytes[11] === 0x45 // E
+  );
+}
+
+function resolveAudioMimeType(
+  rawHint?: string,
+  fileNameHint?: string,
+  urlHint?: string,
+  bytes?: Uint8Array
+): { mime: string; isWav: boolean } {
+  const hint = (rawHint || '').trim().toLowerCase();
+  if (
+    (bytes && hasRiffWaveHeader(bytes)) ||
+    /^audio\/(?:x-wav|wave|vnd\.wave|wav)$/.test(hint) ||
+    isWavHint(rawHint, fileNameHint, urlHint)
+  ) {
+    return { mime: 'audio/wav', isWav: true };
+  }
+  if (/^audio\/[a-z0-9.+-]+$/i.test(hint)) {
+    return { mime: hint, isWav: false };
+  }
+  const combined = `${fileNameHint || ''} ${urlHint || ''}`.toLowerCase();
+  if (/\.m4a(?:[?#]|$)/.test(combined)) return { mime: 'audio/mp4', isWav: false };
+  if (/\.ogg(?:[?#]|$)/.test(combined)) return { mime: 'audio/ogg', isWav: false };
+  if (/\.aac(?:[?#]|$)/.test(combined)) return { mime: 'audio/aac', isWav: false };
+  if (/\.flac(?:[?#]|$)/.test(combined)) return { mime: 'audio/flac', isWav: false };
+  return { mime: 'audio/mpeg', isWav: false };
+}
+
+function base64ToAudioBlob(
+  rawBase64: string,
+  mimeHint?: string,
+  fileNameHint?: string,
+  urlHint?: string
+): { ok: true; blob: Blob; mime: string; isWav: boolean } | { ok: false; tooLarge: boolean; isWav: boolean } {
+  const dataUriMatch = rawBase64.match(/^data:([^;]+);base64,/i);
+  const detectedMime = dataUriMatch?.[1] || mimeHint;
+  const wavCandidate = isWavHint(detectedMime, fileNameHint, urlHint);
+  const cleaned = rawBase64
+    .trim()
+    .replace(/^data:[^;]+;base64,/i, '')
+    .replace(/\s+/g, '');
+  if (!cleaned) return { ok: false, tooLarge: false, isWav: wavCandidate };
   try {
-    const dataUriMatch = rawBase64.match(/^data:([^;]+);base64,/i);
-    const detectedMime = dataUriMatch?.[1] || mimeHint || 'audio/mpeg';
-    const safeMime = /^audio\//i.test(detectedMime) ? detectedMime : 'audio/mpeg';
-    const cleaned = rawBase64
-      .trim()
-      .replace(/^data:[^;]+;base64,/i, '')
-      .replace(/\s+/g, '');
-    if (!cleaned) return null;
     const binary = atob(cleaned);
     const len = binary.length;
-    if (len < 16) return null;
+    if (len < 16) return { ok: false, tooLarge: false, isWav: wavCandidate };
     const bytes = new Uint8Array(len);
     for (let i = 0; i < len; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return new Blob([bytes], { type: safeMime });
+    const resolved = resolveAudioMimeType(detectedMime, fileNameHint, urlHint, bytes);
+    return {
+      ok: true,
+      blob: new Blob([bytes], { type: resolved.mime }),
+      mime: resolved.mime,
+      isWav: resolved.isWav,
+    };
   } catch {
-    return null;
+    return { ok: false, tooLarge: wavCandidate || cleaned.length > 4_000_000, isWav: wavCandidate };
   }
+}
+
+interface RelayAudioResult {
+  ok: boolean;
+  blob?: Blob;
+  mime?: string;
+  unsupported?: boolean;
+  authError?: boolean;
+  tooLarge?: boolean;
+  isWav?: boolean;
 }
 
 async function fetchAudioViaAppsScript(
   fileId: string,
+  urlHint: string,
   signal: AbortSignal
-): Promise<{ ok: boolean; blob?: Blob; unsupported?: boolean; authError?: boolean }> {
-  if (!fileId || !APPS_SCRIPT_URL) return { ok: false, unsupported: true };
+): Promise<RelayAudioResult> {
+  const urlIsWav = isWavHint(urlHint);
+  if (!fileId || !APPS_SCRIPT_URL) return { ok: false, unsupported: true, isWav: urlIsWav };
   const timeoutCtrl = new AbortController();
-  const timeoutId = window.setTimeout(() => timeoutCtrl.abort(), 14000);
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    timeoutCtrl.abort();
+  }, AUDIO_RELAY_TIMEOUT_MS);
   const onAbort = () => timeoutCtrl.abort();
   signal.addEventListener('abort', onAbort, { once: true });
 
@@ -76,22 +150,58 @@ async function fetchAudioViaAppsScript(
       redirect: 'follow',
       signal: timeoutCtrl.signal,
     });
-    if (!response.ok) return { ok: false };
+    if (!response.ok) return { ok: false, isWav: urlIsWav };
+
+    const ct = (response.headers.get('content-type') || '').trim().toLowerCase();
+    if (ct.startsWith('audio/')) {
+      const rawBlob = await response.blob();
+      if (rawBlob.size > 0) {
+        const resolved = resolveAudioMimeType(ct, undefined, urlHint);
+        const typedBlob =
+          rawBlob.type === resolved.mime ? rawBlob : new Blob([rawBlob], { type: resolved.mime });
+        return { ok: true, blob: typedBlob, mime: resolved.mime, isWav: resolved.isWav };
+      }
+      return { ok: false, isWav: urlIsWav || isWavHint(ct) };
+    }
+
     const text = (await response.text()).trim();
-    if (!text) return { ok: false };
+    if (!text) return { ok: false, isWav: urlIsWav };
 
     if (/^data:audio\/[^;]+;base64,/i.test(text)) {
-      const blob = base64ToAudioBlob(text);
-      return blob ? { ok: true, blob } : { ok: false };
+      const decoded = base64ToAudioBlob(text, undefined, undefined, urlHint);
+      return decoded.ok
+        ? { ok: true, blob: decoded.blob, mime: decoded.mime, isWav: decoded.isWav }
+        : { ok: false, tooLarge: decoded.tooLarge, isWav: decoded.isWav };
     }
 
     const json = JSON.parse(text) as Record<string, unknown>;
+    const fileNameHint =
+      (typeof json.fileName === 'string' && json.fileName) ||
+      (typeof json.filename === 'string' && json.filename) ||
+      (typeof json.name === 'string' && json.name) ||
+      undefined;
+    const mimeHint =
+      (typeof json.mimeType === 'string' && json.mimeType) ||
+      (typeof json.mime === 'string' && json.mime) ||
+      (typeof json.contentType === 'string' && json.contentType) ||
+      undefined;
+    const detectedWav = isWavHint(mimeHint, fileNameHint, urlHint);
+    const msg = String(json.message ?? json.error ?? '');
+    const isTooLarge =
+      json.status === 'too_large' ||
+      json.tooLarge === true ||
+      /too[_\s-]?large|trop\s+volumineux|trop\s+lourd|size\s+limit|d[eé]passe/i.test(msg);
+
+    if (isTooLarge) {
+      return { ok: false, tooLarge: true, isWav: detectedWav };
+    }
+
     if (json.status === 'error' || json.ok === false || json.error) {
-      const msg = String(json.message ?? json.error ?? '');
       const unsupported = /inconnue|unknown|non support|invalid action|manquant/i.test(msg);
       const authError = /autoris|permission|auth|scope|acces|access/i.test(msg);
-      return { ok: false, unsupported, authError };
+      return { ok: false, unsupported, authError, isWav: detectedWav };
     }
+
     const b64Candidate =
       (typeof json.base64 === 'string' && json.base64) ||
       (typeof json.audioBase64 === 'string' && json.audioBase64) ||
@@ -99,22 +209,19 @@ async function fetchAudioViaAppsScript(
       (typeof json.content === 'string' && json.content) ||
       '';
     if (b64Candidate) {
-      const mime =
-        typeof json.mimeType === 'string'
-          ? json.mimeType
-          : typeof json.mime === 'string'
-          ? json.mime
-          : undefined;
-      const blob = base64ToAudioBlob(b64Candidate, mime);
-      if (blob) return { ok: true, blob };
+      const decoded = base64ToAudioBlob(b64Candidate, mimeHint, fileNameHint, urlHint);
+      if (decoded.ok) {
+        return { ok: true, blob: decoded.blob, mime: decoded.mime, isWav: decoded.isWav };
+      }
+      return { ok: false, tooLarge: decoded.tooLarge, isWav: decoded.isWav };
     }
     // Many default Apps Script doGet handlers return the band JSON when an action is unrecognized
     if (Array.isArray(json.repertoire) || Array.isArray(json.contrats)) {
-      return { ok: false, unsupported: true };
+      return { ok: false, unsupported: true, isWav: detectedWav };
     }
-    return { ok: false };
+    return { ok: false, isWav: detectedWav };
   } catch {
-    return { ok: false };
+    return { ok: false, tooLarge: timedOut && urlIsWav, isWav: urlIsWav };
   } finally {
     window.clearTimeout(timeoutId);
     signal.removeEventListener('abort', onAbort);
@@ -133,7 +240,8 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const requestTokenRef = useRef(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
-  const blobUrlCacheRef = useRef<Map<string, string>>(new Map());
+  const playTimeoutRef = useRef<number | null>(null);
+  const activeBlobUrlRef = useRef<string | null>(null);
   const relayUnsupportedRef = useRef(false);
 
   const [activeTrack, setActiveTrack] = useState<BandAudioTrack | null>(null);
@@ -143,32 +251,27 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
-  const storeBlobUrl = useCallback((cacheKey: string, blob: Blob): string => {
-    const cache = blobUrlCacheRef.current;
-    const existing = cache.get(cacheKey);
-    if (existing) {
-      cache.delete(cacheKey);
-      cache.set(cacheKey, existing);
-      return existing;
+  const clearPlayTimeout = useCallback(() => {
+    if (playTimeoutRef.current !== null) {
+      window.clearTimeout(playTimeoutRef.current);
+      playTimeoutRef.current = null;
     }
-    while (cache.size >= MAX_BLOB_CACHE) {
-      const oldestKey = cache.keys().next().value;
-      if (!oldestKey) break;
-      const oldUrl = cache.get(oldestKey);
-      cache.delete(oldestKey);
-      if (oldUrl) URL.revokeObjectURL(oldUrl);
-    }
-    const objUrl = URL.createObjectURL(blob);
-    cache.set(cacheKey, objUrl);
-    return objUrl;
   }, []);
 
-  const stop = useCallback(() => {
-    requestTokenRef.current += 1;
-    if (fetchAbortRef.current) {
-      fetchAbortRef.current.abort();
-      fetchAbortRef.current = null;
+  const revokeActiveBlobUrl = useCallback(() => {
+    const objUrl = activeBlobUrlRef.current;
+    if (objUrl) {
+      activeBlobUrlRef.current = null;
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // ignore revocation errors
+      }
     }
+  }, []);
+
+  const releaseAudioMedia = useCallback(() => {
+    clearPlayTimeout();
     const el = audioRef.current;
     if (el) {
       el.onended = null;
@@ -176,33 +279,53 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       el.onplaying = null;
       el.onloadedmetadata = null;
       el.ontimeupdate = null;
-      el.pause();
-      el.currentTime = 0;
+      try {
+        el.pause();
+        el.currentTime = 0;
+      } catch {
+        // Safari/iOS may throw InvalidStateError if readyState === 0
+      }
+      el.src = '';
       el.removeAttribute('src');
       el.load();
     }
+    revokeActiveBlobUrl();
+  }, [clearPlayTimeout, revokeActiveBlobUrl]);
+
+  const stop = useCallback(() => {
+    requestTokenRef.current += 1;
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
+      fetchAbortRef.current = null;
+    }
+    releaseAudioMedia();
     setStatus('idle');
     setActiveTrack(null);
     setCurrentTime(0);
     setDuration(0);
     setError(null);
     setErrorExternalUrl(null);
-  }, []);
+  }, [releaseAudioMedia]);
 
   const clearError = useCallback(() => {
+    releaseAudioMedia();
     setError(null);
     setErrorExternalUrl(null);
     setStatus((prev) => (prev === 'error' ? 'idle' : prev));
     setActiveTrack((prev) => (status === 'error' ? null : prev));
-  }, [status]);
+  }, [releaseAudioMedia, status]);
 
   const seek = useCallback((seconds: number) => {
     const el = audioRef.current;
     if (!el || !Number.isFinite(seconds)) return;
     const max = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : seconds;
     const clamped = Math.max(0, Math.min(max, seconds));
-    el.currentTime = clamped;
-    setCurrentTime(clamped);
+    try {
+      el.currentTime = clamped;
+      setCurrentTime(clamped);
+    } catch {
+      // ignore seek errors before metadata is ready
+    }
   }, []);
 
   const tryPlaySources = useCallback(
@@ -211,14 +334,24 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       token: number,
       externalUrl: string | null,
       isDrive: boolean,
-      authHint: boolean
+      authHint: boolean,
+      isWav: boolean,
+      tooLargeHint: boolean
     ) => {
       const el = audioRef.current;
       if (!el) return;
 
       const attempt = (idx: number) => {
         if (requestTokenRef.current !== token) return;
+        clearPlayTimeout();
+
+        // If moving away from a blob URL that failed to play/decode, free its RAM immediately
+        if (idx > 0 && activeBlobUrlRef.current && sources[idx - 1] === activeBlobUrlRef.current) {
+          revokeActiveBlobUrl();
+        }
+
         if (idx >= sources.length) {
+          releaseAudioMedia();
           setStatus('error');
           setErrorExternalUrl(externalUrl);
           if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -226,6 +359,14 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           } else if (isDrive && authHint) {
             setError(
               'Fichier Drive protégé : autorisez l’accès « Tous les utilisateurs disposant du lien ».'
+            );
+          } else if (isDrive && (isWav || tooLargeHint)) {
+            setError(
+              'Ce fichier WAV est trop volumineux ou incompatible avec la lecture intégrée sur cet appareil. Ouvrez-le directement dans Google Drive pour l’écouter.'
+            );
+          } else if (isWav || tooLargeHint) {
+            setError(
+              'Ce fichier WAV est trop volumineux ou son format ne peut pas être décodé par ce navigateur.'
             );
           } else if (isDrive) {
             setError(
@@ -248,28 +389,40 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         };
         el.onplaying = () => {
           if (requestTokenRef.current !== token) return;
+          clearPlayTimeout();
           setStatus('playing');
           setError(null);
         };
         el.onended = () => {
           if (requestTokenRef.current !== token) return;
+          releaseAudioMedia();
           setStatus('idle');
           setCurrentTime(0);
+          setDuration(0);
           setActiveTrack(null);
         };
         el.onerror = () => {
           if (requestTokenRef.current !== token) return;
+          clearPlayTimeout();
           attempt(idx + 1);
         };
 
+        playTimeoutRef.current = window.setTimeout(() => {
+          if (requestTokenRef.current !== token) return;
+          attempt(idx + 1);
+        }, AUDIO_PLAY_STALL_TIMEOUT_MS);
+
+        el.preload = 'metadata';
         el.src = src;
         el.load();
         const playPromise = el.play();
         if (playPromise && typeof playPromise.catch === 'function') {
           playPromise.catch((err: unknown) => {
             if (requestTokenRef.current !== token) return;
+            clearPlayTimeout();
             const errName = (err as { name?: string })?.name;
             if (errName === 'NotAllowedError') {
+              releaseAudioMedia();
               setStatus('error');
               setErrorExternalUrl(externalUrl);
               setError('Lecture bloquée par le navigateur. Touchez à nouveau Play pour lancer.');
@@ -283,7 +436,7 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       attempt(0);
     },
-    []
+    [clearPlayTimeout, releaseAudioMedia, revokeActiveBlobUrl]
   );
 
   const toggleTrack = useCallback(
@@ -301,24 +454,17 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return;
       }
 
-      // Stop previous track cleanly and bump request token
+      // Stop previous track cleanly, revoke previous Blob URL, and bump request token
       requestTokenRef.current += 1;
       const token = requestTokenRef.current;
       if (fetchAbortRef.current) {
         fetchAbortRef.current.abort();
         fetchAbortRef.current = null;
       }
-      const el = audioRef.current;
-      if (el) {
-        el.pause();
-        el.currentTime = 0;
-        el.removeAttribute('src');
-        el.load();
-      }
+      releaseAudioMedia();
 
       const info = formatAudioDriveUrl(cleanUrl);
-      const cacheKey = info.driveId || cleanUrl;
-      const cachedObjUrl = blobUrlCacheRef.current.get(cacheKey);
+      let isWav = isWavHint(cleanUrl, track.title);
 
       setActiveTrack({ ...track, url: cleanUrl });
       setCurrentTime(0);
@@ -326,12 +472,6 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setError(null);
       setErrorExternalUrl(info.externalUrl || null);
       setStatus('loading');
-
-      // Replay instantly if already cached in memory
-      if (cachedObjUrl) {
-        tryPlaySources([cachedObjUrl], token, info.externalUrl || null, info.isDrive, false);
-        return;
-      }
 
       // Clear offline message immediately when online check fails
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -347,28 +487,34 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setError('Lien audio invalide (URL https:// requise).');
           return;
         }
-        tryPlaySources(info.directUrls, token, info.externalUrl || null, false, false);
+        tryPlaySources(info.directUrls, token, info.externalUrl || null, false, false, isWav, false);
         return;
       }
 
       // Google Drive audio: try Apps Script relay first (when supported), then direct Drive URLs
       const startAsync = async () => {
         let authHint = false;
+        let tooLargeHint = false;
         const candidateSources: string[] = [];
 
         if (!relayUnsupportedRef.current) {
           const abortCtrl = new AbortController();
           fetchAbortRef.current = abortCtrl;
-          const relayRes = await fetchAudioViaAppsScript(info.driveId!, abortCtrl.signal);
+          const relayRes = await fetchAudioViaAppsScript(info.driveId!, cleanUrl, abortCtrl.signal);
           if (requestTokenRef.current !== token) return;
           fetchAbortRef.current = null;
 
+          if (relayRes.isWav) isWav = true;
+
           if (relayRes.ok && relayRes.blob) {
-            const objUrl = storeBlobUrl(cacheKey, relayRes.blob);
+            revokeActiveBlobUrl();
+            const objUrl = URL.createObjectURL(relayRes.blob);
+            activeBlobUrlRef.current = objUrl;
             candidateSources.push(objUrl);
           } else {
             if (relayRes.unsupported) relayUnsupportedRef.current = true;
             if (relayRes.authError) authHint = true;
+            if (relayRes.tooLarge) tooLargeHint = true;
           }
         }
 
@@ -376,12 +522,20 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (!candidateSources.includes(u)) candidateSources.push(u);
         }
 
-        tryPlaySources(candidateSources, token, info.externalUrl || null, true, authHint);
+        tryPlaySources(
+          candidateSources,
+          token,
+          info.externalUrl || null,
+          true,
+          authHint,
+          isWav,
+          tooLargeHint
+        );
       };
 
       void startAsync();
     },
-    [activeTrack, status, stop, storeBlobUrl, tryPlaySources]
+    [activeTrack, releaseAudioMedia, revokeActiveBlobUrl, status, stop, tryPlaySources]
   );
 
   const getTrackStatus = useCallback(
@@ -396,21 +550,42 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   useEffect(() => {
     const el = new Audio();
-    el.preload = 'none';
+    el.preload = 'metadata';
     el.setAttribute('playsinline', 'true');
     audioRef.current = el;
 
-    const blobCache = blobUrlCacheRef.current;
     return () => {
       requestTokenRef.current += 1;
       if (fetchAbortRef.current) {
         fetchAbortRef.current.abort();
+        fetchAbortRef.current = null;
       }
-      el.pause();
+      if (playTimeoutRef.current !== null) {
+        window.clearTimeout(playTimeoutRef.current);
+        playTimeoutRef.current = null;
+      }
+      el.onended = null;
+      el.onerror = null;
+      el.onplaying = null;
+      el.onloadedmetadata = null;
+      el.ontimeupdate = null;
+      try {
+        el.pause();
+        el.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      el.src = '';
       el.removeAttribute('src');
       el.load();
-      blobCache.forEach((objUrl) => URL.revokeObjectURL(objUrl));
-      blobCache.clear();
+      if (activeBlobUrlRef.current) {
+        try {
+          URL.revokeObjectURL(activeBlobUrlRef.current);
+        } catch {
+          // ignore
+        }
+        activeBlobUrlRef.current = null;
+      }
     };
   }, []);
 
