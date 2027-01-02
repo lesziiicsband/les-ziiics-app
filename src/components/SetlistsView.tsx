@@ -1130,7 +1130,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                   <li
                     key={item.instanceId}
                     data-set-item-idx={idx}
-                    className={`flex items-center gap-2 w-full max-w-full min-w-0 box-border overflow-hidden rounded-xl border p-2 select-none ${
+                    className={`flex items-center gap-1.5 sm:gap-2 w-full max-w-full min-w-0 box-border overflow-hidden rounded-xl border p-2 select-none ${
                       isDragging
                         ? 'relative z-30 shadow-xl ring-2 ring-[#facc15] border-[#facc15] opacity-95 ' + typeConfig.cardClass
                         : isDragOver
@@ -1145,7 +1145,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                       onPointerDown={(e) => startPointerDrag(e, idx)}
                       title="Maintenir et glisser pour réorganiser"
                       aria-label="Glisser pour réorganiser"
-                      className={`min-h-[44px] w-7 -ml-0.5 flex items-center justify-center rounded-lg cursor-grab active:cursor-grabbing touch-none select-none shrink-0 transition ${
+                      className={`min-h-[40px] w-6 sm:w-7 -ml-0.5 flex items-center justify-center rounded-lg cursor-grab active:cursor-grabbing touch-none select-none shrink-0 transition ${
                         isStandard
                           ? 'text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
                           : 'text-neutral-600/80 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white'
@@ -1158,7 +1158,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                       type="button"
                       onClick={() => togglePlayed(item.instanceId)}
                       aria-label={item.played ? 'Marquer non joué' : 'Marquer joué'}
-                      className={`min-w-[44px] h-[44px] rounded-lg font-mono-num text-sm font-bold flex items-center justify-center shrink-0 transition ${
+                      className={`min-w-[38px] h-[38px] sm:min-w-[42px] sm:h-[42px] rounded-lg font-mono-num text-sm font-bold flex items-center justify-center shrink-0 transition ${
                         item.played
                           ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b]'
                           : isStandard
@@ -1169,17 +1169,32 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                       {item.played ? <Check className="w-4 h-4 stroke-[3]" /> : item.numero}
                     </button>
 
-                    <div className="min-w-0 flex-1 overflow-hidden pr-1">
-                      <div
-                        className={`text-sm font-bold leading-snug truncate ${
-                          item.played
-                            ? 'line-through text-neutral-500 dark:text-neutral-400'
-                            : 'text-neutral-950 dark:text-white'
-                        }`}
-                      >
-                        {resolveItemTitle(item)}
+                    <div className="flex-1 min-w-0 grid grid-cols-[minmax(0,1fr)_auto] sm:flex sm:items-center sm:justify-between gap-x-1.5 gap-y-1 sm:gap-2 items-center">
+                      <div className="col-span-2 sm:col-span-1 min-w-0 sm:flex-1">
+                        <div
+                          className={`text-sm font-semibold leading-snug line-clamp-2 break-words ${
+                            item.played
+                              ? 'line-through text-neutral-500 dark:text-neutral-400'
+                              : 'text-neutral-950 dark:text-white'
+                          }`}
+                        >
+                          {resolveItemTitle(item)}
+                        </div>
+                        <div className="hidden sm:flex mt-0.5 flex-wrap items-center gap-1.5 min-w-0">
+                          <span className={`text-[11px] font-mono-num font-medium shrink-0 ${typeConfig.metaClass}`}>
+                            #{idx + 1}
+                          </span>
+                          {typeConfig.badgeLabel && (
+                            <span
+                              className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full whitespace-nowrap shrink-0 leading-none ${typeConfig.badgeClass}`}
+                            >
+                              {typeConfig.badgeLabel}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 min-w-0">
+
+                      <div className="flex sm:hidden flex-wrap items-center gap-1.5 min-w-0">
                         <span className={`text-[11px] font-mono-num font-medium shrink-0 ${typeConfig.metaClass}`}>
                           #{idx + 1}
                         </span>
@@ -1191,55 +1206,54 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                           </span>
                         )}
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <AudioPlayButton
-                        pieceId={piece?.id || item.pieceId}
-                        numero={item.numero}
-                        title={resolveItemTitle(item)}
-                        audioUrl={piece?.audioUrl}
-                        variant="icon"
-                        className="min-w-[36px]"
-                      />
-                      <button
-                        type="button"
-                        disabled={!hasLyrics}
-                        onClick={() => openLyricsForItem(item)}
-                        aria-label={
-                          hasLyrics
-                            ? `Voir les paroles de ${resolveItemTitle(item)}`
-                            : 'Aucune parole renseignée'
-                        }
-                        title={hasLyrics ? 'Voir les paroles' : 'Aucune parole'}
-                        className={`min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg shrink-0 transition ${
-                          hasLyrics
-                            ? 'text-neutral-800 dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800'
-                            : 'text-neutral-400 opacity-25 cursor-default'
-                        }`}
-                      >
-                        <ScrollText className="w-4 h-4" />
-                      </button>
-                      {hasPdf && (
+                      <div className="flex items-center justify-end gap-1 shrink-0">
+                        <AudioPlayButton
+                          pieceId={piece?.id || item.pieceId}
+                          numero={item.numero}
+                          title={resolveItemTitle(item)}
+                          audioUrl={piece?.audioUrl}
+                          variant="compact"
+                        />
                         <button
                           type="button"
-                          onClick={() => openPartitionForItem(item)}
-                          aria-label={`Ouvrir la partition ${resolveItemTitle(item)}`}
-                          title="Ouvrir la partition"
-                          className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-[#ca8a04] dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0"
+                          disabled={!hasLyrics}
+                          onClick={() => openLyricsForItem(item)}
+                          aria-label={
+                            hasLyrics
+                              ? `Voir les paroles de ${resolveItemTitle(item)}`
+                              : 'Aucune parole renseignée'
+                          }
+                          title={hasLyrics ? 'Voir les paroles' : 'Aucune parole'}
+                          className={`w-8 h-8 flex items-center justify-center rounded-lg shrink-0 transition ${
+                            hasLyrics
+                              ? 'text-neutral-800 dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800'
+                              : 'text-neutral-400 opacity-25 cursor-default'
+                          }`}
                         >
-                          <FileMusic className="w-4 h-4" />
+                          <ScrollText className="w-4 h-4" />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => removeItem(item.instanceId)}
-                        aria-label="Retirer de la setlist"
-                        title="Retirer de la setlist"
-                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                        {hasPdf && (
+                          <button
+                            type="button"
+                            onClick={() => openPartitionForItem(item)}
+                            aria-label={`Ouvrir la partition ${resolveItemTitle(item)}`}
+                            title="Ouvrir la partition"
+                            className="w-8 h-8 flex items-center justify-center rounded-lg text-[#ca8a04] dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0"
+                          >
+                            <FileMusic className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeItem(item.instanceId)}
+                          aria-label="Retirer de la setlist"
+                          title="Retirer de la setlist"
+                          className="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </li>
                 );
