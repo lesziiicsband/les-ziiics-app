@@ -6,6 +6,7 @@ import {
   formatPdfEmbedUrl,
   normalizeContratStatut,
   normalizePieceType,
+  normalizeSetParts,
   toSheetPieceType,
 } from './lib/constants';
 import {
@@ -1157,13 +1158,15 @@ export default function App() {
 
   const handleUpdateSetlist = useCallback(
     (contratId: string, sets: SetPart[]) => {
+      const cleanSets = normalizeSetParts(sets);
       const prevSetlist = setlistsRef.current[contratId];
       const structureChanged =
-        !prevSetlist || setlistStructureKey(prevSetlist.sets) !== setlistStructureKey(sets);
+        !prevSetlist ||
+        setlistStructureKey(prevSetlist.sets) !== setlistStructureKey(cleanSets);
 
       const updated: ContractSetlist = {
         contratId,
-        sets,
+        sets: cleanSets,
         updatedAt: new Date().toISOString(),
         validated: structureChanged ? false : Boolean(prevSetlist?.validated),
         ...(structureChanged
@@ -1184,13 +1187,14 @@ export default function App() {
   const handleValidateSetlist = useCallback(
     (contratId: string, sets: SetPart[]) => {
       if (!isAdmin) return;
-      const hasContent = sets.some((s) => s.items.length > 0);
+      const cleanSets = normalizeSetParts(sets);
+      const hasContent = cleanSets.some((s) => s.items.length > 0);
       if (!hasContent) return;
 
       const now = new Date().toISOString();
       const updated: ContractSetlist = {
         contratId,
-        sets,
+        sets: cleanSets,
         updatedAt: now,
         validated: true,
         validatedAt: now,

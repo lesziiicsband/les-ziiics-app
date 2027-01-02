@@ -1,4 +1,4 @@
-import { DEFAULT_PREFERENCES, STORAGE_KEYS } from './constants';
+import { DEFAULT_PREFERENCES, normalizeSetParts, STORAGE_KEYS } from './constants';
 import type {
   ApiPayload,
   AppNotification,
@@ -134,7 +134,17 @@ export function saveVotesOverride(votes: Record<string, Record<string, VoteStatu
 }
 
 export function loadSetlists(): Record<string, ContractSetlist> {
-  return readJson<Record<string, ContractSetlist>>(STORAGE_KEYS.setlists, {});
+  const raw = readJson<Record<string, ContractSetlist>>(STORAGE_KEYS.setlists, {});
+  if (!raw || typeof raw !== 'object') return {};
+  const normalized: Record<string, ContractSetlist> = {};
+  for (const [cid, rec] of Object.entries(raw)) {
+    if (!rec || typeof rec !== 'object') continue;
+    normalized[cid] = {
+      ...rec,
+      sets: normalizeSetParts(Array.isArray(rec.sets) ? rec.sets : []),
+    };
+  }
+  return normalized;
 }
 
 export function saveSetlists(setlists: Record<string, ContractSetlist>): void {

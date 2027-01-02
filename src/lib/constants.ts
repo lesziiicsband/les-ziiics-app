@@ -3,6 +3,7 @@ import type {
   PieceType,
   PupitreGroupConfig,
   PupitreGroupKey,
+  SetPart,
   UserPreferences,
 } from '../types';
 
@@ -43,6 +44,24 @@ export const BAND_BUSINESS_CARD = {
     },
   ],
 } as const;
+
+export const MAX_SETLIST_PARTS = 5;
+
+export function makeDefaultSetParts(): SetPart[] {
+  return [{ id: 'set-1', name: 'Partie 1', items: [] }];
+}
+
+export function normalizeSetParts(sets: SetPart[]): SetPart[] {
+  if (!Array.isArray(sets) || sets.length === 0) {
+    return makeDefaultSetParts();
+  }
+  return sets.slice(0, MAX_SETLIST_PARTS).map((s, idx) => ({
+    ...s,
+    id: s && typeof s.id === 'string' && s.id.trim() ? s.id : `set-${idx + 1}`,
+    name: `Partie ${idx + 1}`,
+    items: Array.isArray(s?.items) ? s.items : [],
+  }));
+}
 
 /**
  * Date et heure de la dernière mise à jour du code (heure française).

@@ -16,6 +16,9 @@ import {
 import {
   findPartitionUrlForPupitre,
   getPieceTypeConfig,
+  makeDefaultSetParts,
+  MAX_SETLIST_PARTS,
+  normalizeSetParts,
   normalizeText,
 } from '../lib/constants';
 import { isPdfCachedInSet, type PdfCacheMeta } from '../lib/pdfCache';
@@ -51,10 +54,10 @@ interface SetlistsViewProps {
 }
 
 const FREE_SESSION_ID = '__session_libre__';
-const MAX_SETS = 5;
+const MAX_SETS = MAX_SETLIST_PARTS;
 
 function makeDefaultSets(): SetPart[] {
-  return [{ id: 'set-1', name: 'Partie 1', items: [] }];
+  return makeDefaultSetParts();
 }
 
 export const SetlistsView: React.FC<SetlistsViewProps> = ({
@@ -92,8 +95,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
 
   const currentSets = useMemo<SetPart[]>(() => {
     const saved = currentSetlistRecord?.sets;
-    if (saved && saved.length > 0) return saved.slice(0, MAX_SETS);
-    return makeDefaultSets();
+    return normalizeSetParts(saved && saved.length > 0 ? saved : []);
   }, [currentSetlistRecord]);
 
   const totalItems = useMemo(
@@ -177,6 +179,12 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   const safeSetIdx = Math.min(activeSetIdx, currentSets.length - 1);
   const activeSet = currentSets[safeSetIdx];
 
+  useEffect(() => {
+    if (activeSetIdx !== safeSetIdx) {
+      setActiveSetIdx(safeSetIdx);
+    }
+  }, [activeSetIdx, safeSetIdx]);
+
   const activeContratObj = confirmedContrats.find((c) => c.id === effectiveContratId);
 
   const sortedRepertoire = useMemo(() => {
@@ -227,7 +235,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   };
 
   const saveSets = (nextSets: SetPart[]) => {
-    onUpdateSetlist(effectiveContratId, nextSets.slice(0, MAX_SETS));
+    onUpdateSetlist(effectiveContratId, normalizeSetParts(nextSets));
   };
 
   const addItemToActiveSet = (
@@ -264,8 +272,8 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
   };
 
   const clearActivePart = () => {
-    const next = currentSets.map((s, idx) =>
-      idx === safeSetIdx ? { ...s, items: [] } : s
+    const next = normalizeSetParts(
+      currentSets.map((s, idx) => (idx === safeSetIdx ? { ...s, items: [] } : s))
     );
     setConfirmClearPart(false);
     saveSets(next);
@@ -442,20 +450,26 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
 
   const addSetPart = () => {
     if (currentSets.length >= MAX_SETS) return;
-    const nextNum = currentSets.length + 1;
-    const next = [
+    const next = normalizeSetParts([
       ...currentSets,
-      { id: `set-${Date.now()}`, name: `Partie ${nextNum}`, items: [] },
-    ];
+      { id: `set-${Date.now()}`, name: `Partie ${currentSets.length + 1}`, items: [] },
+    ]);
     saveSets(next);
     setActiveSetIdx(next.length - 1);
   };
 
   const removeSetPart = (idxToRemove: number) => {
-    if (currentSets.length <= 1) return;
-    const next = currentSets.filter((_, idx) => idx !== idxToRemove);
+    const remaining = currentSets.filter((_, idx) => idx !== idxToRemove);
+    const next = remaining.length > 0 ? normalizeSetParts(remaining) : makeDefaultSets();
+    const nextActiveIdx =
+      remaining.length === 0
+        ? 0
+        : idxToRemove < safeSetIdx
+        ? Math.max(0, safeSetIdx - 1)
+        : Math.max(0, Math.min(safeSetIdx, next.length - 1));
+    setConfirmClearPart(false);
+    setActiveSetIdx(nextActiveIdx);
     saveSets(next);
-    setActiveSetIdx(Math.max(0, Math.min(safeSetIdx, next.length - 1)));
   };
 
   const openPartitionForItem = (item: SetlistItem) => {
