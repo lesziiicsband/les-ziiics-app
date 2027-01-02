@@ -140,13 +140,19 @@ function clampZoom(val: number): number {
 function getViewportMetrics(): { isLandscape: boolean; width: number; height: number } {
   if (typeof window === 'undefined') return { isLandscape: false, width: 390, height: 800 };
   const vv = window.visualViewport;
-  const width = Math.round(vv && vv.width > 0 ? vv.width : window.innerWidth);
-  const height = Math.round(vv && vv.height > 0 ? vv.height : window.innerHeight);
+  const useVv =
+    Boolean(vv && vv.width > 0 && vv.height > 0 && (!vv.scale || Math.abs(vv.scale - 1) < 0.05));
+  const width = Math.round(useVv && vv ? vv.width : window.innerWidth);
+  const height = Math.round(useVv && vv ? vv.height : window.innerHeight);
   const dimsLandscape = width > height;
-  const orientType = window.screen?.orientation?.type;
+  const screenOrient = window.screen?.orientation;
+  const orientType = screenOrient?.type;
+  const orientAngle = typeof screenOrient?.angle === 'number' ? Math.abs(screenOrient.angle) : undefined;
   const screenLandscape =
     typeof orientType === 'string' && orientType.length > 0
       ? orientType.startsWith('landscape')
+      : typeof orientAngle === 'number'
+      ? orientAngle === 90 || orientAngle === 270
       : undefined;
   const mqLandscape = window.matchMedia?.('(orientation: landscape)').matches;
   const isLandscape =
@@ -443,12 +449,20 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       if (resizeTimerRef.current) window.clearTimeout(resizeTimerRef.current);
       if (settleTimer) window.clearTimeout(settleTimer);
       resizeTimerRef.current = window.setTimeout(applyReflow, 120);
-      // Second delayed measure catches iOS Safari toolbar/safe-area reflow after rotation
-      settleTimer = window.setTimeout(applyReflow, 280);
+      // Second delayed measure catches slower Android standalone / iOS Safari reflows after rotation
+      settleTimer = window.setTimeout(applyReflow, 300);
     };
     const mq = window.matchMedia?.('(orientation: landscape)');
     const vv = window.visualViewport;
     const screenOrient = window.screen?.orientation;
+    const stageEl = stageRef.current;
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && stageEl) {
+      ro = new ResizeObserver(() => {
+        applyReflow();
+      });
+      ro.observe(stageEl);
+    }
     window.addEventListener('resize', onResizeOrOrient);
     window.addEventListener('orientationchange', onResizeOrOrient);
     if (vv && typeof vv.addEventListener === 'function') {
@@ -467,6 +481,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     return () => {
       if (resizeTimerRef.current) window.clearTimeout(resizeTimerRef.current);
       if (settleTimer) window.clearTimeout(settleTimer);
+      if (ro) ro.disconnect();
       window.removeEventListener('resize', onResizeOrOrient);
       window.removeEventListener('orientationchange', onResizeOrOrient);
       if (vv && typeof vv.removeEventListener === 'function') {
@@ -839,7 +854,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   return (
     <div
       data-orientation={isLandscape ? 'landscape' : 'portrait'}
-      className="fixed inset-0 z-[60] flex flex-col w-full h-[100dvh] min-h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none"
+      className="fixed inset-0 z-[60] flex flex-col w-full h-[100dvh] min-h-[100dvh] max-w-none bg-[#0a0a0b] text-white overflow-hidden select-none"
       role="dialog"
       aria-modal="true"
       aria-label={`Lecteur PDF : ${title}`}

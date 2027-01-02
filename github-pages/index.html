@@ -2233,13 +2233,23 @@
 
         function getPdfViewportInfo() {
           const vv = window.visualViewport;
-          const width = Math.round(vv && vv.width > 0 ? vv.width : window.innerWidth);
-          const height = Math.round(vv && vv.height > 0 ? vv.height : window.innerHeight);
+          const useVv = Boolean(
+            vv && vv.width > 0 && vv.height > 0 && (!vv.scale || Math.abs(vv.scale - 1) < 0.05)
+          );
+          const width = Math.round(useVv && vv ? vv.width : window.innerWidth);
+          const height = Math.round(useVv && vv ? vv.height : window.innerHeight);
           const dimsLandscape = width > height;
-          const orientType = window.screen && window.screen.orientation && window.screen.orientation.type;
+          const screenOrient = window.screen && window.screen.orientation;
+          const orientType = screenOrient && screenOrient.type;
+          const orientAngle =
+            screenOrient && typeof screenOrient.angle === 'number'
+              ? Math.abs(screenOrient.angle)
+              : undefined;
           const screenLandscape =
             typeof orientType === 'string' && orientType.length > 0
               ? orientType.startsWith('landscape')
+              : typeof orientAngle === 'number'
+              ? orientAngle === 90 || orientAngle === 270
               : undefined;
           const mq = window.matchMedia && window.matchMedia('(orientation: landscape)');
           const isLandscape =
@@ -5420,7 +5430,7 @@
             const sidePad = 'pl-[max(env(safe-area-inset-left),12px)] pr-[max(env(safe-area-inset-right),12px)]';
             const sidePadSm = `${sidePad} sm:pl-[max(env(safe-area-inset-left),16px)] sm:pr-[max(env(safe-area-inset-right),16px)]`;
             const topBtnSz = isCompactLandscape ? 'min-h-[34px] min-w-[34px]' : 'min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px]';
-            root.innerHTML = `<div id="pdf-fs-root" data-orientation="${isLandscape ? 'landscape' : 'portrait'}" class="fixed inset-0 z-[60] flex flex-col w-full h-[100dvh] min-h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none" role="dialog" aria-modal="true" aria-label="Lecteur PDF : ${esc(pm.title)}">
+            root.innerHTML = `<div id="pdf-fs-root" data-orientation="${isLandscape ? 'landscape' : 'portrait'}" class="fixed inset-0 z-[60] flex flex-col w-full h-[100dvh] min-h-[100dvh] max-w-none bg-[#0a0a0b] text-white overflow-hidden select-none" role="dialog" aria-modal="true" aria-label="Lecteur PDF : ${esc(pm.title)}">
               ${barsHidden ? `<div class="${sidePad} ${isCompactLandscape ? 'pt-[max(env(safe-area-inset-top),6px)] pb-1' : 'pt-[max(env(safe-area-inset-top),10px)] pb-1.5'} bg-[#0a0a0b] border-b border-white/10 flex items-center justify-between gap-2 shrink-0 z-30">
                 <button type="button" data-action="pdf-toggle-bars" aria-label="Afficher les barres" title="Afficher les barres" class="min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-100 bg-neutral-900/90 border border-white/10 hover:text-[#facc15] hover:border-[#facc15]/40">
                   <svg class="w-4 h-4 shrink-0 text-[#facc15]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
@@ -5542,6 +5552,7 @@
             </div>`;
             if (!showLyrics) {
               requestAnimationFrame(() => {
+                attachPdfStageResizeObserver();
                 updatePdfEdgeOffsets();
                 if (pm.renderMode === 'canvas') renderPdfCanvas();
                 else if (isIframeLike) applyPdfIframeScale();
@@ -6812,6 +6823,31 @@
           iframe.style.transform = `translate(-50%, -50%) scale(${scale}) rotate(${rot}deg)`;
           iframe.style.transformOrigin = 'center center';
         }
+        let pdfStageResizeObserver = null;
+        let pdfObservedStageEl = null;
+        function attachPdfStageResizeObserver() {
+          if (typeof ResizeObserver === 'undefined') return;
+          const stage = document.getElementById('pdf-stage');
+          if (!stage) {
+            if (pdfStageResizeObserver) {
+              pdfStageResizeObserver.disconnect();
+              pdfObservedStageEl = null;
+            }
+            return;
+          }
+          if (pdfObservedStageEl === stage && pdfStageResizeObserver) return;
+          if (pdfStageResizeObserver) pdfStageResizeObserver.disconnect();
+          pdfStageResizeObserver = new ResizeObserver(() => {
+            if (!state.pdfModal) {
+              if (pdfStageResizeObserver) pdfStageResizeObserver.disconnect();
+              pdfObservedStageEl = null;
+              return;
+            }
+            handlePdfOrientationOrResize(60);
+          });
+          pdfObservedStageEl = stage;
+          pdfStageResizeObserver.observe(stage);
+        }
         function handlePdfOrientationOrResize(delayMs = 120) {
           if (!state.pdfModal) return;
           if (pdfResizeDebounce) clearTimeout(pdfResizeDebounce);
@@ -6864,10 +6900,10 @@
             else if (pm.renderMode === 'iframe' || pm.renderMode === 'blob_iframe') applyPdfIframeScale();
           };
           pdfResizeDebounce = setTimeout(apply, delayMs);
-          pdfResizeSettle = setTimeout(apply, 280);
+          pdfResizeSettle = setTimeout(apply, 300);
         }
         window.addEventListener('resize', () => handlePdfOrientationOrResize(120));
-        window.addEventListener('orientationchange', () => handlePdfOrientationOrResize(140));
+        window.addEventListener('orientationchange', () => handlePdfOrientationOrResize(120));
         try {
           if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
             window.visualViewport.addEventListener('resize', () => handlePdfOrientationOrResize(120));
