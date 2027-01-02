@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ExternalLink, FileMusic, Minus, Plus, ScrollText, X } from 'lucide-react';
+import { ArrowLeft, FileMusic, Minus, Plus, ScrollText, X } from 'lucide-react';
 import { useBandAudio } from '../lib/useBandAudio';
 import { useWakeLock } from '../lib/useWakeLock';
 import { AudioPlayButton } from './AudioPlayButton';
@@ -32,15 +32,14 @@ export const LyricsViewerModal: React.FC<LyricsViewerModalProps> = ({
   onClose,
 }) => {
   const [sizeIdx, setSizeIdx] = useState(2);
-  const { activeTrack, status: audioStatus, error: audioError, errorExternalUrl: audioErrorUrl, clearError: clearAudioError } =
+  const { error: audioError, errorTrackId: audioErrorTrackId, clearError: clearAudioError } =
     useBandAudio();
   const audioKeyId = pieceId || `lyrics-${numero}`;
   const cleanAudioUrl = audioUrl.trim();
   const showInlineAudioError =
     Boolean(cleanAudioUrl) &&
-    audioStatus === 'error' &&
     Boolean(audioError) &&
-    (activeTrack?.pieceId === audioKeyId || activeTrack?.url === cleanAudioUrl);
+    audioErrorTrackId === audioKeyId;
 
   // Keep screen awake while lyrics are displayed (especially useful in Stage Mode)
   useWakeLock(true);
@@ -159,17 +158,6 @@ export const LyricsViewerModal: React.FC<LyricsViewerModalProps> = ({
         >
           <span className="leading-snug flex-1 min-w-0">{audioError}</span>
           <div className="flex items-center gap-1.5 shrink-0">
-            {audioErrorUrl && (
-              <a
-                href={audioErrorUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <ExternalLink className="w-3 h-3" />
-                <span>Drive</span>
-              </a>
-            )}
             <button
               type="button"
               onClick={clearAudioError}

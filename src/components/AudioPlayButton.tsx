@@ -1,5 +1,5 @@
 import React from 'react';
-import { ExternalLink, Loader2, Play, Square, Volume2, X } from 'lucide-react';
+import { Loader2, Play, Square, Volume2, X } from 'lucide-react';
 import { formatAudioTime, useBandAudio } from '../lib/useBandAudio';
 
 interface AudioPlayButtonProps {
@@ -153,12 +153,36 @@ export const AudioPlayButton: React.FC<AudioPlayButtonProps> = ({
 
 /** Compact floating mini-bar shown while audio is playing, loading, or showing an error */
 export const MiniAudioBar: React.FC = () => {
-  const { activeTrack, status, error, errorExternalUrl, currentTime, duration, stop, seek, clearError } =
-    useBandAudio();
+  const {
+    activeTrack,
+    loadingTrack,
+    loadingProgress,
+    status,
+    error,
+    currentTime,
+    duration,
+    stop,
+    seek,
+    clearError,
+  } = useBandAudio();
 
-  if (!activeTrack || status === 'idle') return null;
+  if (!activeTrack && !loadingTrack && !error) return null;
+  if (!activeTrack && status === 'idle' && !loadingTrack) return null;
 
   const progress = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const displayTrack = activeTrack || loadingTrack;
+  const progressSuffix =
+    loadingProgress && loadingProgress.loaded > 0
+      ? loadingProgress.total
+        ? ` (${loadingProgress.loaded}/${loadingProgress.total})`
+        : ` (${loadingProgress.loaded})`
+      : '';
+  const isTransitioning = Boolean(
+    activeTrack && loadingTrack && status === 'playing' && loadingTrack.pieceId !== activeTrack.pieceId
+  );
+  const isErrorBanner = status === 'error' || Boolean(error && status === 'playing');
+
+  if (!displayTrack) return null;
 
   return (
     <div
@@ -176,7 +200,7 @@ export const MiniAudioBar: React.FC = () => {
             status === 'error' ? 'bg-rose-800 text-rose-100' : 'bg-[#facc15] text-[#0a0a0b]'
           }`}
         >
-          {status === 'loading' ? (
+          {status === 'loading' || isTransitioning ? (
             <Loader2 className="w-4 h-4 animate-spin" />
           ) : (
             <Volume2 className="w-4 h-4" />
@@ -184,36 +208,43 @@ export const MiniAudioBar: React.FC = () => {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 text-xs font-bold truncate">
-            {activeTrack.numero !== undefined && (
-              <span className="font-mono-num text-[#facc15] shrink-0">#{activeTrack.numero}</span>
+            {displayTrack.numero !== undefined && (
+              <span className="font-mono-num text-[#facc15] shrink-0">#{displayTrack.numero}</span>
             )}
-            <span className="truncate">{activeTrack.title}</span>
+            <span className="truncate">{displayTrack.title}</span>
           </div>
           {status === 'error' && error ? (
             <p className="text-[11px] leading-snug text-rose-200 mt-0.5">{error}</p>
           ) : (
-            <div className="text-[11px] font-mono-num text-neutral-300 mt-0.5">
-              {status === 'loading'
-                ? 'Chargement de l’audio…'
-                : `${formatAudioTime(currentTime)}${duration > 0 ? ` / ${formatAudioTime(duration)}` : ''}`}
-            </div>
+            <>
+              <div className="text-[11px] font-mono-num text-neutral-300 mt-0.5">
+                {status === 'loading'
+                  ? `Chargement du fichier audio…${progressSuffix}`
+                  : `${formatAudioTime(currentTime)}${duration > 0 ? ` / ${formatAudioTime(duration)}` : ''}`}
+              </div>
+              {isTransitioning && loadingTrack && (
+                <div className="text-[10px] text-[#facc15] truncate mt-0.5">
+                  Préparation : {loadingTrack.title}…{progressSuffix}
+                </div>
+              )}
+              {isErrorBanner && status === 'playing' && error && (
+                <div className="text-[10px] leading-snug text-rose-300 mt-0.5 flex items-start justify-between gap-1.5">
+                  <span className="flex-1 min-w-0">{error}</span>
+                  <button
+                    type="button"
+                    onClick={clearError}
+                    aria-label="Fermer le message audio"
+                    className="shrink-0 px-1 rounded hover:bg-white/10 text-rose-200"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {status === 'error' && errorExternalUrl && (
-            <a
-              href={errorExternalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Ouvrir l’audio dans Google Drive"
-              title="Ouvrir dans Drive"
-              className="min-h-[34px] px-2.5 rounded-lg bg-white/15 hover:bg-white/25 inline-flex items-center justify-center gap-1 text-white text-[11px] font-bold whitespace-nowrap"
-            >
-              <span>Drive</span>
-              <ExternalLink className="w-3 h-3 shrink-0" />
-            </a>
-          )}
           <button
             type="button"
             onClick={status === 'error' ? clearError : stop}

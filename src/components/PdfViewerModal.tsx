@@ -156,10 +156,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   useWakeLock(true);
 
   const {
-    activeTrack,
-    status: audioStatus,
     error: audioError,
-    errorExternalUrl: audioErrorUrl,
+    errorTrackId: audioErrorTrackId,
     clearError: clearAudioError,
   } = useBandAudio();
 
@@ -201,9 +199,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const audioKeyId = pieceId || `pdf-${numero ?? title}`;
   const showInlineAudioError = Boolean(
     cleanAudioUrl &&
-      activeTrack &&
-      activeTrack.pieceId === audioKeyId &&
-      audioStatus === 'error' &&
+      audioErrorTrackId === audioKeyId &&
       audioError
   );
 
@@ -832,17 +828,6 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         >
           <span className="leading-snug flex-1 min-w-0">{audioError}</span>
           <div className="flex items-center gap-1.5 shrink-0">
-            {audioErrorUrl && (
-              <a
-                href={audioErrorUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <ExternalLink className="w-3 h-3" />
-                <span>Drive</span>
-              </a>
-            )}
             <button
               type="button"
               onClick={clearAudioError}
