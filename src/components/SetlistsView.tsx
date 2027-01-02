@@ -117,6 +117,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
     url: string;
   } | null>(null);
   const [activeLyrics, setActiveLyrics] = useState<{
+    pieceId: string;
     title: string;
     numero: number;
     paroles: string;
@@ -514,6 +515,7 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
     const lyrics = getLyricsForItem(item);
     if (!lyrics) return;
     setActiveLyrics({
+      pieceId: item.pieceId,
       title: resolveItemTitle(item),
       numero: item.numero,
       paroles: lyrics,
@@ -816,14 +818,36 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           />
         )}
 
-        {activeLyrics && (
-          <LyricsViewerModal
-            title={activeLyrics.title}
-            numero={activeLyrics.numero}
-            paroles={activeLyrics.paroles}
-            onClose={() => setActiveLyrics(null)}
-          />
-        )}
+        {activeLyrics && (() => {
+          const piece =
+            repertoire.find((p) => p.id === activeLyrics.pieceId) ??
+            repertoire.find((p) => p.numero === activeLyrics.numero);
+          const match = piece
+            ? findPartitionUrlForPupitre(piece.partitions, pupitrePrincipal, pupitreSecondaire)
+            : null;
+          return (
+            <LyricsViewerModal
+              title={activeLyrics.title}
+              numero={activeLyrics.numero}
+              paroles={activeLyrics.paroles}
+              onOpenPartition={
+                piece && match
+                  ? () => {
+                      setActiveLyrics(null);
+                      setActivePdf({
+                        title: piece.titre,
+                        numero: piece.numero,
+                        pieceId: piece.id,
+                        pupitreLabel: match.matchedLabel,
+                        url: match.url,
+                      });
+                    }
+                  : undefined
+              }
+              onClose={() => setActiveLyrics(null)}
+            />
+          );
+        })()}
       </div>
     );
   }
@@ -1326,14 +1350,36 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
         />
       )}
 
-      {activeLyrics && (
-        <LyricsViewerModal
-          title={activeLyrics.title}
-          numero={activeLyrics.numero}
-          paroles={activeLyrics.paroles}
-          onClose={() => setActiveLyrics(null)}
-        />
-      )}
+      {activeLyrics && (() => {
+        const piece =
+          repertoire.find((p) => p.id === activeLyrics.pieceId) ??
+          repertoire.find((p) => p.numero === activeLyrics.numero);
+        const match = piece
+          ? findPartitionUrlForPupitre(piece.partitions, pupitrePrincipal, pupitreSecondaire)
+          : null;
+        return (
+          <LyricsViewerModal
+            title={activeLyrics.title}
+            numero={activeLyrics.numero}
+            paroles={activeLyrics.paroles}
+            onOpenPartition={
+              piece && match
+                ? () => {
+                    setActiveLyrics(null);
+                    setActivePdf({
+                      title: piece.titre,
+                      numero: piece.numero,
+                      pieceId: piece.id,
+                      pupitreLabel: match.matchedLabel,
+                      url: match.url,
+                    });
+                  }
+                : undefined
+            }
+            onClose={() => setActiveLyrics(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

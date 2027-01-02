@@ -81,6 +81,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   const [editingPiece, setEditingPiece] = useState<RepertoirePiece | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [activeLyrics, setActiveLyrics] = useState<{
+    pieceId: string;
     title: string;
     numero: number;
     paroles: string;
@@ -557,6 +558,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                         type="button"
                         onClick={() =>
                           setActiveLyrics({
+                            pieceId: piece.id,
                             title: piece.titre,
                             numero: piece.numero,
                             paroles: piece.paroles || '',
@@ -679,6 +681,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                         type="button"
                         onClick={() =>
                           setActiveLyrics({
+                            pieceId: piece.id,
                             title: piece.titre,
                             numero: piece.numero,
                             paroles: piece.paroles || '',
@@ -1084,14 +1087,40 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
         );
       })()}
       {/* Fullscreen Lyrics Reader Modal */}
-      {activeLyrics && (
-        <LyricsViewerModal
-          title={activeLyrics.title}
-          numero={activeLyrics.numero}
-          paroles={activeLyrics.paroles}
-          onClose={() => setActiveLyrics(null)}
-        />
-      )}
+      {activeLyrics && (() => {
+        const lyricsPiece =
+          repertoire.find((p) => p.id === activeLyrics.pieceId) ??
+          repertoire.find((p) => p.numero === activeLyrics.numero);
+        const match = lyricsPiece
+          ? findPartitionUrlForPupitre(
+              lyricsPiece.partitions,
+              pupitrePrincipal,
+              pupitreSecondaire
+            )
+          : null;
+        return (
+          <LyricsViewerModal
+            title={activeLyrics.title}
+            numero={activeLyrics.numero}
+            paroles={activeLyrics.paroles}
+            onOpenPartition={
+              lyricsPiece && match
+                ? () => {
+                    setActiveLyrics(null);
+                    setActivePdf({
+                      title: lyricsPiece.titre,
+                      numero: lyricsPiece.numero,
+                      pieceId: lyricsPiece.id,
+                      pupitreLabel: match.matchedLabel,
+                      url: match.url,
+                    });
+                  }
+                : undefined
+            }
+            onClose={() => setActiveLyrics(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

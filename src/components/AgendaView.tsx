@@ -1146,20 +1146,21 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
       {/* Create / Edit Contract Modal */}
       {modalMode !== null && (
         <div
-          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 pt-[max(env(safe-area-inset-top),16px)] pb-[max(env(safe-area-inset-bottom),16px)]"
           onClick={closeModal}
         >
           <form
             onSubmit={handleSubmitForm}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 pb-8 sm:pb-6 shadow-2xl space-y-4"
+            className="w-full sm:max-w-lg max-h-[92dvh] flex flex-col overflow-hidden rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 shadow-2xl"
           >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="font-display text-2xl font-bold tracking-tight text-neutral-950 dark:text-white">
+            {/* Fixed Modal Header */}
+            <div className="shrink-0 flex items-start justify-between gap-4 px-5 pt-4 pb-3 border-b border-neutral-100 dark:border-neutral-800">
+              <div className="min-w-0">
+                <h2 className="font-display text-2xl font-bold tracking-tight text-neutral-950 dark:text-white leading-tight">
                   {modalMode === 'edit' ? 'Modifier le contrat' : 'Nouveau contrat'}
                 </h2>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
                   {modalMode === 'edit'
                     ? 'Sauvegardé en local et transmis via action « updateContrat »'
                     : 'Enregistré en local et transmis à votre API si disponible'}
@@ -1169,166 +1170,170 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 type="button"
                 onClick={closeModal}
                 aria-label="Fermer"
-                className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 flex items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+                className="min-h-[40px] min-w-[40px] -mt-1 -mr-2 flex items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 dark:hover:text-white dark:hover:bg-neutral-800 shrink-0 transition"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {formError && (
-              <p className="text-sm font-medium text-red-600 dark:text-red-400">{formError}</p>
-            )}
+            {/* Scrollable Form Fields */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">
+              {formError && (
+                <p className="text-sm font-medium text-red-600 dark:text-red-400">{formError}</p>
+              )}
 
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block min-w-0">
+                  <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                    N° contrat *
+                  </span>
+                  <input
+                    type="text"
+                    value={numero}
+                    onChange={(e) => setNumero(e.target.value)}
+                    placeholder="LZB-C2027-XXX"
+                    required
+                    className="mt-1 block w-full min-w-0 min-h-[44px] h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white font-mono-num focus:outline-none focus:border-[#eab308]"
+                  />
+                </label>
+                <label className="block min-w-0">
+                  <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                    Statut
+                  </span>
+                  <select
+                    value={statut}
+                    onChange={(e) => setStatut(e.target.value as ContratStatut)}
+                    className="mt-1 block w-full min-w-0 min-h-[44px] h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-semibold text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                  >
+                    {CONTRAT_STATUTS.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block min-w-0">
                 <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  N° contrat *
+                  Titre / Événement
                 </span>
                 <input
                   type="text"
-                  value={numero}
-                  onChange={(e) => setNumero(e.target.value)}
-                  placeholder="LZB-C2027-XXX"
+                  value={titre}
+                  onChange={(e) => setTitre(e.target.value)}
+                  placeholder="Fête de la Musique — Scène Place Royale"
+                  className="mt-1 block w-full min-w-0 min-h-[44px] h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block min-w-0">
+                  <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                    Date
+                  </span>
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="mt-1 block w-full min-w-0 min-h-[44px] h-[44px] px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm leading-normal text-neutral-950 dark:text-white appearance-none focus:outline-none focus:border-[#eab308]"
+                  />
+                </label>
+                <label className="block min-w-0">
+                  <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                    Tarif (€)
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={tarif}
+                    onChange={(e) => setTarif(e.target.value)}
+                    placeholder="800"
+                    className="mt-1 block w-full min-w-0 min-h-[44px] h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-mono-num text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block min-w-0">
+                  <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                    Heure de RDV
+                  </span>
+                  <input
+                    type="text"
+                    value={heureRdv}
+                    onChange={(e) => setHeureRdv(e.target.value)}
+                    placeholder="18h00"
+                    className="mt-1 block w-full min-w-0 min-h-[44px] h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white font-mono-num focus:outline-none focus:border-[#eab308]"
+                  />
+                </label>
+                <label className="block min-w-0">
+                  <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                    Plage horaire signée
+                  </span>
+                  <input
+                    type="text"
+                    value={plageHoraire}
+                    onChange={(e) => setPlageHoraire(e.target.value)}
+                    placeholder="19h00 – 22h30"
+                    className="mt-1 block w-full min-w-0 min-h-[44px] h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white font-mono-num focus:outline-none focus:border-[#eab308]"
+                  />
+                </label>
+              </div>
+
+              <label className="block min-w-0">
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Lieu (utilisé pour le lien GPS) *
+                </span>
+                <input
+                  type="text"
+                  value={lieu}
+                  onChange={(e) => setLieu(e.target.value)}
+                  placeholder="Place du Capitole, Toulouse"
                   required
-                  className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white font-mono-num focus:outline-none focus:border-[#eab308]"
+                  className="mt-1 block w-full min-w-0 min-h-[44px] h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
                 />
               </label>
-              <label className="block">
-                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Statut
-                </span>
-                <select
-                  value={statut}
-                  onChange={(e) => setStatut(e.target.value as ContratStatut)}
-                  className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-semibold text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
-                >
-                  {CONTRAT_STATUTS.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
 
-            <label className="block">
-              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Titre / Événement
-              </span>
-              <input
-                type="text"
-                value={titre}
-                onChange={(e) => setTitre(e.target.value)}
-                placeholder="Fête de la Musique — Scène Place Royale"
-                className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block">
+              <label className="block min-w-0">
                 <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Date
-                </span>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Tarif (€)
+                  Tenue
                 </span>
                 <input
                   type="text"
-                  inputMode="decimal"
-                  value={tarif}
-                  onChange={(e) => setTarif(e.target.value)}
-                  placeholder="800"
-                  className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm font-mono-num text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                  value={tenue}
+                  onChange={(e) => setTenue(e.target.value)}
+                  placeholder="Jaune & Noir"
+                  className="mt-1 block w-full min-w-0 min-h-[44px] h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                />
+              </label>
+
+              <label className="block min-w-0">
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Notes logistiques
+                </span>
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Accès camion, balance, nombre de sets..."
+                  className="mt-1 block w-full min-w-0 px-3 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
                 />
               </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Heure de RDV
-                </span>
-                <input
-                  type="text"
-                  value={heureRdv}
-                  onChange={(e) => setHeureRdv(e.target.value)}
-                  placeholder="18h00"
-                  className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white font-mono-num focus:outline-none focus:border-[#eab308]"
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Plage horaire signée
-                </span>
-                <input
-                  type="text"
-                  value={plageHoraire}
-                  onChange={(e) => setPlageHoraire(e.target.value)}
-                  placeholder="19h00 – 22h30"
-                  className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white font-mono-num focus:outline-none focus:border-[#eab308]"
-                />
-              </label>
-            </div>
-
-            <label className="block">
-              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Lieu (utilisé pour le lien GPS) *
-              </span>
-              <input
-                type="text"
-                value={lieu}
-                onChange={(e) => setLieu(e.target.value)}
-                placeholder="Place du Capitole, Toulouse"
-                required
-                className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Tenue
-              </span>
-              <input
-                type="text"
-                value={tenue}
-                onChange={(e) => setTenue(e.target.value)}
-                placeholder="Jaune & Noir"
-                className="mt-1 w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Notes logistiques
-              </span>
-              <textarea
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Accès camion, balance, nombre de sets..."
-                className="mt-1 w-full px-3 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
-              />
-            </label>
-
-            <div className="flex gap-2 pt-2">
+            {/* Always-accessible Sticky Footer Buttons */}
+            <div className="shrink-0 flex gap-2 px-5 pt-3 pb-4 border-t border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#121215]">
               <button
                 type="button"
                 onClick={closeModal}
-                className="flex-1 min-h-[48px] rounded-xl border border-neutral-300 dark:border-neutral-700 text-sm font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+                className="flex-1 min-h-[46px] rounded-xl border border-neutral-300 dark:border-neutral-700 text-sm font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
               >
                 Annuler
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] transition"
+                className="flex-1 min-h-[46px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] transition"
               >
                 {modalMode === 'edit' ? 'Mettre à jour' : 'Enregistrer'}
               </button>

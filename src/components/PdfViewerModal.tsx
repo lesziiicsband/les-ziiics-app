@@ -588,7 +588,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col w-screen h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none"
+      className="fixed inset-0 z-50 flex flex-col w-screen h-[100dvh] min-h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none"
       role="dialog"
       aria-modal="true"
       aria-label={`Lecteur PDF : ${title}`}
@@ -597,14 +597,14 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       {barsHidden && (
         <div
           key="pdf-mini-bar"
-          className="h-9 px-3 bg-[#0a0a0b] border-b border-white/10 flex items-center justify-between gap-2 shrink-0 pt-safe z-30"
+          className="px-3 pt-[max(env(safe-area-inset-top),10px)] pb-1.5 bg-[#0a0a0b] border-b border-white/10 flex items-center justify-between gap-2 shrink-0 z-30"
         >
           <button
             type="button"
             onClick={() => setBarsHidden(false)}
             aria-label="Afficher les barres"
             title="Afficher les barres"
-            className="h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-[11px] font-semibold text-neutral-300 opacity-65 hover:opacity-100 hover:text-[#facc15]"
+            className="min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-200 bg-neutral-900/90 border border-white/10 hover:text-[#facc15] hover:border-[#facc15]/40 transition"
           >
             <Eye className="w-3.5 h-3.5 shrink-0" />
             <span>Barres</span>
@@ -622,12 +622,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               aria-pressed={showLyrics}
               aria-label={showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}
               title={showLyrics ? 'Retour à la partition' : 'Paroles'}
-              className={`h-7 px-2 rounded-md inline-flex items-center gap-1 text-[11px] font-semibold transition ${
+              className={`min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition ${
                 showLyrics
                   ? 'bg-[#facc15] text-[#0a0a0b]'
                   : hasLyrics
-                  ? 'text-neutral-200 opacity-80 hover:opacity-100 hover:text-[#facc15]'
-                  : 'text-neutral-400 opacity-60 hover:opacity-100'
+                  ? 'text-neutral-200 bg-neutral-900/90 border border-white/10 hover:text-[#facc15]'
+                  : 'text-neutral-400 bg-neutral-900/90 border border-white/10 hover:text-neutral-200'
               }`}
             >
               <ScrollText className="w-3.5 h-3.5 shrink-0" />
@@ -638,7 +638,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               onClick={onClose}
               aria-label="Fermer la partition"
               title="Fermer"
-              className="h-7 w-7 rounded-md inline-flex items-center justify-center text-neutral-300 opacity-65 hover:opacity-100 hover:text-[#facc15]"
+              className="min-h-[34px] min-w-[34px] rounded-lg inline-flex items-center justify-center text-neutral-200 bg-neutral-900/90 border border-white/10 hover:text-[#facc15]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -650,7 +650,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       {!barsHidden && (
         <div
           key="pdf-top-bar"
-          className="flex items-center justify-between gap-2 px-3 sm:px-4 min-h-[56px] border-b border-neutral-800 bg-[#0a0a0b] shrink-0 pt-safe z-30"
+          className="flex items-center justify-between gap-2 px-3 sm:px-4 pt-[max(env(safe-area-inset-top),10px)] pb-2 min-h-[56px] border-b border-neutral-800 bg-[#0a0a0b] shrink-0 z-30"
         >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-xs text-neutral-400">
@@ -884,8 +884,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               aria-label="Page précédente"
               className="fixed left-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none focus:outline-none disabled:pointer-events-none active:bg-white/10"
               style={{
-                top: barsHidden ? '36px' : '56px',
-                bottom: barsHidden ? 0 : '58px',
+                top: barsHidden
+                  ? 'calc(max(env(safe-area-inset-top), 10px) + 42px)'
+                  : 'calc(max(env(safe-area-inset-top), 10px) + 58px)',
+                bottom: barsHidden
+                  ? 0
+                  : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)',
                 touchAction: 'manipulation',
               }}
             />
@@ -897,8 +901,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               aria-label="Page suivante"
               className="fixed right-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none focus:outline-none disabled:pointer-events-none active:bg-white/10"
               style={{
-                top: barsHidden ? '36px' : '56px',
-                bottom: barsHidden ? 0 : '58px',
+                top: barsHidden
+                  ? 'calc(max(env(safe-area-inset-top), 10px) + 42px)'
+                  : 'calc(max(env(safe-area-inset-top), 10px) + 58px)',
+                bottom: barsHidden
+                  ? 0
+                  : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)',
                 touchAction: 'manipulation',
               }}
             />
@@ -965,7 +973,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6 sm:py-8 pb-safe">
+          <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6 sm:py-8 pb-[max(env(safe-area-inset-bottom),20px)]">
             <div className="max-w-3xl mx-auto">
               {hasLyrics ? (
                 <p
@@ -1018,7 +1026,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       {!barsHidden && !showLyrics && (
         <div
           key="pdf-bottom-bar"
-          className="sm:hidden flex items-center justify-between gap-1.5 px-3 py-2 border-t border-neutral-800 bg-[#0a0a0b] pb-safe shrink-0 z-30"
+          className="sm:hidden flex items-center justify-between gap-1.5 px-3 pt-2 pb-[max(env(safe-area-inset-bottom),10px)] border-t border-neutral-800 bg-[#0a0a0b] shrink-0 z-30"
         >
           <div className="flex items-center gap-1">
             <button
