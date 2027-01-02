@@ -54,6 +54,7 @@ export interface Contrat {
   tenue: string;
   tarif: string;
   notes?: string;
+  lienDrive?: string;
   statut: ContratStatut;
   votes: Record<string, VoteStatus>;
   source: 'api' | 'local';
@@ -72,6 +73,8 @@ export interface RepertoirePiece {
   notes?: string;
   paroles?: string;
   typeMorceau?: PieceType;
+  /** Optional Google Drive / direct audio URL for rehearsal playback */
+  audioUrl?: string;
   /** Map from pupitre name/group (or 'all' / 'tous') to PDF URL */
   partitions: Record<string, string>;
   source: 'api' | 'local';

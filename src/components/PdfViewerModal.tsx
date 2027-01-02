@@ -23,7 +23,9 @@ import {
   storeVerifiedPdfBlob,
   type PdfCacheMeta,
 } from '../lib/pdfCache';
+import { useBandAudio } from '../lib/useBandAudio';
 import { useWakeLock } from '../lib/useWakeLock';
+import { AudioPlayButton } from './AudioPlayButton';
 
 interface PdfViewerModalProps {
   title: string;
@@ -32,6 +34,8 @@ interface PdfViewerModalProps {
   pupitreLabel: string;
   url: string;
   paroles?: string;
+  audioUrl?: string;
+  showLyricsToggle?: boolean;
   initialZoom: number;
   isCached: boolean;
   onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
@@ -139,6 +143,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   pupitreLabel,
   url,
   paroles,
+  audioUrl = '',
+  showLyricsToggle = true,
   initialZoom,
   isCached,
   onCacheToggle,
@@ -148,6 +154,14 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 }) => {
   // Keep device screen awake while viewing a partition PDF
   useWakeLock(true);
+
+  const {
+    activeTrack,
+    status: audioStatus,
+    error: audioError,
+    errorExternalUrl: audioErrorUrl,
+    clearError: clearAudioError,
+  } = useBandAudio();
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -183,6 +197,15 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const effectiveCached = isCached || isLoadedLocally;
   const cleanLyrics = (paroles || '').replace(/\r\n/g, '\n');
   const hasLyrics = Boolean(cleanLyrics.trim());
+  const cleanAudioUrl = (audioUrl || '').trim();
+  const audioKeyId = pieceId || `pdf-${numero ?? title}`;
+  const showInlineAudioError = Boolean(
+    cleanAudioUrl &&
+      activeTrack &&
+      activeTrack.pieceId === audioKeyId &&
+      audioStatus === 'error' &&
+      audioError
+  );
 
   const revokeObjectUrl = useCallback(() => {
     if (objectUrlRef.current) {
@@ -588,7 +611,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col w-screen h-[100dvh] min-h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none"
+      className="fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh] min-h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none"
       role="dialog"
       aria-modal="true"
       aria-label={`Lecteur PDF : ${title}`}
@@ -616,23 +639,34 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 Page {currentPage} / {numPages}
               </span>
             )}
-            <button
-              type="button"
-              onClick={toggleLyrics}
-              aria-pressed={showLyrics}
-              aria-label={showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}
-              title={showLyrics ? 'Retour à la partition' : 'Paroles'}
-              className={`min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition ${
-                showLyrics
-                  ? 'bg-[#facc15] text-[#0a0a0b]'
-                  : hasLyrics
-                  ? 'text-neutral-200 bg-neutral-900/90 border border-white/10 hover:text-[#facc15]'
-                  : 'text-neutral-400 bg-neutral-900/90 border border-white/10 hover:text-neutral-200'
-              }`}
-            >
-              <ScrollText className="w-3.5 h-3.5 shrink-0" />
-              <span>{showLyrics ? 'Partition' : 'Paroles'}</span>
-            </button>
+            {cleanAudioUrl && (
+              <AudioPlayButton
+                pieceId={audioKeyId}
+                numero={numero}
+                title={title}
+                audioUrl={cleanAudioUrl}
+                variant="dark-compact"
+              />
+            )}
+            {showLyricsToggle && (
+              <button
+                type="button"
+                onClick={toggleLyrics}
+                aria-pressed={showLyrics}
+                aria-label={showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}
+                title={showLyrics ? 'Retour à la partition' : 'Paroles'}
+                className={`min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition ${
+                  showLyrics
+                    ? 'bg-[#facc15] text-[#0a0a0b]'
+                    : hasLyrics
+                    ? 'text-neutral-200 bg-neutral-900/90 border border-white/10 hover:text-[#facc15]'
+                    : 'text-neutral-400 bg-neutral-900/90 border border-white/10 hover:text-neutral-200'
+                }`}
+              >
+                <ScrollText className="w-3.5 h-3.5 shrink-0" />
+                <span>{showLyrics ? 'Partition' : 'Paroles'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -705,25 +739,37 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               </>
             )}
 
-            <button
-              type="button"
-              onClick={toggleLyrics}
-              aria-pressed={showLyrics}
-              aria-label={showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}
-              title={showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}
-              className={`min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${
-                showLyrics
-                  ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
-                  : hasLyrics
-                  ? 'text-neutral-100 hover:bg-neutral-800 hover:text-[#facc15]'
-                  : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'
-              }`}
-            >
-              <ScrollText className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
-              <span className="hidden sm:inline whitespace-nowrap">
-                {showLyrics ? 'Partition' : 'Paroles'}
-              </span>
-            </button>
+            {cleanAudioUrl && (
+              <AudioPlayButton
+                pieceId={audioKeyId}
+                numero={numero}
+                title={title}
+                audioUrl={cleanAudioUrl}
+                variant="dark"
+              />
+            )}
+
+            {showLyricsToggle && (
+              <button
+                type="button"
+                onClick={toggleLyrics}
+                aria-pressed={showLyrics}
+                aria-label={showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}
+                title={showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}
+                className={`min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${
+                  showLyrics
+                    ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
+                    : hasLyrics
+                    ? 'text-neutral-100 hover:bg-neutral-800 hover:text-[#facc15]'
+                    : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'
+                }`}
+              >
+                <ScrollText className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
+                <span className="hidden sm:inline whitespace-nowrap">
+                  {showLyrics ? 'Partition' : 'Paroles'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -774,6 +820,36 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               className="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl bg-neutral-800 text-white hover:bg-[#facc15] hover:text-[#0a0a0b] ml-0.5"
             >
               <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showInlineAudioError && (
+        <div
+          role="alert"
+          className="px-3 sm:px-4 py-2 bg-rose-950/95 border-b border-rose-700/80 text-rose-100 text-xs flex items-center justify-between gap-2 shrink-0 z-30"
+        >
+          <span className="leading-snug flex-1 min-w-0">{audioError}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {audioErrorUrl && (
+              <a
+                href={audioErrorUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>Drive</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={clearAudioError}
+              aria-label="Fermer le message audio"
+              className="p-1 rounded-md hover:bg-white/10"
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>

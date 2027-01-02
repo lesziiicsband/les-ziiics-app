@@ -63,6 +63,8 @@ import { useStageTimer } from './lib/useStageTimer';
 import { loadAdminUnlocked, saveAdminUnlocked, verifyAdminPin } from './lib/adminMode';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { NotificationsBell } from './components/NotificationsBell';
+import { MiniAudioBar } from './components/AudioPlayButton';
+import { BandAudioProvider } from './lib/useBandAudio';
 import type {
   ApiPayload,
   AppNotification,
@@ -426,6 +428,15 @@ export default function App() {
                 delete updatedOv.typeMorceau;
                 itemChanged = true;
               }
+              if (
+                !pendingPieceNums.has(remote.numero) &&
+                remote.audioUrl &&
+                remote.audioUrl.trim() !== '' &&
+                updatedOv.audioUrl !== undefined
+              ) {
+                delete updatedOv.audioUrl;
+                itemChanged = true;
+              }
               if (updatedOv.partitions && remote.partitions) {
                 const keptPartitions = { ...updatedOv.partitions };
                 let partChanged = false;
@@ -632,6 +643,7 @@ export default function App() {
               : p.annee,
         paroles: ov.paroles !== undefined ? ov.paroles : p.paroles,
         typeMorceau: p.typeMorceau !== undefined ? p.typeMorceau : ov.typeMorceau,
+        audioUrl: ov.audioUrl !== undefined ? ov.audioUrl : p.audioUrl,
         partitions: ov.partitions ? { ...ov.partitions, ...p.partitions } : p.partitions,
       };
     });
@@ -837,6 +849,8 @@ export default function App() {
         Tenue: newContrat.tenue,
         Tarif: newContrat.tarif,
         Notes: newContrat.notes ?? '',
+        Lien_Drive: newContrat.lienDrive ?? '',
+        Lien_PDF: newContrat.lienDrive ?? '',
         Statut: newContrat.statut,
       };
       pushNotification(
@@ -915,6 +929,8 @@ export default function App() {
         Tenue: updatedContrat.tenue,
         Tarif: updatedContrat.tarif,
         Notes: updatedContrat.notes ?? '',
+        Lien_Drive: updatedContrat.lienDrive ?? '',
+        Lien_PDF: updatedContrat.lienDrive ?? '',
         Statut: updatedContrat.statut,
       };
 
@@ -966,11 +982,22 @@ export default function App() {
   const handleSaveMorceau = useCallback(
     async (input: SaveMorceauInput) => {
       if (!isAdmin) return;
-      const { existingPieceId, Numero, Titre_Morceau, Style, Annee, paroles, typeMorceau, pupitre, lienPdf } =
-        input;
+      const {
+        existingPieceId,
+        Numero,
+        Titre_Morceau,
+        Style,
+        Annee,
+        paroles,
+        typeMorceau,
+        pupitre,
+        lienPdf,
+        lienAudio,
+      } = input;
       const cleanAnnee = (Annee || '').trim();
       const rawParoles = (paroles || '').replace(/\r\n?/g, '\n');
       const cleanParoles = rawParoles.trim() ? rawParoles : '';
+      const cleanAudio = (lienAudio ?? '').trim();
       const safeType = normalizePieceType(typeMorceau);
       const sheetType = toSheetPieceType(safeType);
       const existing = existingPieceId
@@ -1001,6 +1028,7 @@ export default function App() {
                     annee: cleanAnnee,
                     paroles: cleanParoles,
                     typeMorceau: safeType,
+                    audioUrl: cleanAudio,
                     partitions: updatedPartitions,
                   }
                 : p
@@ -1023,6 +1051,7 @@ export default function App() {
                       annee: cleanAnnee,
                       paroles: cleanParoles,
                       typeMorceau: safeType,
+                      audioUrl: cleanAudio,
                       partitions: updatedPartitions,
                     }
                   : p
@@ -1041,6 +1070,7 @@ export default function App() {
                 annee: cleanAnnee,
                 paroles: cleanParoles,
                 typeMorceau: safeType,
+                audioUrl: cleanAudio,
                 partitions: updatedPartitions,
               },
             };
@@ -1057,6 +1087,7 @@ export default function App() {
           annee: cleanAnnee,
           paroles: cleanParoles,
           typeMorceau: safeType,
+          audioUrl: cleanAudio,
           partitions: updatedPartitions,
           source: 'local',
         };
@@ -1078,6 +1109,9 @@ export default function App() {
         Type: sheetType,
         pupitre,
         lienPdf,
+        Lien_Audio_Drive: cleanAudio,
+        Audio_Drive: cleanAudio,
+        lienAudio: cleanAudio,
       };
       pushNotification(
         'partition',
@@ -1088,10 +1122,19 @@ export default function App() {
         if (existing && existing.source === 'api') {
           setPieceOverrides((prev) => {
             const ov = prev[existing.id];
-            if (!ov || ov.paroles !== cleanParoles) return prev;
+            if (!ov) return prev;
             const next = { ...prev };
             const updatedOv = { ...ov };
-            delete updatedOv.paroles;
+            let changed = false;
+            if (ov.paroles === cleanParoles) {
+              delete updatedOv.paroles;
+              changed = true;
+            }
+            if (ov.audioUrl === cleanAudio) {
+              delete updatedOv.audioUrl;
+              changed = true;
+            }
+            if (!changed) return prev;
             if (Object.keys(updatedOv).length === 0) delete next[existing.id];
             else next[existing.id] = updatedOv;
             savePieceOverrides(next);
@@ -1382,6 +1425,7 @@ export default function App() {
   const cachedPdfCount = useMemo(() => countUniqueCachedPdfs(cachedUrls), [cachedUrls]);
 
   return (
+    <BandAudioProvider>
     <div className="min-h-screen flex flex-col bg-[#f6f6f2] dark:bg-[#0a0a0b] text-neutral-950 dark:text-[#f5f5f0]">
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 min-h-[56px] py-1.5 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white/95 dark:bg-[#0a0a0b]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 pt-safe">
@@ -1461,6 +1505,11 @@ export default function App() {
                 setSelectedSetlistContratId(contratId);
                 setActiveTab('setlists');
               }}
+              cachedUrls={cachedUrls}
+              onCacheToggle={handleCacheToggle}
+              onDownloadPdf={handleDownloadPdf}
+              onPdfCached={refreshCachedUrls}
+              pdfZoom={prefs.pdfZoom}
               isAdmin={isAdmin}
             />
           )}
@@ -1580,6 +1629,9 @@ export default function App() {
           )}
         </div>
       )}
+      {/* Shared Floating Mini Audio Bar (hidden behind fullscreen PDF/Lyrics modals) */}
+      <MiniAudioBar />
     </div>
+    </BandAudioProvider>
   );
 }

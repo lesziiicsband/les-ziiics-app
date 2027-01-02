@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, FileMusic, Minus, Plus, ScrollText, X } from 'lucide-react';
+import { ArrowLeft, ExternalLink, FileMusic, Minus, Plus, ScrollText, X } from 'lucide-react';
+import { useBandAudio } from '../lib/useBandAudio';
 import { useWakeLock } from '../lib/useWakeLock';
+import { AudioPlayButton } from './AudioPlayButton';
 
 interface LyricsViewerModalProps {
+  pieceId?: string;
   title: string;
   numero: number;
   paroles: string;
+  audioUrl?: string;
   onOpenPartition?: () => void;
   onClose: () => void;
 }
@@ -19,13 +23,24 @@ const FONT_SIZES = [
 ] as const;
 
 export const LyricsViewerModal: React.FC<LyricsViewerModalProps> = ({
+  pieceId,
   title,
   numero,
   paroles,
+  audioUrl = '',
   onOpenPartition,
   onClose,
 }) => {
   const [sizeIdx, setSizeIdx] = useState(2);
+  const { activeTrack, status: audioStatus, error: audioError, errorExternalUrl: audioErrorUrl, clearError: clearAudioError } =
+    useBandAudio();
+  const audioKeyId = pieceId || `lyrics-${numero}`;
+  const cleanAudioUrl = audioUrl.trim();
+  const showInlineAudioError =
+    Boolean(cleanAudioUrl) &&
+    audioStatus === 'error' &&
+    Boolean(audioError) &&
+    (activeTrack?.pieceId === audioKeyId || activeTrack?.url === cleanAudioUrl);
 
   // Keep screen awake while lyrics are displayed (especially useful in Stage Mode)
   useWakeLock(true);
@@ -79,6 +94,15 @@ export const LyricsViewerModal: React.FC<LyricsViewerModalProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {cleanAudioUrl && (
+            <AudioPlayButton
+              pieceId={audioKeyId}
+              numero={numero}
+              title={title}
+              audioUrl={cleanAudioUrl}
+              variant="dark"
+            />
+          )}
           {onOpenPartition && (
             <button
               type="button"
@@ -127,6 +151,36 @@ export const LyricsViewerModal: React.FC<LyricsViewerModalProps> = ({
           </button>
         </div>
       </header>
+
+      {showInlineAudioError && (
+        <div
+          role="alert"
+          className="px-3 sm:px-5 py-2 bg-rose-950/95 border-b border-rose-700/80 text-rose-100 text-xs flex items-center justify-between gap-2 shrink-0 z-20"
+        >
+          <span className="leading-snug flex-1 min-w-0">{audioError}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {audioErrorUrl && (
+              <a
+                href={audioErrorUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>Drive</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={clearAudioError}
+              aria-label="Fermer le message audio"
+              className="p-1 rounded-md hover:bg-white/10"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Scrollable High-Contrast Lyrics Content */}
       <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6 sm:py-8 pb-[max(env(safe-area-inset-bottom),24px)]">

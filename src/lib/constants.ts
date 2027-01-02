@@ -742,3 +742,41 @@ export function normalizeDriveShareUrl(rawInput: string): {
 
   return { url: trimmed, formatted: false, driveId: null };
 }
+
+export function formatAudioDriveUrl(rawUrl: string): {
+  canonicalUrl: string;
+  directUrls: string[];
+  externalUrl: string;
+  isDrive: boolean;
+  driveId: string | null;
+} {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    return { canonicalUrl: '', directUrls: [], externalUrl: '', isDrive: false, driveId: null };
+  }
+
+  const normalized = normalizeDriveShareUrl(trimmed);
+  const driveId = normalized.driveId || formatPdfEmbedUrl(trimmed).driveId;
+
+  if (driveId) {
+    return {
+      canonicalUrl: `https://drive.google.com/file/d/${driveId}/view?usp=sharing`,
+      directUrls: [
+        `https://drive.google.com/uc?export=download&id=${driveId}`,
+        `https://drive.usercontent.google.com/download?id=${driveId}&export=download&confirm=t`,
+      ],
+      externalUrl: `https://drive.google.com/file/d/${driveId}/view`,
+      isDrive: true,
+      driveId,
+    };
+  }
+
+  return {
+    canonicalUrl: trimmed,
+    directUrls: isSafeHttpUrl(trimmed) ? [trimmed] : [],
+    externalUrl: trimmed,
+    isDrive: false,
+    driveId: null,
+  };
+}
+

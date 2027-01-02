@@ -23,6 +23,7 @@ import {
 } from '../lib/constants';
 import { isPdfCachedInSet, type PdfCacheMeta } from '../lib/pdfCache';
 import { formatTimerMs, type StageTimerController } from '../lib/useStageTimer';
+import { AudioPlayButton } from './AudioPlayButton';
 import { LyricsViewerModal } from './LyricsViewerModal';
 import { PdfViewerModal } from './PdfViewerModal';
 import type {
@@ -722,8 +723,12 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
             </div>
           ) : (
             activeSet.items.map((item, idx) => {
+              const piece =
+                repertoire.find((p) => p.id === item.pieceId) ??
+                repertoire.find((p) => p.numero === item.numero);
               const hasPdf = hasPartitionForItem(item);
               const hasLyrics = Boolean(getLyricsForItem(item));
+              const audioUrl = (piece?.audioUrl || '').trim();
               const title = resolveItemTitle(item);
               return (
                 <div
@@ -761,6 +766,22 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                       </div>
                     </div>
                   </button>
+
+                  {audioUrl && (
+                    <div
+                      className={`flex items-center justify-center shrink-0 border-l border-neutral-800 px-1.5 sm:px-2 ${
+                        !hasLyrics && !hasPdf ? 'rounded-r-2xl' : ''
+                      }`}
+                    >
+                      <AudioPlayButton
+                        pieceId={piece?.id || item.pieceId}
+                        numero={item.numero}
+                        title={title}
+                        audioUrl={audioUrl}
+                        variant="dark"
+                      />
+                    </div>
+                  )}
 
                   {hasLyrics && (
                     <button
@@ -807,6 +828,12 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                 repertoire.find((p) => p.numero === activePdf.numero)
               )?.paroles || ''
             }
+            audioUrl={
+              (
+                repertoire.find((p) => p.id === activePdf.pieceId) ??
+                repertoire.find((p) => p.numero === activePdf.numero)
+              )?.audioUrl || ''
+            }
             initialZoom={pdfZoom}
             isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
               pieceId: activePdf.pieceId,
@@ -827,9 +854,11 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
             : null;
           return (
             <LyricsViewerModal
+              pieceId={piece?.id || activeLyrics.pieceId}
               title={activeLyrics.title}
               numero={activeLyrics.numero}
               paroles={activeLyrics.paroles}
+              audioUrl={piece?.audioUrl || ''}
               onOpenPartition={
                 piece && match
                   ? () => {
@@ -1165,6 +1194,14 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-0.5 shrink-0">
+                      <AudioPlayButton
+                        pieceId={piece?.id || item.pieceId}
+                        numero={item.numero}
+                        title={resolveItemTitle(item)}
+                        audioUrl={piece?.audioUrl}
+                        variant="icon"
+                        className="min-w-[36px]"
+                      />
                       <button
                         type="button"
                         disabled={!hasLyrics}
@@ -1339,6 +1376,12 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
               repertoire.find((p) => p.numero === activePdf.numero)
             )?.paroles || ''
           }
+          audioUrl={
+            (
+              repertoire.find((p) => p.id === activePdf.pieceId) ??
+              repertoire.find((p) => p.numero === activePdf.numero)
+            )?.audioUrl || ''
+          }
           initialZoom={pdfZoom}
           isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
             pieceId: activePdf.pieceId,
@@ -1359,9 +1402,11 @@ export const SetlistsView: React.FC<SetlistsViewProps> = ({
           : null;
         return (
           <LyricsViewerModal
+            pieceId={piece?.id || activeLyrics.pieceId}
             title={activeLyrics.title}
             numero={activeLyrics.numero}
             paroles={activeLyrics.paroles}
+            audioUrl={piece?.audioUrl || ''}
             onOpenPartition={
               piece && match
                 ? () => {

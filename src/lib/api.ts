@@ -138,6 +138,11 @@ function normalizeContrat(row: RawRow, index: number): Contrat {
     tenue: pickString(row, ['Tenue', 'Dress_Code', 'Costume'], ''),
     tarif: pickString(row, ['Tarif', 'Prix', 'Montant', 'Cachet', 'Tarif_EUR'], ''),
     notes: pickString(row, ['Notes', 'Commentaire', 'Infos', 'Remarques'], ''),
+    lienDrive: pickString(
+      row,
+      ['Lien_Drive', 'lien_drive', 'Lien_PDF', 'lien_pdf', 'LienDrive', 'LienPdf', 'Contrat_PDF', 'PDF', 'Document'],
+      ''
+    ),
     statut: normalizeContratStatut(pickString(row, ['Statut', 'Status', 'Phase', 'Etat'], '')),
     votes,
     source: 'api',
@@ -210,6 +215,23 @@ function normalizePiece(row: RawRow, index: number): RepertoirePiece {
     notes: pickString(row, ['Notes', 'Commentaire', 'Indication'], ''),
     paroles: paroles.trim() ? paroles : '',
     typeMorceau: rawType ? normalizePieceType(rawType) : undefined,
+    audioUrl: pickString(
+      row,
+      [
+        'Lien_Audio_Drive',
+        'lien_audio_drive',
+        'Audio_Drive',
+        'audio_drive',
+        'Lien_Audio',
+        'lien_audio',
+        'LienAudioDrive',
+        'Audio',
+        'audio',
+        'MP3',
+        'mp3',
+      ],
+      ''
+    ),
     partitions,
     source: 'api',
   };

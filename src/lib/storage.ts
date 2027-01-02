@@ -114,6 +114,7 @@ export interface PieceOverride {
   annee?: string;
   paroles?: string;
   typeMorceau?: PieceType;
+  audioUrl?: string;
   partitions?: Record<string, string>;
 }
 

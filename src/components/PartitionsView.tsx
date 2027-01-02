@@ -23,6 +23,7 @@ import {
   normalizeText,
 } from '../lib/constants';
 import { isPdfCachedInSet, type PdfCacheMeta } from '../lib/pdfCache';
+import { AudioPlayButton } from './AudioPlayButton';
 import { LyricsViewerModal } from './LyricsViewerModal';
 import { PdfViewerModal } from './PdfViewerModal';
 import type { PieceType, RepertoirePiece, RepertoireSort, ViewMode } from '../types';
@@ -37,6 +38,7 @@ export interface SaveMorceauInput {
   typeMorceau: PieceType;
   pupitre: string;
   lienPdf: string;
+  lienAudio?: string;
 }
 
 interface PartitionsViewProps {
@@ -103,6 +105,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
       setModalMode(null);
       setEditingPiece(null);
       setDriveFormatHint('');
+      setAudioFormatHint('');
       setFormError('');
     }
   }, [isAdmin]);
@@ -119,8 +122,10 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
   const [newType, setNewType] = useState<PieceType>('standard');
   const [newPupitre, setNewPupitre] = useState(pupitrePrincipal || ALL_PUPITRES[0]);
   const [newPdfUrl, setNewPdfUrl] = useState('');
+  const [newAudioUrl, setNewAudioUrl] = useState('');
   const [newParoles, setNewParoles] = useState('');
   const [driveFormatHint, setDriveFormatHint] = useState('');
+  const [audioFormatHint, setAudioFormatHint] = useState('');
   const [formError, setFormError] = useState('');
 
   const targetPupitre =
@@ -176,8 +181,10 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     const defaultPup = pupitrePrincipal || ALL_PUPITRES[0];
     setNewPupitre(defaultPup);
     setNewPdfUrl('');
+    setNewAudioUrl('');
     setNewParoles('');
     setDriveFormatHint('');
+    setAudioFormatHint('');
     setFormError('');
   };
 
@@ -196,8 +203,10 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
         : Object.keys(piece.partitions)[0] || pupitrePrincipal || ALL_PUPITRES[0];
     setNewPupitre(preferredPupitre);
     setNewPdfUrl(piece.partitions[preferredPupitre] || '');
+    setNewAudioUrl(piece.audioUrl || '');
     setNewParoles(piece.paroles || '');
     setDriveFormatHint('');
+    setAudioFormatHint('');
     setFormError('');
   };
 
@@ -205,6 +214,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     setModalMode(null);
     setEditingPiece(null);
     setDriveFormatHint('');
+    setAudioFormatHint('');
     setFormError('');
   };
 
@@ -223,6 +233,16 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
       setDriveFormatHint('Lien Google Drive formaté automatiquement.');
     } else if (!res.url) {
       setDriveFormatHint('');
+    }
+  };
+
+  const applyAudioDriveFormatting = (rawValue: string) => {
+    const res = normalizeDriveShareUrl(rawValue);
+    setNewAudioUrl(res.url);
+    if (res.formatted) {
+      setAudioFormatHint('Lien audio Google Drive formaté automatiquement.');
+    } else if (!res.url) {
+      setAudioFormatHint('');
     }
   };
 
@@ -301,6 +321,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
     setFormError('');
 
     const normalizedPdf = normalizeDriveShareUrl(newPdfUrl).url;
+    const normalizedAudio = normalizeDriveShareUrl(newAudioUrl).url;
     onSaveMorceau({
       existingPieceId: modalMode === 'edit' ? editingPiece?.id : undefined,
       Numero: parsedNum,
@@ -311,6 +332,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
       typeMorceau: newType,
       pupitre: newPupitre,
       lienPdf: normalizedPdf,
+      lienAudio: normalizedAudio,
     });
     closeModal();
   };
@@ -553,6 +575,13 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                     {String(piece.numero).padStart(2, '0')}
                   </span>
                   <div className="flex items-center gap-0.5 shrink-0">
+                    <AudioPlayButton
+                      pieceId={piece.id}
+                      numero={piece.numero}
+                      title={piece.titre}
+                      audioUrl={piece.audioUrl}
+                      variant="compact"
+                    />
                     {hasLyrics && (
                       <button
                         type="button"
@@ -676,6 +705,13 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
+                    <AudioPlayButton
+                      pieceId={piece.id}
+                      numero={piece.numero}
+                      title={piece.titre}
+                      audioUrl={piece.audioUrl}
+                      variant="icon"
+                    />
                     {Boolean(piece.paroles && piece.paroles.trim()) && (
                       <button
                         type="button"
@@ -1021,6 +1057,58 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
               </p>
             </div>
 
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="piece-audio-url-input"
+                  className="text-xs font-semibold text-neutral-700 dark:text-neutral-300"
+                >
+                  Lien Google Drive Audio (optionnel)
+                </label>
+                <a
+                  href="https://drive.google.com/drive/my-drive"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[28px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-[11px] font-semibold text-[#ca8a04] dark:text-[#facc15] hover:border-[#eab308] inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                >
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                  <span>Ouvrir Drive</span>
+                </a>
+              </div>
+              <input
+                id="piece-audio-url-input"
+                type="text"
+                inputMode="url"
+                value={newAudioUrl}
+                onChange={(e) => {
+                  setNewAudioUrl(e.target.value);
+                  if (audioFormatHint) setAudioFormatHint('');
+                }}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text');
+                  const formatted = normalizeDriveShareUrl(pasted);
+                  if (formatted.formatted) {
+                    e.preventDefault();
+                    setNewAudioUrl(formatted.url);
+                    setAudioFormatHint('Lien audio Google Drive formaté automatiquement.');
+                  }
+                }}
+                onBlur={(e) => applyAudioDriveFormatting(e.target.value)}
+                placeholder="Lien Google Drive audio (MP3/M4A/WAV) ou ID de fichier..."
+                className="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+              />
+              <p
+                className={`text-[11px] leading-snug ${
+                  audioFormatHint
+                    ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                    : 'text-neutral-500 dark:text-neutral-400'
+                }`}
+              >
+                {audioFormatHint ||
+                  'Collez le lien de partage Google Drive du fichier audio (enregistré dans Lien_Audio_Drive).'}
+              </p>
+            </div>
+
             <label className="block">
               <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
                 Paroles (optionnel)
@@ -1067,6 +1155,7 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
             pupitreLabel={activePdf.pupitreLabel}
             url={activePdf.url}
             paroles={activePiece?.paroles || ''}
+            audioUrl={activePiece?.audioUrl || ''}
             initialZoom={pdfZoom}
             isCached={isPdfCachedInSet(cachedUrls, activePdf.url, {
               pieceId: activePdf.pieceId,
@@ -1100,9 +1189,11 @@ export const PartitionsView: React.FC<PartitionsViewProps> = ({
           : null;
         return (
           <LyricsViewerModal
+            pieceId={lyricsPiece?.id || activeLyrics.pieceId}
             title={activeLyrics.title}
             numero={activeLyrics.numero}
             paroles={activeLyrics.paroles}
+            audioUrl={lyricsPiece?.audioUrl || ''}
             onOpenPartition={
               lyricsPiece && match
                 ? () => {

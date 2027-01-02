@@ -59,6 +59,7 @@ import {
 import { useWakeLock } from '../lib/useWakeLock';
 import type { StageTimerController } from '../lib/useStageTimer';
 import type { PieceType, RepertoirePiece } from '../types';
+import { AudioPlayButton } from './AudioPlayButton';
 import { PdfViewerModal } from './PdfViewerModal';
 
 type ToolId = 'metronome' | 'accordeur' | 'chrono' | 'tirage' | 'carte';
@@ -1711,6 +1712,17 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
                         )}
                       </div>
 
+                      {pickedPiece.audioUrl && (
+                        <AudioPlayButton
+                          pieceId={pickedPiece.id}
+                          numero={pickedPiece.numero}
+                          title={pickedPiece.titre}
+                          audioUrl={pickedPiece.audioUrl}
+                          variant="pill"
+                          className="w-full"
+                        />
+                      )}
+
                       {pickedMatch ? (
                         <button
                           type="button"
@@ -2008,6 +2020,12 @@ export const OutilsView: React.FC<OutilsViewProps> = ({
               repertoire.find((p) => p.id === openPdfState.pieceId) ??
               repertoire.find((p) => p.numero === openPdfState.numero)
             )?.paroles || ''
+          }
+          audioUrl={
+            (
+              repertoire.find((p) => p.id === openPdfState.pieceId) ??
+              repertoire.find((p) => p.numero === openPdfState.numero)
+            )?.audioUrl || ''
           }
           initialZoom={pdfZoom}
           isCached={isPdfCachedInSet(cachedUrls, openPdfState.url, {

@@ -5,7 +5,10 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Download,
   Euro,
+  ExternalLink,
+  FileText,
   HelpCircle,
   LayoutGrid,
   List,
@@ -28,10 +31,15 @@ import {
   formatTarif,
   getContratStatutConfig,
   getEffectiveTarif,
+  getExternalPdfFallbackUrl,
   getMapsUrl,
   getPupitreGroupKey,
+  isSafeHttpUrl,
+  normalizeDriveShareUrl,
   parseDateTimestamp,
 } from '../lib/constants';
+import { isPdfCachedInSet, type PdfCacheMeta } from '../lib/pdfCache';
+import { PdfViewerModal } from './PdfViewerModal';
 import type {
   Contrat,
   ContratStatut,
@@ -60,6 +68,11 @@ interface AgendaViewProps {
   ) => void;
   onDeleteLocalContrat: (contratId: string) => void;
   onSelectForSetlist: (contratId: string) => void;
+  cachedUrls: Set<string>;
+  onCacheToggle: (url: string, currentlyCached: boolean, meta?: PdfCacheMeta) => Promise<void>;
+  onDownloadPdf?: (url: string, filename: string, meta?: PdfCacheMeta) => Promise<void>;
+  onPdfCached?: () => Promise<void> | void;
+  pdfZoom: number;
   isAdmin: boolean;
 }
 
@@ -173,6 +186,11 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   onUpdateContrat,
   onDeleteLocalContrat,
   onSelectForSetlist,
+  cachedUrls,
+  onCacheToggle,
+  onDownloadPdf,
+  onPdfCached,
+  pdfZoom,
   isAdmin,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -181,6 +199,13 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingContratId, setEditingContratId] = useState<string | null>(null);
   const [showRoster, setShowRoster] = useState(false);
+  const [activeDoc, setActiveDoc] = useState<{
+    contratId: string;
+    numero: string;
+    title: string;
+    url: string;
+  } | null>(null);
+  const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
 
   useEffect(() => {
     setViewMode(defaultViewMode);
@@ -209,6 +234,8 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   const [tarif, setTarif] = useState('');
   const [statut, setStatut] = useState<ContratStatut>('Proposition');
   const [notes, setNotes] = useState('');
+  const [lienDrive, setLienDrive] = useState('');
+  const [driveFormatHint, setDriveFormatHint] = useState('');
   const [formError, setFormError] = useState('');
 
   const statutCounts = useMemo(() => {
@@ -265,9 +292,9 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     };
   }, [activeContrat]);
 
-  // Allow closing the overlay with Escape when the edit/create modal is not open
+  // Allow closing the overlay with Escape when the edit/create modal or PDF modal is not open
   useEffect(() => {
-    if (!activeContrat || modalMode !== null) return;
+    if (!activeContrat || modalMode !== null || activeDoc !== null) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -276,7 +303,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeContrat, modalMode]);
+  }, [activeContrat, modalMode, activeDoc]);
 
   const openCreateModal = () => {
     if (!isAdmin) return;
@@ -292,6 +319,8 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     setTarif('');
     setStatut('Proposition');
     setNotes('');
+    setLienDrive('');
+    setDriveFormatHint('');
     setFormError('');
   };
 
@@ -309,13 +338,26 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     setTarif((contrat.tarif ?? '').trim());
     setStatut(contrat.statut);
     setNotes(contrat.notes || '');
+    setLienDrive(contrat.lienDrive || '');
+    setDriveFormatHint('');
     setFormError('');
   };
 
   const closeModal = () => {
     setModalMode(null);
     setEditingContratId(null);
+    setDriveFormatHint('');
     setFormError('');
+  };
+
+  const applyDriveFormatting = (rawValue: string) => {
+    const res = normalizeDriveShareUrl(rawValue);
+    setLienDrive(res.url);
+    if (res.formatted) {
+      setDriveFormatHint('Lien Google Drive formaté automatiquement.');
+    } else if (!res.url) {
+      setDriveFormatHint('');
+    }
   };
 
   const handleSubmitForm = (e: React.FormEvent) => {
@@ -338,6 +380,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
       tarif: getEffectiveTarif(tarif, statut),
       statut,
       notes: notes.trim(),
+      lienDrive: normalizeDriveShareUrl(lienDrive).url,
     };
 
     if (modalMode === 'edit' && editingContratId) {
@@ -943,6 +986,97 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 </p>
               )}
 
+              {/* Contract PDF / Google Drive Document Access */}
+              {activeContrat.lienDrive && (() => {
+                const rawDoc = activeContrat.lienDrive.trim();
+                const docUrl = normalizeDriveShareUrl(rawDoc).url || rawDoc;
+                if (!isSafeHttpUrl(docUrl)) return null;
+                const docFallback = getExternalPdfFallbackUrl(docUrl);
+                const docMeta: PdfCacheMeta = {
+                  pieceId: `contrat-${activeContrat.id}`,
+                  pupitre: 'Contrat',
+                };
+                const isDocCached = isPdfCachedInSet(cachedUrls, docUrl, docMeta);
+                return (
+                  <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-lg bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] flex items-center justify-center shrink-0">
+                        <FileText className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-neutral-950 dark:text-white truncate">
+                          Document du contrat (PDF / Drive)
+                        </div>
+                        <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                          {isDocCached ? 'Disponible hors ligne sur cet appareil' : 'Consulter ou télécharger le document'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveDoc({
+                            contratId: activeContrat.id,
+                            numero: activeContrat.numero,
+                            title: activeContrat.titre || `Contrat #${activeContrat.numero}`,
+                            url: docUrl,
+                          })
+                        }
+                        className="flex-1 sm:flex-none min-h-[40px] px-3.5 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition whitespace-nowrap"
+                      >
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span>Consulter le PDF</span>
+                      </button>
+                      {onDownloadPdf && (
+                        <button
+                          type="button"
+                          disabled={downloadingDocId === activeContrat.id}
+                          onClick={async () => {
+                            setDownloadingDocId(activeContrat.id);
+                            try {
+                              await onDownloadPdf(
+                                docUrl,
+                                `Contrat_${activeContrat.numero}_${activeContrat.titre}`,
+                                docMeta
+                              );
+                            } finally {
+                              setDownloadingDocId(null);
+                            }
+                          }}
+                          title="Télécharger / enregistrer hors ligne"
+                          aria-label="Télécharger le document du contrat"
+                          className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1 transition disabled:opacity-60 ${
+                            isDocCached
+                              ? 'border-emerald-400/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                              : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-neutral-800 dark:text-neutral-200 hover:border-[#eab308]'
+                          }`}
+                        >
+                          {downloadingDocId === activeContrat.id ? (
+                            <span className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin shrink-0" />
+                          ) : isDocCached ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span className="hidden sm:inline">{isDocCached ? 'Hors ligne' : 'Télécharger'}</span>
+                        </button>
+                      )}
+                      <a
+                        href={docFallback}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Ouvrir dans Google Drive"
+                        aria-label="Ouvrir le contrat dans Google Drive"
+                        className="min-h-[40px] min-w-[40px] rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-neutral-700 dark:text-neutral-200 hover:border-[#eab308] hover:text-[#ca8a04] dark:hover:text-[#facc15] inline-flex items-center justify-center transition"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Voting Controls */}
               <div>
                 <div className="flex items-center justify-between gap-2 mb-3">
@@ -1320,6 +1454,58 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                   className="mt-1 block w-full min-w-0 px-3 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
                 />
               </label>
+
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="contrat-drive-url-input"
+                    className="text-xs font-semibold text-neutral-700 dark:text-neutral-300"
+                  >
+                    Lien PDF ou Google Drive (optionnel)
+                  </label>
+                  <a
+                    href="https://drive.google.com/drive/my-drive"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[28px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-[11px] font-semibold text-[#ca8a04] dark:text-[#facc15] hover:border-[#eab308] inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    <span>Ouvrir Drive</span>
+                  </a>
+                </div>
+                <input
+                  id="contrat-drive-url-input"
+                  type="text"
+                  inputMode="url"
+                  value={lienDrive}
+                  onChange={(e) => {
+                    setLienDrive(e.target.value);
+                    if (driveFormatHint) setDriveFormatHint('');
+                  }}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData.getData('text');
+                    const formatted = normalizeDriveShareUrl(pasted);
+                    if (formatted.formatted) {
+                      e.preventDefault();
+                      setLienDrive(formatted.url);
+                      setDriveFormatHint('Lien Google Drive formaté automatiquement.');
+                    }
+                  }}
+                  onBlur={(e) => applyDriveFormatting(e.target.value)}
+                  placeholder="Lien Google Drive, ID de fichier ou URL PDF..."
+                  className="block w-full min-w-0 min-h-[44px] h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-[#eab308]"
+                />
+                <p
+                  className={`text-[11px] leading-snug ${
+                    driveFormatHint
+                      ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                      : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
+                  {driveFormatHint ||
+                    'Astuce : collez un lien Drive incomplet ou un ID de fichier, il sera converti automatiquement.'}
+                </p>
+              </div>
             </div>
 
             {/* Always-accessible Sticky Footer Buttons */}
@@ -1340,6 +1526,25 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {/* Fullscreen Contract PDF / Drive Viewer */}
+      {activeDoc && (
+        <PdfViewerModal
+          title={activeDoc.title}
+          pieceId={`contrat-${activeDoc.contratId}`}
+          pupitreLabel={`Contrat #${activeDoc.numero}`}
+          url={activeDoc.url}
+          showLyricsToggle={false}
+          initialZoom={pdfZoom}
+          isCached={isPdfCachedInSet(cachedUrls, activeDoc.url, {
+            pieceId: `contrat-${activeDoc.contratId}`,
+            pupitre: 'Contrat',
+          })}
+          onCacheToggle={onCacheToggle}
+          onPdfCached={onPdfCached}
+          onClose={() => setActiveDoc(null)}
+        />
       )}
     </div>
   );

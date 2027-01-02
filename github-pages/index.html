@@ -69,6 +69,7 @@
   <body>
     <div id="app" class="min-h-screen flex flex-col"></div>
     <div id="modal-root"></div>
+    <div id="audio-bar-root"></div>
     <div id="toast-root"></div>
 
     <script>
@@ -529,6 +530,28 @@
           return t;
         };
 
+        const formatAudioDriveUrl = (rawUrl) => {
+          const norm = normalizeDriveShareUrl(String(rawUrl || '').trim()).url;
+          if (!norm || !isSafeUrl(norm)) {
+            return { canonicalUrl: '', directUrls: [], externalUrl: '', isDrive: false, driveId: null };
+          }
+          const pdfInfo = formatPdfUrl(norm);
+          if (pdfInfo.isDrive && pdfInfo.driveId) {
+            const id = pdfInfo.driveId;
+            return {
+              canonicalUrl: `https://drive.google.com/file/d/${id}/view`,
+              directUrls: [
+                `https://drive.google.com/uc?export=download&id=${id}`,
+                `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`,
+              ],
+              externalUrl: `https://drive.google.com/file/d/${id}/view`,
+              isDrive: true,
+              driveId: id,
+            };
+          }
+          return { canonicalUrl: norm, directUrls: [norm], externalUrl: norm, isDrive: false, driveId: null };
+        };
+
         const findPartitionForPupitre = (partitions, primary, secondary) => {
           const entries = Object.entries(partitions || {}).filter(([, u]) => Boolean(u && String(u).trim()));
           if (!entries.length) return null;
@@ -624,6 +647,7 @@
               tenue: pickStr(r, ['Tenue', 'Dress_Code'], ''),
               tarif: pickStr(r, ['Tarif', 'Prix', 'Montant', 'Cachet'], ''),
               notes: pickStr(r, ['Notes', 'Commentaire', 'Infos'], ''),
+              lienDrive: normalizeDriveShareUrl(pickStr(r, ['Lien_Drive', 'lien_drive', 'LienDrive', 'Lien_PDF', 'lien_pdf', 'LienPDF', 'Contrat_PDF', 'PDF', 'pdf'], '')).url,
               statut: normalizeStatut(pickStr(r, ['Statut', 'Status', 'Phase', 'Etat'], '')),
               votes,
               source: 'api',
@@ -660,6 +684,7 @@
               annee: pickStr(r, ['Annee', 'Année', 'annee', 'Year', 'year'], ''),
               paroles: parolesStr.trim() ? parolesStr : '',
               typeMorceau: rawType ? normalizePieceType(rawType) : undefined,
+              audioUrl: normalizeDriveShareUrl(pickStr(r, ['Lien_Audio_Drive', 'lien_audio_drive', 'LienAudioDrive', 'Audio_Drive', 'audio_drive', 'AudioDrive', 'Lien_Audio', 'lien_audio', 'Audio', 'audio', 'MP3', 'mp3'], '')).url,
               partitions,
               source: 'api',
             };
@@ -1687,6 +1712,447 @@
           toastTimer = setTimeout(() => { root.innerHTML = ''; }, action ? 8500 : (variant === 'error' ? 4500 : 3200));
         }
 
+        // -------------------------------------------------------------------
+        // SHARED BAND AUDIO PLAYER (ONE TRACK AT A TIME + DRIVE RELAY)
+        // -------------------------------------------------------------------
+        const MAX_AUDIO_CACHE_ITEMS = 10;
+        const audioBlobCache = new Map();
+        const bandAudioEl = document.createElement('audio');
+        bandAudioEl.preload = 'none';
+        bandAudioEl.playsInline = true;
+        bandAudioEl.setAttribute('playsinline', '');
+        const bandAudio = {
+          activeTrack: null,
+          status: 'idle',
+          error: '',
+          errorExternalUrl: '',
+          currentTime: 0,
+          duration: 0,
+          token: 0,
+          relayUnsupported: false,
+        };
+
+        function formatAudioTime(sec) {
+          if (!Number.isFinite(sec) || sec < 0) return '0:00';
+          const whole = Math.floor(sec);
+          return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+        }
+
+        function getAudioTrackKey(pieceId, url) {
+          return `${String(pieceId || '')}::${String(url || '').trim()}`;
+        }
+
+        function getAudioStatusFor(pieceId, url) {
+          const clean = String(url || '').trim();
+          if (!clean || !bandAudio.activeTrack) return 'idle';
+          return getAudioTrackKey(bandAudio.activeTrack.pieceId, bandAudio.activeTrack.url) === getAudioTrackKey(pieceId, clean)
+            ? bandAudio.status
+            : 'idle';
+        }
+
+        function cacheAudioBlobUrl(cacheKey, blob) {
+          if (audioBlobCache.has(cacheKey)) {
+            const old = audioBlobCache.get(cacheKey);
+            audioBlobCache.delete(cacheKey);
+            if (old) { try { URL.revokeObjectURL(old); } catch {} }
+          }
+          const objUrl = URL.createObjectURL(blob);
+          audioBlobCache.set(cacheKey, objUrl);
+          if (audioBlobCache.size > MAX_AUDIO_CACHE_ITEMS) {
+            const firstKey = audioBlobCache.keys().next().value;
+            if (firstKey !== undefined) {
+              const old = audioBlobCache.get(firstKey);
+              audioBlobCache.delete(firstKey);
+              if (old) { try { URL.revokeObjectURL(old); } catch {} }
+            }
+          }
+          return objUrl;
+        }
+
+        async function fetchAudioViaAppsScript(fileId) {
+          if (!fileId || !APPS_SCRIPT_URL || bandAudio.relayUnsupported) return { ok: false };
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 20000);
+          try {
+            const r = await fetch(`${APPS_SCRIPT_URL}?action=getAudioBase64&fileId=${encodeURIComponent(fileId)}`, {
+              method: 'GET',
+              redirect: 'follow',
+              signal: ctrl.signal,
+            });
+            clearTimeout(timer);
+            if (!r.ok) return { ok: false };
+            const ct = String(r.headers.get('content-type') || '').toLowerCase();
+            if (ct.startsWith('audio/')) {
+              const blob = await r.blob();
+              if (blob.size > 0) return { ok: true, blob };
+            }
+            const json = await r.json();
+            if (json && (Array.isArray(json.repertoire) || Array.isArray(json.contrats))) {
+              bandAudio.relayUnsupported = true;
+              return { ok: false };
+            }
+            const b64 = String((json && (json.base64 || json.data)) || '').replace(/\s+/g, '');
+            if (json && json.ok !== false && b64.length > 64) {
+              const mime = String(json.mimeType || json.contentType || 'audio/mpeg');
+              const bin = atob(b64);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+              return { ok: true, blob: new Blob([bytes], { type: mime }) };
+            }
+            return { ok: false };
+          } catch {
+            clearTimeout(timer);
+            return { ok: false };
+          }
+        }
+
+        function audioBtnIconSvg(st) {
+          if (st === 'loading') {
+            return '<svg class="w-4 h-4 animate-spin shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+          }
+          if (st === 'playing') {
+            return '<svg class="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>';
+          }
+          return '<svg class="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+        }
+
+        function renderAudioPlayBtn(pieceId, numero, title, audioUrl, variant = 'icon', extraClass = '') {
+          const clean = String(audioUrl || '').trim();
+          if (!clean) return '';
+          const st = getAudioStatusFor(pieceId, clean);
+          const isPlaying = st === 'playing';
+          const isLoading = st === 'loading';
+          const isError = st === 'error';
+          const key = getAudioTrackKey(pieceId, clean);
+          const label = isLoading
+            ? 'Chargement audio...'
+            : isPlaying
+            ? `Arrêter l’audio de ${title}`
+            : isError
+            ? `Réessayer l’audio de ${title}`
+            : `Écouter l’audio de ${title}`;
+          const shortTitle = isLoading ? 'Chargement' : isPlaying ? 'Stop' : 'Audio';
+          let cls = '';
+          let inner = audioBtnIconSvg(st);
+
+          if (variant === 'dark' || variant === 'dark-compact') {
+            const isCompact = variant === 'dark-compact';
+            cls = `${isCompact ? 'min-h-[34px] px-2.5 text-xs rounded-lg' : 'min-h-[38px] sm:min-h-[42px] px-2 sm:px-2.5 text-xs rounded-xl'} inline-flex items-center justify-center gap-1.5 font-bold transition shrink-0 ${
+              isPlaying
+                ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
+                : isLoading
+                ? 'bg-neutral-800 text-[#facc15] border border-[#facc15]/40'
+                : isError
+                ? 'bg-rose-950/80 text-rose-200 border border-rose-500/50 hover:bg-rose-900'
+                : 'text-neutral-100 bg-neutral-900/90 border border-white/10 hover:text-[#facc15] hover:border-[#facc15]/40'
+            }`;
+            inner += `<span class="${isCompact ? 'inline whitespace-nowrap' : 'hidden sm:inline whitespace-nowrap'}">${shortTitle}</span>`;
+          } else if (variant === 'pill') {
+            cls = `min-h-[46px] px-4 rounded-2xl text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition ${
+              isPlaying
+                ? 'bg-rose-600 text-white hover:bg-rose-700'
+                : isLoading
+                ? 'bg-[#0a0a0b] text-[#facc15] dark:bg-[#1b1b1f] border border-[#facc15]/60'
+                : isError
+                ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-200 border border-rose-300 dark:border-rose-700'
+                : 'bg-neutral-100 dark:bg-[#1b1b1f] text-neutral-950 dark:text-[#facc15] border border-neutral-300 dark:border-neutral-700 hover:border-[#eab308]'
+            }`;
+            inner += `<span>${isLoading ? 'Chargement audio…' : isPlaying ? 'Arrêter l’audio' : isError ? 'Réessayer l’audio' : 'Écouter l’audio'}</span>`;
+          } else if (variant === 'compact') {
+            cls = `w-8 h-8 flex items-center justify-center rounded-lg transition shrink-0 ${
+              isPlaying
+                ? 'bg-[#facc15] text-[#0a0a0b] shadow-xs'
+                : isLoading
+                ? 'bg-neutral-200 dark:bg-neutral-800 text-[#ca8a04] dark:text-[#facc15]'
+                : isError
+                ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40'
+                : 'text-neutral-700 dark:text-neutral-200 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800'
+            }`;
+          } else {
+            cls = `min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg transition shrink-0 ${
+              isPlaying
+                ? 'bg-[#facc15] text-[#0a0a0b] shadow-xs'
+                : isLoading
+                ? 'bg-neutral-200 dark:bg-neutral-800 text-[#ca8a04] dark:text-[#facc15]'
+                : isError
+                ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40'
+                : 'text-neutral-700 dark:text-neutral-200 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800'
+            }`;
+          }
+
+          return `<button type="button" data-action="toggle-audio" data-audio-btn="1" data-audio-key="${esc(key)}" data-audio-variant="${esc(variant)}" data-audio-extra="${esc(extraClass)}" data-pid="${esc(pieceId || '')}" data-num="${esc(numero !== undefined && numero !== null ? String(numero) : '')}" data-title="${esc(title || '')}" data-url="${esc(clean)}" aria-pressed="${isPlaying ? 'true' : 'false'}" aria-label="${esc(label)}" title="${esc(label)}" class="${cls} ${esc(extraClass)}">${inner}</button>`;
+        }
+
+        function renderInlineAudioErrorHtml() {
+          if (!bandAudio.error) return '';
+          return `<div role="alert" class="px-3 sm:px-4 py-2 bg-rose-950/95 border-b border-rose-700/80 text-rose-100 text-xs flex items-center justify-between gap-2 shrink-0 z-30">
+            <span class="leading-snug flex-1 min-w-0">${esc(bandAudio.error)}</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${bandAudio.errorExternalUrl && isSafeUrl(bandAudio.errorExternalUrl) ? `<a href="${esc(bandAudio.errorExternalUrl)}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap">Drive ↗</a>` : ''}
+              <button type="button" data-action="audio-clear-error" aria-label="Fermer le message audio" class="px-1.5 py-0.5 rounded-md hover:bg-white/10">✕</button>
+            </div>
+          </div>`;
+        }
+
+        function syncAudioButtonsDom() {
+          // Update all Play/Stop buttons in-place without destroying PDF/Lyrics DOM
+          document.querySelectorAll('[data-audio-btn="1"]').forEach((el) => {
+            const tmp = document.createElement('div');
+            tmp.innerHTML = renderAudioPlayBtn(
+              el.dataset.pid || '',
+              el.dataset.num ? Number(el.dataset.num) : undefined,
+              el.dataset.title || '',
+              el.dataset.url || '',
+              el.dataset.audioVariant || 'icon',
+              el.dataset.audioExtra || ''
+            );
+            if (tmp.firstElementChild) el.replaceWith(tmp.firstElementChild);
+          });
+
+          // Inline error banner inside open PDF modal
+          const pdfErrEl = document.getElementById('pdf-audio-error');
+          if (pdfErrEl) {
+            const show =
+              state.pdfModal &&
+              state.pdfModal.showLyricsToggle !== false &&
+              bandAudio.status === 'error' &&
+              bandAudio.activeTrack &&
+              String(bandAudio.activeTrack.pieceId || '') === String(state.pdfModal.pieceId || `pdf-${state.pdfModal.numero ?? state.pdfModal.title}`);
+            if (show) {
+              pdfErrEl.className = 'shrink-0';
+              pdfErrEl.innerHTML = renderInlineAudioErrorHtml();
+            } else {
+              pdfErrEl.className = 'hidden';
+              pdfErrEl.innerHTML = '';
+            }
+          }
+
+          // Inline error banner inside open Lyrics modal
+          const lyrErrEl = document.getElementById('lyrics-audio-error');
+          if (lyrErrEl) {
+            const show =
+              state.lyricsModal &&
+              bandAudio.status === 'error' &&
+              bandAudio.activeTrack &&
+              String(bandAudio.activeTrack.pieceId || '') === String(state.lyricsModal.pieceId || `lyrics-${state.lyricsModal.numero}`);
+            if (show) {
+              lyrErrEl.className = 'shrink-0';
+              lyrErrEl.innerHTML = renderInlineAudioErrorHtml();
+            } else {
+              lyrErrEl.className = 'hidden';
+              lyrErrEl.innerHTML = '';
+            }
+          }
+
+          // Floating mini bar (z-[45] so it stays below fullscreen overlays)
+          const barRoot = document.getElementById('audio-bar-root');
+          if (!barRoot) return;
+          if (!bandAudio.activeTrack || bandAudio.status === 'idle') {
+            barRoot.innerHTML = '';
+            return;
+          }
+          const t = bandAudio.activeTrack;
+          const pct = bandAudio.duration > 0 ? Math.min(100, Math.max(0, (bandAudio.currentTime / bandAudio.duration) * 100)) : 0;
+          const isErr = bandAudio.status === 'error';
+          const isLoad = bandAudio.status === 'loading';
+          barRoot.innerHTML = `<div role="region" aria-label="Lecteur audio actif" class="fixed bottom-[70px] lg:bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:w-[360px] z-[45] rounded-2xl border shadow-2xl px-3.5 py-2.5 flex flex-col gap-2 ${isErr ? 'bg-rose-950 border-rose-700 text-rose-100' : 'bg-[#0a0a0b]/95 border-[#facc15]/40 text-white backdrop-blur-md'}">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${isErr ? 'bg-rose-800 text-rose-100' : 'bg-[#facc15] text-[#0a0a0b]'}">${isLoad ? '<svg class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>' : '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>'}</div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 text-xs font-bold truncate">${t.numero !== undefined && Number.isFinite(t.numero) ? `<span class="font-mono-num text-[#facc15] shrink-0">#${esc(t.numero)}</span>` : ''}<span class="truncate">${esc(t.title || '')}</span></div>
+                ${isErr && bandAudio.error
+                  ? `<p class="text-[11px] leading-snug text-rose-200 mt-0.5">${esc(bandAudio.error)}</p>`
+                  : `<div id="audio-bar-time" class="text-[11px] font-mono-num text-neutral-300 mt-0.5">${isLoad ? 'Chargement de l’audio…' : `${formatAudioTime(bandAudio.currentTime)}${bandAudio.duration > 0 ? ` / ${formatAudioTime(bandAudio.duration)}` : ''}`}</div>`}
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                ${isErr && bandAudio.errorExternalUrl && isSafeUrl(bandAudio.errorExternalUrl) ? `<a href="${esc(bandAudio.errorExternalUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir dans Google Drive" title="Ouvrir dans Drive" class="min-h-[34px] min-w-[34px] rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-xs font-bold">↗</a>` : ''}
+                <button type="button" data-action="${isErr ? 'audio-clear-error' : 'audio-stop'}" aria-label="${isErr ? 'Fermer le message audio' : 'Arrêter la lecture audio'}" title="${isErr ? 'Fermer' : 'Arrêter'}" class="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center transition ${isErr ? 'bg-white/10 hover:bg-white/20 text-white' : 'bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] text-white'}">${isErr ? '✕' : '<svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>'}</button>
+              </div>
+            </div>
+            ${bandAudio.status === 'playing' && bandAudio.duration > 0 ? `<div data-action="audio-seek" class="h-1.5 w-full rounded-full bg-white/15 overflow-hidden cursor-pointer"><div id="audio-bar-progress" class="h-full bg-[#facc15] transition-all duration-150" style="width:${pct}%"></div></div>` : ''}
+          </div>`;
+        }
+
+        function stopBandAudio() {
+          bandAudio.token += 1;
+          try {
+            bandAudioEl.pause();
+            bandAudioEl.currentTime = 0;
+            bandAudioEl.removeAttribute('src');
+            bandAudioEl.load();
+          } catch {}
+          bandAudio.activeTrack = null;
+          bandAudio.status = 'idle';
+          bandAudio.error = '';
+          bandAudio.errorExternalUrl = '';
+          bandAudio.currentTime = 0;
+          bandAudio.duration = 0;
+          syncAudioButtonsDom();
+        }
+
+        function clearBandAudioError() {
+          if (bandAudio.status === 'error') {
+            bandAudio.activeTrack = null;
+            bandAudio.status = 'idle';
+          }
+          bandAudio.error = '';
+          bandAudio.errorExternalUrl = '';
+          syncAudioButtonsDom();
+        }
+
+        async function playAudioCandidate(src, token) {
+          return new Promise((resolve) => {
+            let settled = false;
+            const cleanup = () => {
+              bandAudioEl.removeEventListener('error', onErr);
+              bandAudioEl.removeEventListener('playing', onOk);
+            };
+            const finish = (res) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              resolve(res);
+            };
+            const onErr = () => finish('failed');
+            const onOk = () => finish('ok');
+            bandAudioEl.addEventListener('error', onErr, { once: true });
+            bandAudioEl.addEventListener('playing', onOk, { once: true });
+            if (token !== bandAudio.token) { finish('aborted'); return; }
+            try {
+              bandAudioEl.src = src;
+              bandAudioEl.currentTime = 0;
+              const p = bandAudioEl.play();
+              if (p && typeof p.then === 'function') {
+                p.then(() => finish('ok')).catch((err) => {
+                  const nm = err && err.name;
+                  if (token !== bandAudio.token || nm === 'AbortError') finish('aborted');
+                  else if (nm === 'NotAllowedError') finish('autoplay_blocked');
+                  else finish('failed');
+                });
+              }
+            } catch {
+              finish('failed');
+            }
+          });
+        }
+
+        async function toggleBandAudioTrack(track) {
+          const cleanUrl = String((track && track.url) || '').trim();
+          if (!cleanUrl) return;
+          if (
+            bandAudio.activeTrack &&
+            getAudioTrackKey(bandAudio.activeTrack.pieceId, bandAudio.activeTrack.url) === getAudioTrackKey(track.pieceId, cleanUrl) &&
+            (bandAudio.status === 'playing' || bandAudio.status === 'loading')
+          ) {
+            stopBandAudio();
+            return;
+          }
+
+          const token = ++bandAudio.token;
+          try { bandAudioEl.pause(); bandAudioEl.currentTime = 0; } catch {}
+          bandAudio.activeTrack = { ...track, url: cleanUrl };
+          bandAudio.status = 'loading';
+          bandAudio.error = '';
+          bandAudio.errorExternalUrl = '';
+          bandAudio.currentTime = 0;
+          bandAudio.duration = 0;
+          syncAudioButtonsDom();
+
+          const info = formatAudioDriveUrl(cleanUrl);
+          if (!info.canonicalUrl) {
+            bandAudio.status = 'error';
+            bandAudio.error = 'Lien audio invalide ou non sécurisé.';
+            syncAudioButtonsDom();
+            return;
+          }
+          const cacheKey = info.driveId ? `drive:${info.driveId}` : info.canonicalUrl;
+
+          const cachedObjUrl = audioBlobCache.get(cacheKey);
+          if (cachedObjUrl) {
+            const r = await playAudioCandidate(cachedObjUrl, token);
+            if (token !== bandAudio.token || r === 'aborted') return;
+            if (r === 'ok') { bandAudio.status = 'playing'; syncAudioButtonsDom(); return; }
+            if (r === 'autoplay_blocked') {
+              bandAudio.status = 'error';
+              bandAudio.error = 'Lecture bloquée par le navigateur. Appuyez à nouveau sur Lecture.';
+              bandAudio.errorExternalUrl = info.externalUrl;
+              syncAudioButtonsDom();
+              return;
+            }
+            audioBlobCache.delete(cacheKey);
+          }
+
+          if (!navigator.onLine) {
+            bandAudio.status = 'error';
+            bandAudio.error = 'Hors ligne : impossible de lire cet audio Google Drive sans connexion Internet.';
+            bandAudio.errorExternalUrl = info.externalUrl;
+            syncAudioButtonsDom();
+            return;
+          }
+
+          if (info.isDrive && info.driveId) {
+            const relay = await fetchAudioViaAppsScript(info.driveId);
+            if (token !== bandAudio.token) return;
+            if (relay.ok && relay.blob) {
+              const objUrl = cacheAudioBlobUrl(cacheKey, relay.blob);
+              const r = await playAudioCandidate(objUrl, token);
+              if (token !== bandAudio.token || r === 'aborted') return;
+              if (r === 'ok') { bandAudio.status = 'playing'; syncAudioButtonsDom(); return; }
+              if (r === 'autoplay_blocked') {
+                bandAudio.status = 'error';
+                bandAudio.error = 'Lecture bloquée par le navigateur. Appuyez à nouveau sur Lecture.';
+                bandAudio.errorExternalUrl = info.externalUrl;
+                syncAudioButtonsDom();
+                return;
+              }
+            }
+          }
+
+          for (const candidate of info.directUrls) {
+            if (token !== bandAudio.token) return;
+            const r = await playAudioCandidate(candidate, token);
+            if (token !== bandAudio.token || r === 'aborted') return;
+            if (r === 'ok') { bandAudio.status = 'playing'; syncAudioButtonsDom(); return; }
+            if (r === 'autoplay_blocked') {
+              bandAudio.status = 'error';
+              bandAudio.error = 'Lecture bloquée par le navigateur. Appuyez à nouveau sur Lecture.';
+              bandAudio.errorExternalUrl = info.externalUrl;
+              syncAudioButtonsDom();
+              return;
+            }
+          }
+
+          if (token !== bandAudio.token) return;
+          bandAudio.status = 'error';
+          bandAudio.error = info.isDrive
+            ? 'Impossible de lire ce fichier audio Google Drive. Vérifiez le partage (« Tous les utilisateurs disposant du lien ») ou ouvrez-le dans Drive.'
+            : 'Impossible de lire ce fichier audio. Vérifiez l’URL et le format (MP3/M4A/WAV).';
+          bandAudio.errorExternalUrl = info.externalUrl;
+          syncAudioButtonsDom();
+        }
+
+        bandAudioEl.addEventListener('timeupdate', () => {
+          bandAudio.currentTime = Number.isFinite(bandAudioEl.currentTime) ? bandAudioEl.currentTime : 0;
+          if (Number.isFinite(bandAudioEl.duration) && bandAudioEl.duration > 0) bandAudio.duration = bandAudioEl.duration;
+          const timeEl = document.getElementById('audio-bar-time');
+          if (timeEl && bandAudio.status === 'playing') {
+            timeEl.textContent = `${formatAudioTime(bandAudio.currentTime)}${bandAudio.duration > 0 ? ` / ${formatAudioTime(bandAudio.duration)}` : ''}`;
+          }
+          const progEl = document.getElementById('audio-bar-progress');
+          if (progEl && bandAudio.duration > 0) {
+            progEl.style.width = `${Math.min(100, Math.max(0, (bandAudio.currentTime / bandAudio.duration) * 100))}%`;
+          }
+        });
+        bandAudioEl.addEventListener('loadedmetadata', () => {
+          if (Number.isFinite(bandAudioEl.duration) && bandAudioEl.duration > 0) {
+            bandAudio.duration = bandAudioEl.duration;
+            syncAudioButtonsDom();
+          }
+        });
+        bandAudioEl.addEventListener('ended', () => {
+          stopBandAudio();
+        });
+
         // Derived getters
         function getContrats() {
           return [...state.apiData.contrats, ...state.localContrats]
@@ -1735,6 +2201,7 @@
               annee: p.annee && p.annee.trim() !== '' ? p.annee : (ov.annee !== undefined ? ov.annee : p.annee),
               paroles: ov.paroles !== undefined ? ov.paroles : p.paroles,
               typeMorceau: p.typeMorceau !== undefined ? p.typeMorceau : ov.typeMorceau,
+              audioUrl: p.audioUrl && p.audioUrl.trim() !== '' ? p.audioUrl : (ov.audioUrl !== undefined ? ov.audioUrl : p.audioUrl),
               partitions: ov.partitions ? { ...ov.partitions, ...p.partitions } : p.partitions,
             };
           });
@@ -1978,6 +2445,10 @@
                 }
                 if (remote.typeMorceau !== undefined && updatedOv.typeMorceau !== undefined) {
                   delete updatedOv.typeMorceau;
+                  itemChanged = true;
+                }
+                if (remote.audioUrl && remote.audioUrl.trim() !== '' && updatedOv.audioUrl !== undefined) {
+                  delete updatedOv.audioUrl;
                   itemChanged = true;
                 }
                 if (updatedOv.partitions && remote.partitions) {
@@ -2257,6 +2728,7 @@
             Numero_Contrat: c.numero, Titre: c.titre, Date: c.date,
             Heure_RDV: c.heureRdv, Plage_Horaire_Signee: c.plageHoraire, Lieu: c.lieu,
             Tenue: c.tenue, Tarif: c.tarif, Notes: c.notes || '', Statut: c.statut,
+            Lien_Drive: c.lienDrive || '', Lien_PDF: c.lienDrive || '',
           };
           pushNotification('contrat', `Nouveau contrat : ${c.titre || c.numero}`);
           const res = await postBandAction('contrat', payload);
@@ -2292,6 +2764,7 @@
             Numero_Contrat: updated.numero, Titre: updated.titre, Date: updated.date,
             Heure_RDV: updated.heureRdv, Plage_Horaire_Signee: updated.plageHoraire, Lieu: updated.lieu,
             Tenue: updated.tenue, Tarif: updated.tarif, Notes: updated.notes || '', Statut: updated.statut,
+            Lien_Drive: updated.lienDrive || '', Lien_PDF: updated.lienDrive || '',
           };
           pushNotification('contrat', `Contrat mis à jour : ${updated.titre || updated.numero} (${updated.statut})`);
           const res = await postBandAction('updateContrat', payload);
@@ -2305,8 +2778,9 @@
 
         async function doSaveMorceau(input) {
           if (!state.isAdmin) return;
-          const { existingId, Numero, Titre_Morceau, Style, Annee, paroles, typeMorceau, pupitre, lienPdf } = input;
+          const { existingId, Numero, Titre_Morceau, Style, Annee, paroles, typeMorceau, pupitre, lienPdf, lienAudio } = input;
           const cleanAnnee = String(Annee || '').trim();
+          const cleanAudio = normalizeDriveShareUrl(String(lienAudio || '')).url;
           const rawParoles = String(paroles || '').replace(/\r\n?/g, '\n');
           const cleanParoles = rawParoles.trim() ? rawParoles : '';
           const safeType = normalizePieceType(typeMorceau);
@@ -2320,30 +2794,30 @@
           if (existing) {
             if (existing.source === 'local') {
               state.localPieces = state.localPieces.map((p) =>
-                p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, paroles: cleanParoles, typeMorceau: safeType, partitions } : p
+                p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, paroles: cleanParoles, typeMorceau: safeType, audioUrl: cleanAudio, partitions } : p
               );
               writeJson(STORAGE_KEYS.localPieces, state.localPieces);
             } else {
               state.apiData = {
                 ...state.apiData,
                 repertoire: state.apiData.repertoire.map((p) =>
-                  p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, paroles: cleanParoles, typeMorceau: safeType, partitions } : p
+                  p.id === existing.id ? { ...p, numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, paroles: cleanParoles, typeMorceau: safeType, audioUrl: cleanAudio, partitions } : p
                 ),
               };
               writeJson(STORAGE_KEYS.apiCache, state.apiData);
-              state.pieceOverrides[existing.id] = { numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, paroles: cleanParoles, typeMorceau: safeType, partitions };
+              state.pieceOverrides[existing.id] = { numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, paroles: cleanParoles, typeMorceau: safeType, audioUrl: cleanAudio, partitions };
               writeJson(STORAGE_KEYS.pieceOverrides, state.pieceOverrides);
             }
           } else {
             state.localPieces = [
               ...state.localPieces,
-              { id: `local-piece-${Date.now()}`, numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, paroles: cleanParoles, typeMorceau: safeType, partitions, source: 'local' },
+              { id: `local-piece-${Date.now()}`, numero: Numero, titre: Titre_Morceau, style: Style, annee: cleanAnnee, paroles: cleanParoles, typeMorceau: safeType, audioUrl: cleanAudio, partitions, source: 'local' },
             ];
             writeJson(STORAGE_KEYS.localPieces, state.localPieces);
           }
           state.pieceModal = null;
           render();
-          const payload = { Numero, Titre_Morceau, Style, Annee: cleanAnnee, paroles: cleanParoles, Paroles: cleanParoles, typeMorceau: sheetType, Type: sheetType, pupitre, lienPdf };
+          const payload = { Numero, Titre_Morceau, Style, Annee: cleanAnnee, paroles: cleanParoles, Paroles: cleanParoles, typeMorceau: sheetType, Type: sheetType, pupitre, lienPdf, lienAudio: cleanAudio, Lien_Audio_Drive: cleanAudio, Audio_Drive: cleanAudio };
           pushNotification('partition', `${existing ? 'Partition modifiée' : 'Nouvelle partition'} : #${Numero} ${Titre_Morceau}${pupitre ? ` (${pupitre})` : ''}`);
           const res = await postBandAction('saveMorceau', payload);
           if (res.ok) {
@@ -2656,6 +3130,20 @@
                 </div>
               </div>
               ${active.notes ? `<p class="text-sm text-neutral-700 dark:text-neutral-300">${esc(active.notes)}</p>` : ''}
+              ${(() => {
+                const docUrl = active.lienDrive && isSafeUrl(active.lienDrive) ? active.lienDrive : '';
+                if (!docUrl) return '';
+                const docExt = getExternalPdfFallbackUrl(docUrl);
+                const docCached = isPdfCachedInSet(state.cachedUrls, docUrl, { pieceId: `contrat-${active.id}`, pupitre: 'Contrat' });
+                return `<div class="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1b1b1f] p-3.5 space-y-2.5">
+                  <div class="text-xs font-bold text-neutral-800 dark:text-neutral-200">Document du contrat (PDF / Google Drive)</div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" data-action="open-pdf" data-show-lyrics="0" data-pid="contrat-${esc(active.id)}" data-title="${esc(active.titre)}" data-num="${esc(active.numero)}" data-label="Contrat" data-url="${esc(docUrl)}" class="min-h-[42px] px-3.5 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-xs font-bold inline-flex items-center gap-1.5">Consulter le PDF${docCached ? ' ✓' : ''}</button>
+                    <button type="button" data-action="download-pdf" data-pid="contrat-${esc(active.id)}" data-label="Contrat" data-url="${esc(docUrl)}" data-filename="${esc(`Contrat_${active.numero}_${active.titre}`)}" class="min-h-[42px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-neutral-900 dark:text-neutral-100 hover:border-[#eab308]">${docCached ? '✓ Hors ligne' : 'Télécharger'}</button>
+                    <a href="${esc(docExt)}" target="_blank" rel="noopener noreferrer" class="min-h-[42px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] text-xs font-semibold text-[#ca8a04] dark:text-[#facc15] inline-flex items-center gap-1 hover:border-[#eab308]">Drive ↗</a>
+                  </div>
+                </div>`;
+              })()}
               <div>
                 <div class="flex items-center justify-between mb-2">
                   <h3 class="text-sm font-bold">Ma disponibilité</h3>
@@ -2786,6 +3274,7 @@
                       <div class="flex items-start justify-between gap-1.5">
                         <span class="font-mono-num text-sm font-bold bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] min-w-[34px] h-[34px] px-1.5 rounded-lg inline-flex items-center justify-center shrink-0">${String(p.numero).padStart(2, '0')}</span>
                         <div class="flex items-center gap-0.5 shrink-0">
+                          ${renderAudioPlayBtn(p.id, p.numero, p.titre, p.audioUrl, 'compact')}
                           ${hasLyrics ? `<button type="button" data-action="open-lyrics" data-pid="${esc(p.id)}" data-title="${esc(p.titre)}" data-num="${p.numero}" aria-label="Paroles de ${esc(p.titre)}" title="Paroles" class="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition">♪</button>` : ''}
                           ${state.isAdmin ? `<button type="button" data-action="open-edit-piece" data-id="${esc(p.id)}" aria-label="Modifier ${esc(p.titre)}" title="Modifier" class="w-8 h-8 flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition">✎</button>` : ''}
                         </div>
@@ -2817,6 +3306,7 @@
                         <div class="text-xs font-mono-num leading-snug truncate min-w-0 min-h-[1rem] ${tc.metaClass}">${p.annee ? esc(p.annee) : '<span class="opacity-45">—</span>'}${p.source === 'local' ? ' · Local' : ''}</div>
                       </div>
                       <div class="flex items-center gap-0.5 shrink-0">
+                        ${renderAudioPlayBtn(p.id, p.numero, p.titre, p.audioUrl, 'icon')}
                         ${p.paroles && String(p.paroles).trim() ? `<button type="button" data-action="open-lyrics" data-pid="${esc(p.id)}" data-title="${esc(p.titre)}" data-num="${p.numero}" aria-label="Paroles de ${esc(p.titre)}" title="Paroles" class="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition">♪</button>` : ''}
                         ${state.isAdmin ? `<button type="button" data-action="open-edit-piece" data-id="${esc(p.id)}" aria-label="Modifier ${esc(p.titre)}" class="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:text-[#ca8a04] dark:hover:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 transition shrink-0" title="Modifier">✎</button>` : ''}
                       </div>
@@ -2941,6 +3431,7 @@
                           <div class="font-display text-lg sm:text-xl font-extrabold leading-tight line-clamp-2 break-words ${it.played ? 'line-through text-neutral-400' : 'text-white'}">${esc(title)}</div>
                         </div>
                       </button>
+                      ${piece && piece.audioUrl ? `<div class="flex items-center justify-center shrink-0 border-l border-neutral-800 px-1.5 sm:px-2 ${!hasLyrics && !pdf ? 'rounded-r-2xl' : ''}">${renderAudioPlayBtn(piece.id, it.numero, title, piece.audioUrl, 'dark')}</div>` : ''}
                       ${hasLyrics ? `<button data-action="open-lyrics" data-pid="${esc(piece.id)}" data-num="${it.numero}" data-title="${esc(title)}" aria-label="Ouvrir les paroles de ${esc(title)}" title="Ouvrir les paroles" class="w-14 sm:w-16 shrink-0 border-l border-neutral-800 flex flex-col items-center justify-center text-white hover:text-[#facc15] hover:bg-neutral-800 transition ${!pdf ? 'rounded-r-2xl' : ''}"><svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg><span class="text-[10px] font-bold mt-1">Texte</span></button>` : ''}
                       ${pdf ? `<button data-action="open-pdf" data-pid="${esc(piece ? piece.id : it.pieceId)}" data-title="${esc(title)}" data-num="${it.numero}" data-label="${esc(pdf.label)}" data-url="${esc(pdf.url)}" aria-label="Ouvrir la partition ${esc(title)}" class="w-14 sm:w-16 shrink-0 rounded-r-2xl border-l border-neutral-800 flex flex-col items-center justify-center text-[#facc15] hover:bg-neutral-800 transition"><span class="text-xs font-bold">PDF</span></button>` : ''}
                     </div>`;
@@ -3024,6 +3515,7 @@
                               <div class="mt-0.5 flex flex-wrap items-center gap-1.5 min-w-0"><span class="text-[11px] font-mono-num font-medium shrink-0 ${tc.metaClass}">#${i + 1}</span>${typeBadge}</div>
                             </div>
                             <div class="flex items-center gap-0.5 shrink-0">
+                              ${renderAudioPlayBtn(piece ? piece.id : it.pieceId, it.numero, title, piece && piece.audioUrl, 'icon', 'min-w-[36px]')}
                               <button type="button" ${hasLyrics ? `data-action="open-lyrics" data-pid="${esc(piece.id)}" data-num="${it.numero}" data-title="${esc(title)}"` : 'disabled'} title="${hasLyrics ? 'Voir les paroles' : 'Aucune parole'}" aria-label="${hasLyrics ? `Voir les paroles de ${esc(title)}` : 'Aucune parole renseignée'}" class="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg shrink-0 transition ${hasLyrics ? 'text-neutral-800 dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800' : 'text-neutral-400 opacity-25 cursor-default'}"><svg class="w-4 h-4 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg></button>
                               ${pdf ? `<button data-action="open-pdf" data-pid="${esc(piece ? piece.id : it.pieceId)}" data-title="${esc(title)}" data-num="${it.numero}" data-label="${esc(pdf.label)}" data-url="${esc(pdf.url)}" title="Ouvrir la partition" aria-label="Ouvrir la partition ${esc(title)}" class="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-[#ca8a04] dark:text-[#facc15] hover:bg-black/5 dark:hover:bg-neutral-800 font-bold text-xs shrink-0">PDF</button>` : ''}
                               <button data-action="remove-item" data-cid="${esc(effCid)}" data-iid="${esc(it.instanceId)}" title="Retirer de la setlist" aria-label="Retirer de la setlist" class="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-500 hover:bg-black/5 dark:hover:bg-neutral-800 shrink-0">✕</button>
@@ -4127,6 +4619,7 @@
                   ${picked.style ? `<span>${esc(picked.style)}</span>` : ''}
                   ${ptCfg.badgeLabel ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${ptCfg.badgeClass}">${esc(ptCfg.badgeLabel)}</span>` : ''}
                 </div>
+                ${picked.audioUrl ? renderAudioPlayBtn(picked.id, picked.numero, picked.titre, picked.audioUrl, 'pill', 'w-full') : ''}
                 ${matched ? `<button type="button" data-action="open-pdf" data-pid="${esc(picked.id)}" data-title="${esc(picked.titre)}" data-num="${picked.numero}" data-label="${esc(matched.label)}" data-url="${esc(matched.url)}" class="w-full min-h-[48px] mt-2 rounded-2xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#facc15] dark:text-[#0a0a0b] text-sm font-bold">Ouvrir la partition (${esc(matched.label)})</button>`
                   : `<div class="mt-2 rounded-xl border border-dashed border-neutral-400/50 py-2.5 px-3 text-xs text-neutral-600 dark:text-neutral-300">Aucune partition PDF liée pour ${esc(pp)}</div>`}
               </div>` : `<div class="rounded-3xl border border-dashed border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#121215] py-10 px-5 text-center space-y-2">
@@ -4164,6 +4657,9 @@
             const si = Math.max(0, Math.min(sizes.length - 1, lm.sizeIdx ?? 2));
             const cleanLyrics = String(lm.paroles || '').replace(/\r\n/g, '\n');
             const lmPdf = lm.pdf && lm.pdf.url ? lm.pdf : null;
+            const lmPiece = getRepertoire().find((x) => x.id === lm.pieceId) || getRepertoire().find((x) => x.numero === lm.numero);
+            const lmAudioUrl = String((lmPiece && lmPiece.audioUrl) || lm.audioUrl || '').trim();
+            const lmAudioKey = lm.pieceId || `lyrics-${lm.numero}`;
             root.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Paroles : ${esc(lm.title)}" class="fixed inset-0 z-[80] flex flex-col w-screen h-[100dvh] min-h-[100dvh] overflow-hidden bg-[#0a0a0b] text-white">
               <header class="flex items-center justify-between gap-2 px-3 sm:px-5 pt-[max(env(safe-area-inset-top),12px)] pb-3 border-b border-neutral-800 bg-[#0a0a0b] shrink-0 z-20">
                 <div class="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
@@ -4177,6 +4673,7 @@
                   </div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
+                  ${lmAudioUrl ? renderAudioPlayBtn(lmAudioKey, lm.numero, lm.title, lmAudioUrl, 'dark-compact') : ''}
                   ${lmPdf ? `<button type="button" data-action="open-pdf" data-pid="${esc(lm.pieceId || '')}" data-num="${esc(String(lm.numero))}" data-title="${esc(lm.title)}" data-label="${esc(lmPdf.label || '')}" data-url="${esc(lmPdf.url)}" aria-label="Ouvrir la partition" title="Ouvrir la partition" class="min-h-[40px] px-2.5 rounded-xl bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition">
                     <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 15h6"/><path d="M9 11h6"/></svg>
                     <span class="hidden sm:inline">Partition</span>
@@ -4189,6 +4686,7 @@
                   <button type="button" data-action="close-modal" aria-label="Fermer les paroles" class="min-h-[40px] min-w-[40px] rounded-xl bg-neutral-800 text-white hover:bg-neutral-700 flex items-center justify-center shrink-0 text-base font-bold">✕</button>
                 </div>
               </header>
+              <div id="lyrics-audio-error" class="hidden"></div>
               <div class="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6 sm:py-8 pb-[max(env(safe-area-inset-bottom),24px)]">
                 <div class="max-w-3xl mx-auto">
                   ${cleanLyrics.trim()
@@ -4197,6 +4695,7 @@
                 </div>
               </div>
             </div>`;
+            syncAudioButtonsDom();
             return;
           }
           if (state.pdfModal) {
@@ -4217,9 +4716,14 @@
             const canNext = pm.numPages > 0 ? pm.page < pm.numPages : (!isDrive && pm.renderMode === 'iframe');
             const showEdgeZones = safeUrl && (pm.renderMode === 'canvas' || (pm.renderMode === 'iframe' && !isDrive)) && (pm.numPages > 1 || (!isDrive && pm.renderMode === 'iframe'));
             const barsHidden = Boolean(pm.fs);
-            const showLyrics = Boolean(pm.showLyrics);
-            const livePiece = getRepertoire().find((x) => x.id === pm.pieceId) || getRepertoire().find((x) => x.numero === pm.numero);
-            const cleanLyrics = String((livePiece && livePiece.paroles) || pm.paroles || '').replace(/\r\n/g, '\n');
+            const pmShowLyricsToggle = pm.showLyricsToggle !== false;
+            const showLyrics = pmShowLyricsToggle && Boolean(pm.showLyrics);
+            const livePiece = pmShowLyricsToggle
+              ? (getRepertoire().find((x) => x.id === pm.pieceId) || getRepertoire().find((x) => x.numero === pm.numero))
+              : null;
+            const pmAudioUrl = pmShowLyricsToggle ? String((livePiece && livePiece.audioUrl) || pm.audioUrl || '').trim() : '';
+            const pmAudioKey = pm.pieceId || `pdf-${pm.numero ?? pm.title}`;
+            const cleanLyrics = pmShowLyricsToggle ? String((livePiece && livePiece.paroles) || pm.paroles || '').replace(/\r\n/g, '\n') : '';
             const hasLyrics = Boolean(cleanLyrics.trim());
             const lyricsSizeIdx = Math.max(0, Math.min(4, Number.isFinite(pm.lyricsSizeIdx) ? pm.lyricsSizeIdx : 2));
             const lyricsFontClasses = ['text-base leading-relaxed', 'text-lg leading-relaxed', 'text-xl sm:text-2xl leading-relaxed', 'text-2xl sm:text-3xl leading-snug', 'text-3xl sm:text-4xl leading-snug'];
@@ -4232,10 +4736,11 @@
                 </button>
                 <div class="flex items-center gap-1.5">
                   ${isMultiPage ? `<span data-pdf-page-label class="font-mono-num text-[11px] text-neutral-300 whitespace-nowrap ${showLyrics ? 'hidden' : ''}">${esc(pageLabel)}</span>` : ''}
-                  <button type="button" data-action="pdf-toggle-lyrics" data-has-lyrics="${hasLyrics ? '1' : '0'}" data-compact="1" aria-pressed="${showLyrics ? 'true' : 'false'}" aria-label="${showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}" title="${showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}" class="min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition ${showLyrics ? 'bg-[#facc15] text-[#0a0a0b]' : hasLyrics ? 'text-neutral-100 bg-neutral-900/90 border border-white/10 hover:text-[#facc15]' : 'text-neutral-400 bg-neutral-900/90 border border-white/10 hover:text-neutral-200'}">
+                  ${pmAudioUrl ? renderAudioPlayBtn(pmAudioKey, pm.numero, pm.title, pmAudioUrl, 'dark-compact') : ''}
+                  ${pmShowLyricsToggle ? `<button type="button" data-action="pdf-toggle-lyrics" data-has-lyrics="${hasLyrics ? '1' : '0'}" data-compact="1" aria-pressed="${showLyrics ? 'true' : 'false'}" aria-label="${showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}" title="${showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}" class="min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition ${showLyrics ? 'bg-[#facc15] text-[#0a0a0b]' : hasLyrics ? 'text-neutral-100 bg-neutral-900/90 border border-white/10 hover:text-[#facc15]' : 'text-neutral-400 bg-neutral-900/90 border border-white/10 hover:text-neutral-200'}">
                     <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg>
                     <span data-lyrics-btn-text>${showLyrics ? 'Partition' : 'Paroles'}</span>
-                  </button>
+                  </button>` : ''}
                   <button type="button" data-action="close-modal" aria-label="Fermer la partition" title="Fermer" class="min-h-[34px] min-w-[34px] rounded-lg inline-flex items-center justify-center text-neutral-100 bg-neutral-900/90 border border-white/10 hover:text-[#facc15]">✕</button>
                 </div>
               </div>` : `<div class="flex items-center justify-between gap-2 px-3 sm:px-4 pt-[max(env(safe-area-inset-top),10px)] pb-2 min-h-[56px] border-b border-neutral-800 bg-[#0a0a0b] shrink-0 z-30">
@@ -4254,10 +4759,11 @@
                     <span data-pdf-zoom-label class="font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
                     <button data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl hover:bg-neutral-800">+</button>
                   </div>
-                  <button type="button" data-action="pdf-toggle-lyrics" data-has-lyrics="${hasLyrics ? '1' : '0'}" aria-pressed="${showLyrics ? 'true' : 'false'}" aria-label="${showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}" title="${showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${showLyrics ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]' : hasLyrics ? 'text-neutral-100 hover:bg-neutral-800 hover:text-[#facc15]' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'}">
+                  ${pmAudioUrl ? renderAudioPlayBtn(pmAudioKey, pm.numero, pm.title, pmAudioUrl, 'dark') : ''}
+                  ${pmShowLyricsToggle ? `<button type="button" data-action="pdf-toggle-lyrics" data-has-lyrics="${hasLyrics ? '1' : '0'}" aria-pressed="${showLyrics ? 'true' : 'false'}" aria-label="${showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}" title="${showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${showLyrics ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]' : hasLyrics ? 'text-neutral-100 hover:bg-neutral-800 hover:text-[#facc15]' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'}">
                     <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg>
                     <span data-lyrics-btn-text class="hidden sm:inline whitespace-nowrap">${showLyrics ? 'Partition' : 'Paroles'}</span>
-                  </button>
+                  </button>` : ''}
                   <button data-action="toggle-cache" data-pid="${esc(pm.pieceId || '')}" data-label="${esc(pm.label || '')}" data-url="${esc(safeUrl || directUrl)}" data-cached="${cached ? '1' : '0'}" aria-label="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" title="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl ${cached ? 'text-[#facc15]' : ''} hover:bg-neutral-800">${cached ? '✓' : '↓'}</button>
                   ${safeUrl && !pm.loadedLocally ? `<a href="${esc(extFallback)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir le PDF dans un nouvel onglet" title="Ouvrir dans un nouvel onglet" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800 hover:text-[#facc15]"><svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>` : ''}
                   <button data-action="pdf-toggle-bars" aria-label="Masquer les barres" title="Masquer les barres" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-[#facc15] hover:bg-neutral-800">
@@ -4266,6 +4772,7 @@
                   <button data-action="close-modal" aria-label="Fermer la partition" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] ml-0.5">✕</button>
                 </div>
               </div>`}
+              <div id="pdf-audio-error" class="hidden"></div>
               <div id="pdf-stage" class="relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${showLyrics ? 'hidden' : ''} ${fitZoom ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'}">
                 <div class="${isIframeLike && fitZoom ? 'w-full h-full' : 'min-w-full min-h-full'} flex p-0 m-0">
                   ${!safeUrl
@@ -4340,6 +4847,7 @@
                 requestAnimationFrame(() => applyPdfIframeScale());
               }
             }
+            syncAudioButtonsDom();
             return;
           }
           if (state.contratModal) {
@@ -4371,6 +4879,14 @@
                   <label class="block min-w-0"><span class="text-xs font-semibold text-neutral-600 dark:text-neutral-400">Lieu (GPS) *</span><input name="lieu" value="${esc(c.lieu)}" placeholder="Lieu (GPS) *" required class="mt-1 ${fieldCls}" /></label>
                   <label class="block min-w-0"><span class="text-xs font-semibold text-neutral-600 dark:text-neutral-400">Tenue</span><input name="tenue" value="${esc(c.tenue)}" placeholder="Tenue" class="mt-1 ${fieldCls}" /></label>
                   <label class="block min-w-0"><span class="text-xs font-semibold text-neutral-600 dark:text-neutral-400">Notes</span><textarea name="notes" rows="2" placeholder="Notes" class="mt-1 block w-full min-w-0 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm text-neutral-900 dark:text-neutral-100">${esc(c.notes || '')}</textarea></label>
+                  <div class="space-y-1.5 min-w-0">
+                    <div class="flex items-center justify-between gap-2">
+                      <label for="contrat-drive-url-input" class="text-xs font-semibold text-neutral-600 dark:text-neutral-400">Lien PDF ou Google Drive (optionnel)</label>
+                      <a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer" class="min-h-[28px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-[11px] font-semibold text-[#ca8a04] dark:text-[#facc15] hover:border-[#eab308] inline-flex items-center gap-1 whitespace-nowrap shrink-0">↗ Ouvrir Drive</a>
+                    </div>
+                    <input id="contrat-drive-url-input" type="text" inputmode="url" name="lienDrive" value="${esc(c.lienDrive || '')}" placeholder="Lien Google Drive, ID de fichier ou URL PDF..." class="${fieldCls}" />
+                    <p id="contrat-drive-hint" class="text-[11px] leading-snug text-neutral-500 dark:text-neutral-400">Astuce : collez un lien Drive incomplet ou un ID de fichier, il sera converti automatiquement.</p>
+                  </div>
                 </div>
                 <div class="shrink-0 flex gap-2 px-5 pt-3 pb-4 border-t border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#121215]">
                   <button type="button" data-action="close-modal" class="flex-1 min-h-[48px] rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold">Annuler</button>
@@ -4417,6 +4933,14 @@
                   </div>
                   <input id="piece-url-input" type="text" inputmode="url" name="lienPdf" value="${esc(pm.url || '')}" placeholder="Lien Google Drive, ID de fichier ou URL PDF..." class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
                   <p id="piece-drive-hint" class="text-[11px] leading-snug text-neutral-500 dark:text-neutral-400">Astuce : collez un lien Drive incomplet ou un ID de fichier, il sera converti automatiquement.</p>
+                </div>
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <label for="piece-audio-url-input" class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Lien Google Drive Audio (optionnel)</label>
+                    <a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer" class="min-h-[28px] px-2.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-[11px] font-semibold text-[#ca8a04] dark:text-[#facc15] hover:border-[#eab308] inline-flex items-center gap-1 whitespace-nowrap shrink-0">↗ Ouvrir Drive</a>
+                  </div>
+                  <input id="piece-audio-url-input" type="text" inputmode="url" name="lienAudio" value="${esc(p.audioUrl || '')}" placeholder="Lien Google Drive audio (MP3/M4A/WAV) ou ID de fichier..." class="w-full min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#1b1b1f] text-sm" />
+                  <p id="piece-audio-hint" class="text-[11px] leading-snug text-neutral-500 dark:text-neutral-400">Collez le lien de partage Google Drive du fichier audio (enregistré dans Lien_Audio_Drive).</p>
                 </div>
                 <label class="block">
                   <span class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Paroles (optionnel)</span>
@@ -4799,17 +5323,43 @@
               state.pieceModal = { mode: 'edit', piece: p, pupitre: pup, url: p.partitions[pup] || '' };
               renderModals();
             }
+          } else if (act === 'toggle-audio') {
+            toggleBandAudioTrack({
+              pieceId: btn.dataset.pid || '',
+              numero: btn.dataset.num ? Number(btn.dataset.num) : undefined,
+              title: btn.dataset.title || '',
+              url: btn.dataset.url || '',
+            });
+          } else if (act === 'audio-stop') {
+            stopBandAudio();
+          } else if (act === 'audio-clear-error') {
+            clearBandAudioError();
+          } else if (act === 'audio-seek') {
+            if (bandAudio.duration > 0) {
+              const rect = btn.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              try {
+                bandAudioEl.currentTime = ratio * bandAudio.duration;
+                bandAudio.currentTime = bandAudioEl.currentTime;
+                syncAudioButtonsDom();
+              } catch {}
+            }
           } else if (act === 'open-pdf') {
             state.lyricsModal = null;
+            const showLyricsToggle = btn.dataset.showLyrics !== '0';
             const meta = { pieceId: btn.dataset.pid || '', pupitre: btn.dataset.label || '' };
-            const matchedPiece = getRepertoire().find((x) => x.id === meta.pieceId) || getRepertoire().find((x) => x.numero === +btn.dataset.num);
+            const matchedPiece = showLyricsToggle
+              ? (getRepertoire().find((x) => x.id === meta.pieceId) || getRepertoire().find((x) => x.numero === +btn.dataset.num))
+              : null;
             state.pdfModal = {
               pieceId: meta.pieceId,
               title: btn.dataset.title,
-              numero: +btn.dataset.num,
+              numero: btn.dataset.num,
               label: btn.dataset.label,
               url: btn.dataset.url,
               paroles: (matchedPiece && matchedPiece.paroles) || '',
+              audioUrl: (matchedPiece && matchedPiece.audioUrl) || '',
+              showLyricsToggle,
               showLyrics: false,
               lyricsSizeIdx: 2,
               savedScrollTop: 0,
@@ -5196,6 +5746,7 @@
               tarif: getEffectiveTarif(String(fd.get('tarif') || '').trim(), normalizeStatut(fd.get('statut'))),
               statut: normalizeStatut(fd.get('statut')),
               notes: String(fd.get('notes') || '').trim(),
+              lienDrive: normalizeDriveShareUrl(String(fd.get('lienDrive') || '')).url,
             };
             if (e.target.dataset.mode === 'edit' && e.target.dataset.id) doUpdateContrat(e.target.dataset.id, draft);
             else doCreateContrat(draft);
@@ -5213,6 +5764,7 @@
               typeMorceau: String(fd.get('typeMorceau') || 'standard').trim(),
               pupitre: String(fd.get('pupitre') || '').trim(),
               lienPdf: normalizeDriveShareUrl(String(fd.get('lienPdf') || '')).url,
+              lienAudio: normalizeDriveShareUrl(String(fd.get('lienAudio') || '')).url,
             });
           }
         });
@@ -5283,19 +5835,38 @@
               hint.textContent = 'Astuce : collez un lien Drive incomplet ou un ID de fichier, il sera converti automatiquement.';
               hint.className = 'text-[11px] leading-snug text-neutral-500 dark:text-neutral-400';
             }
+          } else if (e.target.id === 'contrat-drive-url-input') {
+            const hint = document.getElementById('contrat-drive-hint');
+            if (hint) {
+              hint.textContent = 'Astuce : collez un lien Drive incomplet ou un ID de fichier, il sera converti automatiquement.';
+              hint.className = 'text-[11px] leading-snug text-neutral-500 dark:text-neutral-400';
+            }
+          } else if (e.target.id === 'piece-audio-url-input') {
+            const hint = document.getElementById('piece-audio-hint');
+            if (hint) {
+              hint.textContent = 'Collez le lien de partage Google Drive du fichier audio (enregistré dans Lien_Audio_Drive).';
+              hint.className = 'text-[11px] leading-snug text-neutral-500 dark:text-neutral-400';
+            }
           }
         });
 
+        const driveHintMap = {
+          'piece-url-input': { hintId: 'piece-drive-hint', msg: 'Lien Google Drive formaté automatiquement.' },
+          'contrat-drive-url-input': { hintId: 'contrat-drive-hint', msg: 'Lien Google Drive formaté automatiquement.' },
+          'piece-audio-url-input': { hintId: 'piece-audio-hint', msg: 'Lien audio Google Drive formaté automatiquement.' },
+        };
+
         document.addEventListener('paste', (e) => {
-          if (e.target && e.target.id === 'piece-url-input') {
+          const cfg = e.target && driveHintMap[e.target.id];
+          if (cfg) {
             const pasted = e.clipboardData ? e.clipboardData.getData('text') : '';
             const res = normalizeDriveShareUrl(pasted);
             if (res.formatted) {
               e.preventDefault();
               e.target.value = res.url;
-              const hint = document.getElementById('piece-drive-hint');
+              const hint = document.getElementById(cfg.hintId);
               if (hint) {
-                hint.textContent = 'Lien Google Drive formaté automatiquement.';
+                hint.textContent = cfg.msg;
                 hint.className = 'text-[11px] leading-snug font-medium text-emerald-700 dark:text-emerald-400';
               }
             }
@@ -5303,13 +5874,14 @@
         });
 
         document.addEventListener('focusout', (e) => {
-          if (e.target && e.target.id === 'piece-url-input') {
+          const cfg = e.target && driveHintMap[e.target.id];
+          if (cfg) {
             const res = normalizeDriveShareUrl(e.target.value);
             if (res.formatted) {
               e.target.value = res.url;
-              const hint = document.getElementById('piece-drive-hint');
+              const hint = document.getElementById(cfg.hintId);
               if (hint) {
-                hint.textContent = 'Lien Google Drive formaté automatiquement.';
+                hint.textContent = cfg.msg;
                 hint.className = 'text-[11px] leading-snug font-medium text-emerald-700 dark:text-emerald-400';
               }
             }
