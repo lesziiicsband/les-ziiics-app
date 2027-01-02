@@ -4,9 +4,11 @@ import { fetchBandData, postBandAction, postSetlistAction } from './lib/api';
 import {
   APP_LAST_UPDATED,
   formatPdfEmbedUrl,
+  getPupitreGroupKey,
   normalizeContratStatut,
   normalizePieceType,
   normalizeSetParts,
+  normalizeText,
   toSheetPieceType,
 } from './lib/constants';
 import {
@@ -150,6 +152,7 @@ export default function App() {
   const [cachedUrls, setCachedUrls] = useState<Set<string>>(() => new Set());
   const [offlineMeta, setOfflineMeta] = useState<OfflineMeta>(() => loadOfflineMeta());
   const [isPreloading, setIsPreloading] = useState(false);
+  const [preloadScope, setPreloadScope] = useState<'all' | 'pupitres' | null>(null);
   const [preloadProgress, setPreloadProgress] = useState<{ done: number; total: number } | null>(
     null
   );
@@ -1344,77 +1347,116 @@ export default function App() {
     [refreshCachedUrls, showToast]
   );
 
-  const handlePreloadOffline = useCallback(async () => {
-    setIsPreloading(true);
-    try {
-      await refreshData(true);
-      const targets: Array<{ url: string; meta: PdfCacheMeta }> = [];
-      const seenKeys = new Set<string>();
-      for (const piece of allRepertoire) {
-        for (const [pupitre, u] of Object.entries(piece.partitions)) {
-          if (!u) continue;
-          const { directUrl } = formatPdfEmbedUrl(u);
-          const resolved = directUrl || u;
-          const dedupKey = `${resolved}::${piece.id}::${pupitre}`;
-          if (resolved && !seenKeys.has(dedupKey)) {
-            seenKeys.add(dedupKey);
-            targets.push({ url: u, meta: { pieceId: piece.id, pupitre } });
-          }
-        }
+  const handlePreloadOffline = useCallback(
+    async (scope: 'all' | 'pupitres' = 'all') => {
+      const profilePupitres = Array.from(
+        new Set(
+          [effectivePupitrePrincipal, effectivePupitreSecondaire]
+            .map((p) => (p || '').trim())
+            .filter(Boolean)
+        )
+      );
+      if (scope === 'pupitres' && profilePupitres.length === 0) {
+        showToast('Sélectionnez d’abord un pupitre dans votre profil.', 'info');
+        return;
       }
-      let okCount = 0;
-      let failCount = 0;
-      let blockedByDrive = 0;
-      setPreloadProgress({ done: 0, total: targets.length });
-      for (let i = 0; i < targets.length; i += 1) {
-        const res = await cachePdfUrlDetailed(targets[i].url, targets[i].meta);
-        if (res.ok) {
-          okCount += 1;
-        } else {
-          failCount += 1;
-          if (
-            res.reason === 'drive_auth_required' ||
-            res.reason === 'cors_blocked' ||
-            res.reason === 'relay_error'
-          ) {
-            blockedByDrive += 1;
-          }
-        }
-        setPreloadProgress({ done: i + 1, total: targets.length });
-      }
-      const nextCached = await getAllCachedPdfUrls();
-      setCachedUrls(nextCached);
-      const meta: OfflineMeta = {
-        lastPreloadAt: new Date().toISOString(),
-        cachedCount: okCount,
-        failedCount: failCount,
+
+      const matchesProfilePupitre = (partitionKey: string): boolean => {
+        if (scope === 'all') return true;
+        const normKey = normalizeText(partitionKey);
+        const keyGroup = getPupitreGroupKey(partitionKey);
+        return profilePupitres.some((target) => {
+          if (normalizeText(target) === normKey) return true;
+          const targetGroup = getPupitreGroupKey(target);
+          return Boolean(keyGroup && targetGroup && keyGroup === targetGroup);
+        });
       };
-      setOfflineMeta(meta);
-      saveOfflineMeta(meta);
-      if (targets.length === 0) {
-        showToast('Données hors-ligne actualisées');
-      } else if (failCount === 0) {
-        showToast(`Hors ligne OK : ${okCount}/${targets.length} PDF enregistrés`, 'success');
-      } else if (blockedByDrive > 0) {
-        showToast(
-          `${okCount}/${targets.length} PDF enregistrés · ouvrez les autres depuis Google Drive.`,
-          'info',
-          {
-            label: 'Ouvrir Drive',
-            href: 'https://drive.google.com/drive/my-drive',
+
+      setIsPreloading(true);
+      setPreloadScope(scope);
+      try {
+        await refreshData(true);
+        const targets: Array<{ url: string; meta: PdfCacheMeta }> = [];
+        const seenKeys = new Set<string>();
+        for (const piece of allRepertoire) {
+          for (const [pupitre, u] of Object.entries(piece.partitions)) {
+            if (!u || !matchesProfilePupitre(pupitre)) continue;
+            const { directUrl } = formatPdfEmbedUrl(u);
+            const resolved = directUrl || u;
+            const dedupKey = `${resolved}::${piece.id}::${pupitre}`;
+            if (resolved && !seenKeys.has(dedupKey)) {
+              seenKeys.add(dedupKey);
+              targets.push({ url: u, meta: { pieceId: piece.id, pupitre } });
+            }
           }
-        );
-      } else {
-        showToast(
-          `Préchargement : ${okCount}/${targets.length} PDF enregistrés (${failCount} échec(s))`,
-          'info'
-        );
+        }
+        let okCount = 0;
+        let failCount = 0;
+        let blockedByDrive = 0;
+        setPreloadProgress({ done: 0, total: targets.length });
+        for (let i = 0; i < targets.length; i += 1) {
+          const res = await cachePdfUrlDetailed(targets[i].url, targets[i].meta);
+          if (res.ok) {
+            okCount += 1;
+          } else {
+            failCount += 1;
+            if (
+              res.reason === 'drive_auth_required' ||
+              res.reason === 'cors_blocked' ||
+              res.reason === 'relay_error'
+            ) {
+              blockedByDrive += 1;
+            }
+          }
+          setPreloadProgress({ done: i + 1, total: targets.length });
+        }
+        const nextCached = await getAllCachedPdfUrls();
+        setCachedUrls(nextCached);
+        const meta: OfflineMeta = {
+          lastPreloadAt: new Date().toISOString(),
+          cachedCount: okCount,
+          failedCount: failCount,
+        };
+        setOfflineMeta(meta);
+        saveOfflineMeta(meta);
+        const scopeLabel =
+          scope === 'pupitres' ? ` (${profilePupitres.join(' · ')})` : '';
+        if (targets.length === 0) {
+          showToast(
+            scope === 'pupitres'
+              ? `Aucune partition trouvée pour : ${profilePupitres.join(' · ')}`
+              : 'Données hors-ligne actualisées'
+          );
+        } else if (failCount === 0) {
+          showToast(
+            `Hors ligne OK${scopeLabel} : ${okCount}/${targets.length} PDF enregistrés`,
+            'success'
+          );
+        } else if (blockedByDrive > 0) {
+          showToast(
+            `${okCount}/${targets.length} PDF enregistrés${scopeLabel} · ouvrez les autres depuis Google Drive.`,
+            'info',
+            {
+              label: 'Ouvrir Drive',
+              href: 'https://drive.google.com/drive/my-drive',
+            }
+          );
+        } else {
+          showToast(
+            `Préchargement${scopeLabel} : ${okCount}/${targets.length} PDF enregistrés (${failCount} échec(s))`,
+            'info'
+          );
+        }
+      } finally {
+        setIsPreloading(false);
+        window.setTimeout(() => {
+          setPreloadProgress(null);
+          setPreloadScope(null);
+        }, 1500);
       }
-    } finally {
-      setIsPreloading(false);
-      window.setTimeout(() => setPreloadProgress(null), 1500);
-    }
-  }, [allRepertoire, refreshData, showToast]);
+    },
+    [allRepertoire, effectivePupitrePrincipal, effectivePupitreSecondaire, refreshData, showToast]
+  );
 
   const handleClearPdfCache = useCallback(async () => {
     await clearAllCachedPdfs();
@@ -1585,6 +1627,7 @@ export default function App() {
               cachedPdfCount={cachedPdfCount}
               offlineMeta={offlineMeta}
               isPreloading={isPreloading}
+              preloadScope={preloadScope}
               preloadProgress={preloadProgress}
               onPreloadOffline={handlePreloadOffline}
               onClearPdfCache={handleClearPdfCache}

@@ -1273,6 +1273,7 @@
           isAdmin: loadAdminUnlocked(),
           adminPinError: '',
           isPreloading: false,
+          preloadScope: null,
           preloadProgress: null,
           syncError: '',
           // UI state
@@ -1732,6 +1733,8 @@
           loadingTrack: null,
           loadingProgress: null,
           status: 'idle',
+          isPaused: false,
+          isScrubbingPdfAudio: false,
           error: '',
           errorTrackId: '',
           errorTrackUrl: '',
@@ -2205,6 +2208,146 @@
           </div>`;
         }
 
+        function getPdfModalAudioTrack() {
+          const pm = state.pdfModal;
+          if (!pm || pm.showLyricsToggle === false) return null;
+          const livePiece = getRepertoire().find((x) => x.id === pm.pieceId) || getRepertoire().find((x) => x.numero === pm.numero);
+          const url = String((livePiece && livePiece.audioUrl) || pm.audioUrl || '').trim();
+          if (!url) return null;
+          return {
+            pieceId: pm.pieceId || `pdf-${pm.numero ?? pm.title}`,
+            numero: pm.numero !== undefined && pm.numero !== '' && Number.isFinite(Number(pm.numero)) ? Number(pm.numero) : undefined,
+            title: pm.title || '',
+            url,
+          };
+        }
+
+        function getPdfAudioBannerState() {
+          const pm = state.pdfModal;
+          if (!pm || Boolean(pm.fs) || pm.showLyricsToggle === false) return { visible: false, track: null, pieceTrack: null };
+          const pieceTrack = getPdfModalAudioTrack();
+          const track = bandAudio.activeTrack || bandAudio.loadingTrack || pieceTrack;
+          return { visible: Boolean(track), track, pieceTrack };
+        }
+
+        function renderPdfAudioBannerHtml() {
+          const info = getPdfAudioBannerState();
+          if (!info.visible || !info.track) return '';
+          const t = info.track;
+          const isLoading = bandAudio.status === 'loading';
+          const isPlaying = bandAudio.status === 'playing' && !bandAudio.isPaused;
+          const isPaused = bandAudio.status === 'playing' && bandAudio.isPaused;
+          const isActiveOrLoading = Boolean(bandAudio.activeTrack || bandAudio.loadingTrack) && bandAudio.status !== 'idle';
+          const isTransitioning = Boolean(
+            bandAudio.activeTrack &&
+            bandAudio.loadingTrack &&
+            bandAudio.status === 'playing' &&
+            getAudioTrackKey(bandAudio.loadingTrack.pieceId, bandAudio.loadingTrack.url) !==
+              getAudioTrackKey(bandAudio.activeTrack.pieceId, bandAudio.activeTrack.url)
+          );
+          const progressSuffix = bandAudio.loadingProgress && bandAudio.loadingProgress.loaded > 0
+            ? (bandAudio.loadingProgress.total
+              ? ` (${bandAudio.loadingProgress.loaded}/${bandAudio.loadingProgress.total})`
+              : ` (${bandAudio.loadingProgress.loaded})`)
+            : '';
+          const statusText = isLoading
+            ? `Chargement…${progressSuffix}`
+            : isPaused
+            ? 'En pause'
+            : isPlaying
+            ? (isTransitioning && bandAudio.loadingTrack ? `Préparation : ${bandAudio.loadingTrack.title || ''}…${progressSuffix}` : 'Lecture en cours')
+            : bandAudio.status === 'error'
+            ? 'Indisponible'
+            : 'Audio disponible';
+          const maxDur = bandAudio.duration > 0 ? bandAudio.duration : 0;
+          const safeVal = maxDur > 0 ? Math.min(maxDur, Math.max(0, bandAudio.currentTime)) : 0;
+          const canSeek = bandAudio.status === 'playing' && maxDur > 0;
+          const btnLabel = isLoading
+            ? 'Chargement de l’audio'
+            : isPlaying
+            ? 'Mettre en pause'
+            : isPaused
+            ? 'Reprendre la lecture'
+            : 'Lire l’audio';
+          const btnIcon = isLoading
+            ? '<svg class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>'
+            : isPlaying
+            ? '<svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
+            : '<svg class="w-4 h-4 fill-current ml-0.5" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+
+          return `<div role="region" aria-label="Lecteur audio de la partition" class="shrink-0 z-20 bg-[#111114]/95 border-b border-neutral-800 px-3 sm:px-4 py-2 flex flex-col gap-1.5 backdrop-blur-sm">
+            <div class="flex items-center gap-2 min-w-0">
+              <button type="button" data-action="pdf-audio-play" ${isLoading && !bandAudio.activeTrack ? 'disabled' : ''} aria-label="${esc(btnLabel)}" title="${esc(btnLabel)}" class="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center shrink-0 transition bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308] disabled:opacity-60">${btnIcon}</button>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 text-xs font-bold text-white min-w-0">
+                  <svg class="w-3.5 h-3.5 text-[#facc15] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                  ${t.numero !== undefined && Number.isFinite(Number(t.numero)) ? `<span class="font-mono-num text-[#facc15] shrink-0">#${esc(t.numero)}</span>` : ''}
+                  <span class="truncate">${esc(t.title || '')}</span>
+                </div>
+                <div id="pdf-audio-status" class="text-[11px] truncate ${isTransitioning ? 'text-[#facc15]' : 'text-neutral-400'}">${esc(statusText)}</div>
+              </div>
+              <span id="pdf-audio-time" class="text-[11px] font-mono-num tabular-nums text-neutral-300 whitespace-nowrap shrink-0">${formatAudioTime(safeVal)} / ${formatAudioTime(maxDur)}</span>
+              ${isActiveOrLoading ? `<button type="button" data-action="audio-stop" aria-label="Arrêter la lecture audio" title="Arrêter" class="min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center shrink-0 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition"><svg class="w-3 h-3 fill-current" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>` : ''}
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="pdf-audio-range" type="range" min="0" max="${maxDur > 0 ? maxDur : 100}" step="0.1" value="${canSeek ? safeVal : 0}" ${canSeek ? '' : 'disabled'} aria-label="Position de lecture audio" class="w-full h-1.5 rounded-full accent-[#facc15] bg-white/15 cursor-pointer disabled:opacity-40 disabled:cursor-default" />
+            </div>
+          </div>`;
+        }
+
+        function updatePdfEdgeOffsets() {
+          const pm = state.pdfModal;
+          if (!pm) return;
+          const barsHidden = Boolean(pm.fs);
+          const { visible: showBanner } = getPdfAudioBannerState();
+          const topVal = `calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : showBanner ? '122px' : '58px'})`;
+          const bottomVal = barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)';
+          document.querySelectorAll('[data-pdf-edge]').forEach((btn) => {
+            btn.style.top = topVal;
+            btn.style.bottom = bottomVal;
+          });
+        }
+
+        function toggleBandAudioPause() {
+          if (bandAudio.status !== 'playing') return;
+          try {
+            if (bandAudioEl.paused) {
+              const p = bandAudioEl.play();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+              bandAudio.isPaused = false;
+            } else {
+              bandAudioEl.pause();
+              bandAudio.isPaused = true;
+            }
+            syncAudioButtonsDom();
+          } catch {}
+        }
+
+        function seekBandAudio(timeSec) {
+          if (!(bandAudio.duration > 0)) return;
+          const clamped = Math.max(0, Math.min(bandAudio.duration, Number(timeSec) || 0));
+          try {
+            bandAudioEl.currentTime = clamped;
+            bandAudio.currentTime = clamped;
+          } catch {}
+          const timeEl = document.getElementById('audio-bar-time');
+          if (timeEl && bandAudio.status === 'playing') {
+            timeEl.textContent = `${formatAudioTime(bandAudio.currentTime)}${bandAudio.duration > 0 ? ` / ${formatAudioTime(bandAudio.duration)}` : ''}`;
+          }
+          const progEl = document.getElementById('audio-bar-progress');
+          if (progEl && bandAudio.duration > 0) {
+            progEl.style.width = `${Math.min(100, Math.max(0, (bandAudio.currentTime / bandAudio.duration) * 100))}%`;
+          }
+          const pdfTimeEl = document.getElementById('pdf-audio-time');
+          if (pdfTimeEl) {
+            pdfTimeEl.textContent = `${formatAudioTime(bandAudio.currentTime)} / ${formatAudioTime(bandAudio.duration)}`;
+          }
+          const pdfRangeEl = document.getElementById('pdf-audio-range');
+          if (pdfRangeEl && !bandAudio.isScrubbingPdfAudio) {
+            pdfRangeEl.value = String(bandAudio.currentTime);
+          }
+        }
+
         function syncAudioButtonsDom() {
           // Update all Play/Stop buttons in-place without destroying PDF/Lyrics DOM
           document.querySelectorAll('[data-audio-btn="1"]').forEach((el) => {
@@ -2219,6 +2362,20 @@
             );
             if (tmp.firstElementChild) el.replaceWith(tmp.firstElementChild);
           });
+
+          // Compact audio player banner under the top bar inside open PDF modal
+          const pdfBannerEl = document.getElementById('pdf-audio-banner');
+          if (pdfBannerEl) {
+            const html = renderPdfAudioBannerHtml();
+            if (html) {
+              pdfBannerEl.className = 'shrink-0';
+              pdfBannerEl.innerHTML = html;
+            } else {
+              pdfBannerEl.className = 'hidden';
+              pdfBannerEl.innerHTML = '';
+            }
+            updatePdfEdgeOffsets();
+          }
 
           // Inline error banner inside open PDF modal
           const pdfErrEl = document.getElementById('pdf-audio-error');
@@ -2284,9 +2441,10 @@
                 <div class="flex items-center gap-1.5 text-xs font-bold truncate">${displayTrack.numero !== undefined && Number.isFinite(displayTrack.numero) ? `<span class="font-mono-num text-[#facc15] shrink-0">#${esc(displayTrack.numero)}</span>` : ''}<span class="truncate">${esc(displayTrack.title || '')}</span></div>
                 ${isErr && bandAudio.error
                   ? `<p class="text-[11px] leading-snug text-rose-200 mt-0.5">${esc(bandAudio.error)}</p>`
-                  : `<div id="audio-bar-time" class="text-[11px] font-mono-num text-neutral-300 mt-0.5">${isLoad ? `Chargement du fichier audio…${esc(progressSuffix)}` : `${formatAudioTime(bandAudio.currentTime)}${bandAudio.duration > 0 ? ` / ${formatAudioTime(bandAudio.duration)}` : ''}`}</div>${isTransitioning && bandAudio.loadingTrack ? `<div class="text-[10px] text-[#facc15] truncate mt-0.5">Préparation : ${esc(bandAudio.loadingTrack.title || '')}…${esc(progressSuffix)}</div>` : ''}${bandAudio.status === 'playing' && bandAudio.error ? `<div class="text-[10px] leading-snug text-rose-300 mt-0.5 flex items-start justify-between gap-1.5"><span class="flex-1 min-w-0">${esc(bandAudio.error)}</span><button type="button" data-action="audio-clear-error" aria-label="Fermer le message audio" class="shrink-0 px-1 rounded hover:bg-white/10 text-rose-200">✕</button></div>` : ''}`}
+                  : `<div id="audio-bar-time" class="text-[11px] font-mono-num text-neutral-300 mt-0.5">${isLoad ? `Chargement du fichier audio…${esc(progressSuffix)}` : `${bandAudio.isPaused ? 'En pause · ' : ''}${formatAudioTime(bandAudio.currentTime)}${bandAudio.duration > 0 ? ` / ${formatAudioTime(bandAudio.duration)}` : ''}`}</div>${isTransitioning && bandAudio.loadingTrack ? `<div class="text-[10px] text-[#facc15] truncate mt-0.5">Préparation : ${esc(bandAudio.loadingTrack.title || '')}…${esc(progressSuffix)}</div>` : ''}${bandAudio.status === 'playing' && bandAudio.error ? `<div class="text-[10px] leading-snug text-rose-300 mt-0.5 flex items-start justify-between gap-1.5"><span class="flex-1 min-w-0">${esc(bandAudio.error)}</span><button type="button" data-action="audio-clear-error" aria-label="Fermer le message audio" class="shrink-0 px-1 rounded hover:bg-white/10 text-rose-200">✕</button></div>` : ''}`}
               </div>
               <div class="flex items-center gap-1 shrink-0">
+                ${bandAudio.status === 'playing' ? `<button type="button" data-action="audio-toggle-pause" aria-label="${bandAudio.isPaused ? 'Reprendre la lecture audio' : 'Mettre en pause'}" title="${bandAudio.isPaused ? 'Reprendre' : 'Pause'}" class="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center transition bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] text-white">${bandAudio.isPaused ? '<svg class="w-3.5 h-3.5 fill-current ml-0.5" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>' : '<svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'}</button>` : ''}
                 <button type="button" data-action="${isErr ? 'audio-clear-error' : 'audio-stop'}" aria-label="${isErr ? 'Fermer le message audio' : 'Arrêter la lecture audio'}" title="${isErr ? 'Fermer' : 'Arrêter'}" class="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center transition ${isErr ? 'bg-white/10 hover:bg-white/20 text-white' : 'bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] text-white'}">${isErr ? '✕' : '<svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>'}</button>
               </div>
             </div>
@@ -2300,6 +2458,8 @@
           resetBandAudioElement();
           bandAudio.activeTrack = null;
           bandAudio.status = 'idle';
+          bandAudio.isPaused = false;
+          bandAudio.isScrubbingPdfAudio = false;
           bandAudio.error = '';
           bandAudio.errorTrackId = '';
           bandAudio.errorTrackUrl = '';
@@ -2375,11 +2535,22 @@
               if (Number.isFinite(bandAudioEl.duration) && bandAudioEl.duration > 0) bandAudio.duration = bandAudioEl.duration;
               const timeEl = document.getElementById('audio-bar-time');
               if (timeEl && bandAudio.status === 'playing') {
-                timeEl.textContent = `${formatAudioTime(bandAudio.currentTime)}${bandAudio.duration > 0 ? ` / ${formatAudioTime(bandAudio.duration)}` : ''}`;
+                timeEl.textContent = `${bandAudio.isPaused ? 'En pause · ' : ''}${formatAudioTime(bandAudio.currentTime)}${bandAudio.duration > 0 ? ` / ${formatAudioTime(bandAudio.duration)}` : ''}`;
               }
               const progEl = document.getElementById('audio-bar-progress');
               if (progEl && bandAudio.duration > 0) {
                 progEl.style.width = `${Math.min(100, Math.max(0, (bandAudio.currentTime / bandAudio.duration) * 100))}%`;
+              }
+              if (!bandAudio.isScrubbingPdfAudio) {
+                const pdfTimeEl = document.getElementById('pdf-audio-time');
+                if (pdfTimeEl) {
+                  pdfTimeEl.textContent = `${formatAudioTime(bandAudio.currentTime)} / ${formatAudioTime(bandAudio.duration)}`;
+                }
+                const pdfRangeEl = document.getElementById('pdf-audio-range');
+                if (pdfRangeEl && bandAudio.duration > 0) {
+                  if (Number(pdfRangeEl.max) !== bandAudio.duration) pdfRangeEl.max = String(bandAudio.duration);
+                  pdfRangeEl.value = String(Math.min(bandAudio.duration, bandAudio.currentTime));
+                }
               }
             };
             bandAudioEl.oncanplay = () => {
@@ -2390,6 +2561,7 @@
               if (playToken !== bandAudio.playToken) return;
               clearPlayStartTimer();
               bandAudio.status = 'playing';
+              bandAudio.isPaused = false;
               bandAudio.loadingTrack = null;
               bandAudio.loadingProgress = null;
               bandAudio.error = '';
@@ -2406,6 +2578,8 @@
               resetBandAudioElement();
               bandAudio.activeTrack = null;
               bandAudio.status = 'idle';
+              bandAudio.isPaused = false;
+              bandAudio.isScrubbingPdfAudio = false;
               bandAudio.currentTime = 0;
               bandAudio.duration = 0;
               syncAudioButtonsDom();
@@ -4211,8 +4385,24 @@
                     </div>` : ''}
                   </div>
                   ${state.offlineMeta && state.offlineMeta.failedCount > 0 ? `<div class="rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2 leading-relaxed"><span>${state.offlineMeta.failedCount} PDF non préchargé(s) automatiquement.</span><a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer" class="font-bold underline underline-offset-2 text-amber-950 dark:text-[#facc15] whitespace-nowrap">Ouvrir Drive ↗</a></div>` : ''}
-                  ${state.preloadProgress ? `<div class="text-xs font-mono-num">${state.preloadProgress.done}/${state.preloadProgress.total} PDF traités…</div>` : ''}
-                  <button data-action="preload-offline" ${state.isPreloading ? 'disabled' : ''} class="w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">${state.isPreloading ? 'Préchargement…' : 'Tout précharger pour le hors-ligne'}</button>
+                  ${(() => {
+                    const myPupitres = [pp, ps].map((v) => String(v || '').trim()).filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+                    const pupLabel = myPupitres.length > 1 ? 'mes pupitres' : 'mon pupitre';
+                    const progressLabel = state.preloadScope === 'pupitres' && myPupitres.length
+                      ? `Préchargement (${myPupitres.join(' · ')})`
+                      : 'Préchargement complet';
+                    return `${state.preloadProgress ? `<div class="text-xs font-mono-num">${esc(progressLabel)} : ${state.preloadProgress.done}/${state.preloadProgress.total} PDF traités…</div>` : ''}
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button type="button" data-action="preload-offline" data-scope="all" ${state.isPreloading ? 'disabled' : ''} class="w-full min-h-[54px] px-3.5 py-2.5 rounded-xl bg-[#facc15] text-[#0a0a0b] text-left flex flex-col items-center justify-center gap-0.5 transition hover:bg-[#eab308] disabled:opacity-60">
+                        <span class="text-sm font-bold leading-tight text-center">${state.isPreloading && state.preloadScope === 'all' ? 'Préchargement…' : 'Tout pré-télécharger'}</span>
+                        <span class="text-[11px] font-medium opacity-80 leading-tight text-center">Tout le répertoire</span>
+                      </button>
+                      <button type="button" data-action="preload-offline" data-scope="pupitres" ${state.isPreloading || !myPupitres.length ? 'disabled' : ''} class="w-full min-h-[54px] px-3.5 py-2.5 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#1f1f24] dark:border dark:border-[#facc15]/40 text-left flex flex-col items-center justify-center gap-0.5 transition hover:opacity-90 disabled:opacity-50">
+                        <span class="text-sm font-bold leading-tight text-center">${state.isPreloading && state.preloadScope === 'pupitres' ? 'Préchargement…' : `Pré-télécharger ${pupLabel}`}</span>
+                        <span class="text-[11px] font-medium opacity-80 leading-tight text-center truncate max-w-full">${esc(myPupitres.length ? myPupitres.join(' · ') : 'Aucun pupitre défini')}</span>
+                      </button>
+                    </div>`;
+                  })()}
                   <div class="flex gap-2">
                     <button data-action="refresh" class="flex-1 min-h-[44px] rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold">Synchroniser</button>
                     ${countUniqueCachedPdfs(state.cachedUrls) ? `<button data-action="clear-pdfs" class="min-h-[44px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-bold text-rose-500">Vider PDF</button>` : ''}
@@ -5218,6 +5408,11 @@
                   <button data-action="close-modal" aria-label="Fermer la partition" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] ml-0.5">✕</button>
                 </div>
               </div>`}
+              ${(() => {
+                const bannerInfo = getPdfAudioBannerState();
+                const bannerHtml = renderPdfAudioBannerHtml();
+                return `<div id="pdf-audio-banner" class="${bannerInfo.visible && bannerHtml ? 'shrink-0' : 'hidden'}">${bannerHtml}</div>`;
+              })()}
               <div id="pdf-audio-error" class="hidden"></div>
               <div id="pdf-stage" class="relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${showLyrics ? 'hidden' : ''} ${fitZoom ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'}">
                 <div class="${isIframeLike && fitZoom ? 'w-full h-full' : 'min-w-full min-h-full'} flex p-0 m-0">
@@ -5232,8 +5427,8 @@
                     : `<div id="pdf-iframe-spacer" class="m-auto relative shrink-0 w-full h-full"><iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="w-full h-full border-0 bg-white block" allow="autoplay"></iframe></div>`}
                 </div>
                 ${showEdgeZones ? `<div id="pdf-edge-zones" class="${showLyrics ? 'hidden' : ''}">
-                  <button type="button" data-pdf-edge="prev" ${canPrev ? '' : 'disabled'} aria-label="Page précédente" class="fixed left-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : '58px'});bottom:${barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)'};touch-action:manipulation;"></button>
-                  <button type="button" data-pdf-edge="next" ${canNext ? '' : 'disabled'} aria-label="Page suivante" class="fixed right-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : '58px'});bottom:${barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)'};touch-action:manipulation;"></button>
+                  <button type="button" data-pdf-edge="prev" ${canPrev ? '' : 'disabled'} aria-label="Page précédente" class="fixed left-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : getPdfAudioBannerState().visible ? '122px' : '58px'});bottom:${barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)'};touch-action:manipulation;"></button>
+                  <button type="button" data-pdf-edge="next" ${canNext ? '' : 'disabled'} aria-label="Page suivante" class="fixed right-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : getPdfAudioBannerState().visible ? '122px' : '58px'});bottom:${barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)'};touch-action:manipulation;"></button>
                 </div>` : ''}
                 <div id="pdf-tap-flash" aria-hidden="true" class="hidden"></div>
               </div>
@@ -5778,17 +5973,22 @@
             });
           } else if (act === 'audio-stop') {
             stopBandAudio();
+          } else if (act === 'audio-toggle-pause') {
+            toggleBandAudioPause();
+          } else if (act === 'pdf-audio-play') {
+            if (bandAudio.status === 'playing' && bandAudio.activeTrack) {
+              toggleBandAudioPause();
+            } else {
+              const info = getPdfAudioBannerState();
+              if (info.track) toggleBandAudioTrack(info.track);
+            }
           } else if (act === 'audio-clear-error') {
             clearBandAudioError();
           } else if (act === 'audio-seek') {
             if (bandAudio.duration > 0) {
               const rect = btn.getBoundingClientRect();
               const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              try {
-                bandAudioEl.currentTime = ratio * bandAudio.duration;
-                bandAudio.currentTime = bandAudioEl.currentTime;
-                syncAudioButtonsDom();
-              } catch {}
+              seekBandAudio(ratio * bandAudio.duration);
             }
           } else if (act === 'open-pdf') {
             state.lyricsModal = null;
@@ -6005,14 +6205,32 @@
             updatePrefs({ pdfZoom: zv });
           }
           else if (act === 'preload-offline') {
+            const scope = btn.dataset.scope === 'pupitres' ? 'pupitres' : 'all';
+            const myPupitres = [getPupitrePrincipal(), getPupitreSecondaire()]
+              .map((v) => String(v || '').trim())
+              .filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+            if (scope === 'pupitres' && !myPupitres.length) {
+              showToast('Sélectionnez d’abord un pupitre dans votre profil.', 'info');
+              return;
+            }
             state.isPreloading = true;
+            state.preloadScope = scope;
             render();
             await refreshData(true);
+            const myNorm = new Set(myPupitres.map((v) => normalizeText(v)));
+            const myGroups = new Set(myPupitres.map((v) => getPupitreGroupKey(v)).filter(Boolean));
+            const matchesMyPupitres = (pupName) => {
+              const norm = normalizeText(pupName);
+              if (norm && myNorm.has(norm)) return true;
+              const grp = getPupitreGroupKey(pupName);
+              return Boolean(grp && myGroups.has(grp));
+            };
             const targets = [];
             const seenKeys = new Set();
             getRepertoire().forEach((p) => {
               Object.entries(p.partitions || {}).forEach(([pup, u]) => {
                 if (!u) return;
+                if (scope === 'pupitres' && !matchesMyPupitres(pup)) return;
                 const d = formatPdfUrl(u).directUrl || u;
                 const dk = `${d}::${p.id}::${pup}`;
                 if (d && !seenKeys.has(dk)) { seenKeys.add(dk); targets.push({ url: u, meta: { pieceId: p.id, pupitre: pup } }); }
@@ -6032,11 +6250,13 @@
             state.offlineMeta = { lastPreloadAt: new Date().toISOString(), cachedCount: ok, failedCount: fail };
             writeJson(STORAGE_KEYS.offlineMeta, state.offlineMeta);
             state.isPreloading = false;
+            state.preloadScope = null;
             state.preloadProgress = null;
-            if (!targets.length) showToast('Données hors-ligne actualisées');
-            else if (fail === 0) showToast(`Hors ligne OK : ${ok}/${targets.length} PDF enregistrés`, 'success');
-            else if (blockedByDrive > 0) showToast(`${ok}/${targets.length} PDF enregistrés · ouvrez les autres depuis Google Drive.`, 'info', { label: 'Ouvrir Drive', href: 'https://drive.google.com/drive/my-drive' });
-            else showToast(`Préchargement : ${ok}/${targets.length} PDF enregistrés (${fail} échec(s))`, 'info');
+            const scopeDesc = scope === 'pupitres' ? ` (${myPupitres.join(' · ')})` : '';
+            if (!targets.length) showToast(scope === 'pupitres' ? `Aucune partition trouvée pour${scopeDesc}.` : 'Données hors-ligne actualisées');
+            else if (fail === 0) showToast(`Hors ligne OK${scopeDesc} : ${ok}/${targets.length} PDF enregistrés`, 'success');
+            else if (blockedByDrive > 0) showToast(`${ok}/${targets.length} PDF enregistrés${scopeDesc} · ouvrez les autres depuis Google Drive.`, 'info', { label: 'Ouvrir Drive', href: 'https://drive.google.com/drive/my-drive' });
+            else showToast(`Préchargement${scopeDesc} : ${ok}/${targets.length} PDF enregistrés (${fail} échec(s))`, 'info');
             render();
           } else if (act === 'clear-pdfs') {
             if ('caches' in window) await caches.delete(PARTITIONS_CACHE_NAME);
@@ -6237,7 +6457,26 @@
           }
         });
 
+        document.addEventListener('pointerdown', (e) => {
+          if (e.target && e.target.id === 'pdf-audio-range') bandAudio.isScrubbingPdfAudio = true;
+        });
+        document.addEventListener('pointerup', () => {
+          if (bandAudio.isScrubbingPdfAudio) bandAudio.isScrubbingPdfAudio = false;
+        });
+        document.addEventListener('pointercancel', () => {
+          if (bandAudio.isScrubbingPdfAudio) bandAudio.isScrubbingPdfAudio = false;
+        });
+
         document.addEventListener('input', (e) => {
+          if (e.target.id === 'pdf-audio-range') {
+            const val = Number(e.target.value);
+            if (Number.isFinite(val)) {
+              const pdfTimeEl = document.getElementById('pdf-audio-time');
+              if (pdfTimeEl) pdfTimeEl.textContent = `${formatAudioTime(val)} / ${formatAudioTime(bandAudio.duration)}`;
+              seekBandAudio(val);
+            }
+            return;
+          }
           if (e.target.id === 'part-search') { state.partSearch = e.target.value; render(); document.getElementById('part-search')?.focus(); }
           else if (e.target.id === 'rep-search') { state.repSearch = e.target.value; render(); document.getElementById('rep-search')?.focus(); }
           else if (e.target.id === 'outils-bpm-slider') {

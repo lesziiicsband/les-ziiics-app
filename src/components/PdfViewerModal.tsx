@@ -8,11 +8,16 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Loader2,
   Minus,
+  Pause,
   Pencil,
+  Play,
   Plus,
   ScrollText,
+  Square,
   Trash2,
+  Volume2,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -23,7 +28,7 @@ import {
   storeVerifiedPdfBlob,
   type PdfCacheMeta,
 } from '../lib/pdfCache';
-import { useBandAudio } from '../lib/useBandAudio';
+import { formatAudioTime, useBandAudio } from '../lib/useBandAudio';
 import { useWakeLock } from '../lib/useWakeLock';
 import { AudioPlayButton } from './AudioPlayButton';
 
@@ -156,8 +161,19 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   useWakeLock(true);
 
   const {
+    activeTrack,
+    loadingTrack,
+    loadingProgress,
+    status: audioStatus,
+    isPaused: audioIsPaused,
+    currentTime: audioCurrentTime,
+    duration: audioDuration,
     error: audioError,
     errorTrackId: audioErrorTrackId,
+    toggleTrack: toggleAudioTrack,
+    togglePause: toggleAudioPause,
+    stop: stopAudio,
+    seek: seekAudio,
     clearError: clearAudioError,
   } = useBandAudio();
 
@@ -197,6 +213,45 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const hasLyrics = Boolean(cleanLyrics.trim());
   const cleanAudioUrl = (audioUrl || '').trim();
   const audioKeyId = pieceId || `pdf-${numero ?? title}`;
+  const currentPieceAudioTrack = cleanAudioUrl
+    ? { pieceId: audioKeyId, numero, title, url: cleanAudioUrl }
+    : null;
+  const bannerAudioTrack = showLyricsToggle
+    ? activeTrack || loadingTrack || currentPieceAudioTrack
+    : null;
+  const showAudioBanner = Boolean(!barsHidden && bannerAudioTrack);
+  const bannerIsActiveLoaded = Boolean(
+    bannerAudioTrack &&
+      activeTrack &&
+      activeTrack.pieceId === bannerAudioTrack.pieceId &&
+      activeTrack.url === bannerAudioTrack.url &&
+      audioStatus !== 'idle'
+  );
+  const bannerIsLoading = Boolean(
+    bannerAudioTrack &&
+      ((loadingTrack &&
+        loadingTrack.pieceId === bannerAudioTrack.pieceId &&
+        loadingTrack.url === bannerAudioTrack.url) ||
+        (bannerIsActiveLoaded && audioStatus === 'loading'))
+  );
+  const bannerIsPlaying = Boolean(
+    bannerIsActiveLoaded && audioStatus === 'playing' && !audioIsPaused
+  );
+  const bannerIsPaused = Boolean(
+    bannerIsActiveLoaded && audioStatus === 'playing' && audioIsPaused
+  );
+  const bannerProgressSuffix =
+    loadingProgress && loadingProgress.loaded > 0
+      ? loadingProgress.total
+        ? ` (${loadingProgress.loaded}/${loadingProgress.total})`
+        : ` (${loadingProgress.loaded})`
+      : '';
+  const bannerIsTransitioning = Boolean(
+    activeTrack &&
+      loadingTrack &&
+      audioStatus === 'playing' &&
+      (loadingTrack.pieceId !== activeTrack.pieceId || loadingTrack.url !== activeTrack.url)
+  );
   const showInlineAudioError = Boolean(
     cleanAudioUrl &&
       audioErrorTrackId === audioKeyId &&
@@ -821,6 +876,125 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         </div>
       )}
 
+      {/* Compact Audio Player Banner right under the top bar (hidden in bars-hidden mode) */}
+      {showAudioBanner && bannerAudioTrack && (
+        <div
+          role="region"
+          aria-label="Lecteur audio de la partition"
+          className="px-3 sm:px-4 py-2 bg-neutral-950/95 border-b border-white/10 text-white shrink-0 z-30 flex flex-col gap-1.5"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (bannerIsActiveLoaded && audioStatus === 'playing') {
+                  toggleAudioPause();
+                } else {
+                  toggleAudioTrack(bannerAudioTrack);
+                }
+              }}
+              aria-label={
+                bannerIsLoading
+                  ? 'Chargement du fichier audio…'
+                  : bannerIsPlaying
+                  ? 'Mettre en pause'
+                  : bannerIsPaused
+                  ? 'Reprendre la lecture'
+                  : 'Lancer la lecture audio'
+              }
+              title={
+                bannerIsLoading
+                  ? 'Chargement…'
+                  : bannerIsPlaying
+                  ? 'Pause'
+                  : bannerIsPaused
+                  ? 'Reprendre'
+                  : 'Lecture'
+              }
+              className={`min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center shrink-0 transition ${
+                bannerIsPlaying
+                  ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
+                  : bannerIsPaused
+                  ? 'bg-[#facc15]/20 text-[#facc15] border border-[#facc15]/60 hover:bg-[#facc15]/30'
+                  : bannerIsLoading
+                  ? 'bg-neutral-800 text-[#facc15] border border-[#facc15]/40'
+                  : 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]'
+              }`}
+            >
+              {bannerIsLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : bannerIsPlaying ? (
+                <Pause className="w-4 h-4 fill-current" />
+              ) : (
+                <Play className="w-4 h-4 fill-current" />
+              )}
+            </button>
+
+            {bannerIsActiveLoaded && (audioStatus === 'playing' || audioStatus === 'loading') && (
+              <button
+                type="button"
+                onClick={stopAudio}
+                aria-label="Arrêter la lecture audio"
+                title="Arrêter"
+                className="min-h-[34px] min-w-[34px] rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-100 flex items-center justify-center shrink-0 transition"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+              </button>
+            )}
+
+            <div className="min-w-0 flex-1 flex items-center gap-2">
+              <Volume2 className="w-3.5 h-3.5 text-[#facc15] shrink-0 hidden sm:block" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-xs font-bold truncate leading-tight">
+                  {bannerAudioTrack.numero !== undefined && (
+                    <span className="font-mono-num text-[#facc15] shrink-0">
+                      #{bannerAudioTrack.numero}
+                    </span>
+                  )}
+                  <span className="truncate">{bannerAudioTrack.title}</span>
+                </div>
+                <div className="text-[10px] text-neutral-400 truncate leading-tight mt-0.5">
+                  {bannerIsLoading
+                    ? `Chargement du fichier audio…${bannerProgressSuffix}`
+                    : bannerIsPlaying
+                    ? 'Lecture en cours'
+                    : bannerIsPaused
+                    ? 'En pause'
+                    : 'Audio prêt à lire'}
+                  {bannerIsTransitioning && loadingTrack && (
+                    <span className="text-[#facc15] ml-1.5">
+                      · Préparation : {loadingTrack.title}…{bannerProgressSuffix}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <span className="font-mono-num text-[11px] text-neutral-300 tabular-nums shrink-0 whitespace-nowrap">
+              {bannerIsActiveLoaded && audioStatus === 'playing'
+                ? `${formatAudioTime(audioCurrentTime)} / ${audioDuration > 0 ? formatAudioTime(audioDuration) : '--:--'}`
+                : '0:00 / --:--'}
+            </span>
+          </div>
+
+          <input
+            type="range"
+            min={0}
+            max={bannerIsActiveLoaded && audioDuration > 0 ? audioDuration : 0}
+            step={0.1}
+            value={
+              bannerIsActiveLoaded && audioDuration > 0
+                ? Math.min(audioDuration, audioCurrentTime)
+                : 0
+            }
+            disabled={!bannerIsActiveLoaded || audioStatus !== 'playing' || audioDuration <= 0}
+            onChange={(e) => seekAudio(Number(e.target.value))}
+            aria-label="Position de lecture audio"
+            className="w-full h-1.5 accent-[#facc15] bg-neutral-800 rounded-full cursor-pointer disabled:opacity-40 disabled:cursor-default touch-pan-x"
+          />
+        </div>
+      )}
+
       {showInlineAudioError && (
         <div
           role="alert"
@@ -947,6 +1121,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               style={{
                 top: barsHidden
                   ? 'calc(max(env(safe-area-inset-top), 10px) + 42px)'
+                  : showAudioBanner
+                  ? 'calc(max(env(safe-area-inset-top), 10px) + 122px)'
                   : 'calc(max(env(safe-area-inset-top), 10px) + 58px)',
                 bottom: barsHidden
                   ? 0
@@ -964,6 +1140,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               style={{
                 top: barsHidden
                   ? 'calc(max(env(safe-area-inset-top), 10px) + 42px)'
+                  : showAudioBanner
+                  ? 'calc(max(env(safe-area-inset-top), 10px) + 122px)'
                   : 'calc(max(env(safe-area-inset-top), 10px) + 58px)',
                 bottom: barsHidden
                   ? 0

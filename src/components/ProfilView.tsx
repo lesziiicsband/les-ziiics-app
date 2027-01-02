@@ -50,8 +50,9 @@ interface ProfilViewProps {
   cachedPdfCount: number;
   offlineMeta: OfflineMeta;
   isPreloading: boolean;
+  preloadScope: 'all' | 'pupitres' | null;
   preloadProgress: { done: number; total: number } | null;
-  onPreloadOffline: () => void;
+  onPreloadOffline: (scope: 'all' | 'pupitres') => void;
   onClearPdfCache: () => void;
   onRefresh: () => void;
   isSyncing: boolean;
@@ -180,6 +181,7 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
   cachedPdfCount,
   offlineMeta,
   isPreloading,
+  preloadScope,
   preloadProgress,
   onPreloadOffline,
   onClearPdfCache,
@@ -281,6 +283,18 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
       members: membres.filter((m) => getPupitreGroupKey(m.Pupitre_Principal) === group.key),
     }));
   }, [membres]);
+
+  const myPupitres = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [effectivePupitrePrincipal, effectivePupitreSecondaire]
+            .map((p) => (p || '').trim())
+            .filter(Boolean)
+        )
+      ),
+    [effectivePupitrePrincipal, effectivePupitreSecondaire]
+  );
 
   return (
     <div className="space-y-6">
@@ -883,24 +897,55 @@ export const ProfilView: React.FC<ProfilViewProps> = ({
                   />
                 </div>
                 <div className="text-xs font-mono-num text-neutral-500">
-                  {preloadProgress.done}/{preloadProgress.total} ressources traitées
+                  {preloadScope === 'pupitres' && myPupitres.length > 0
+                    ? `Préchargement (${myPupitres.join(' · ')}) : `
+                    : 'Préchargement complet : '}
+                  {preloadProgress.done}/{preloadProgress.total} PDF traités
                 </div>
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={onPreloadOffline}
-              disabled={isPreloading}
-              className="w-full min-h-[48px] px-4 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-[#eab308] disabled:opacity-60 active:scale-[0.99] transition"
-            >
-              <CloudDownload className="w-4 h-4 stroke-[2.2]" />
-              <span>
-                {isPreloading
-                  ? 'Préchargement en cours…'
-                  : 'Tout précharger pour le hors-ligne'}
-              </span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => onPreloadOffline('all')}
+                disabled={isPreloading}
+                className="w-full min-h-[52px] px-3.5 py-2 rounded-xl bg-[#facc15] text-[#0a0a0b] text-xs sm:text-sm font-bold inline-flex flex-col items-center justify-center gap-0.5 hover:bg-[#eab308] disabled:opacity-60 active:scale-[0.99] transition leading-tight"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <CloudDownload className="w-4 h-4 stroke-[2.2] shrink-0" />
+                  <span>
+                    {isPreloading && preloadScope === 'all'
+                      ? 'Préchargement…'
+                      : 'Tout pré-télécharger'}
+                  </span>
+                </span>
+                <span className="text-[10px] font-medium opacity-80">
+                  Tout le répertoire
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onPreloadOffline('pupitres')}
+                disabled={isPreloading || myPupitres.length === 0}
+                className="w-full min-h-[52px] px-3.5 py-2 rounded-xl bg-[#0a0a0b] text-[#facc15] dark:bg-[#1b1b1f] border border-neutral-800 dark:border-[#facc15]/50 text-xs sm:text-sm font-bold inline-flex flex-col items-center justify-center gap-0.5 hover:border-[#eab308] disabled:opacity-50 active:scale-[0.99] transition leading-tight"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <CloudDownload className="w-4 h-4 stroke-[2.2] shrink-0" />
+                  <span>
+                    {isPreloading && preloadScope === 'pupitres'
+                      ? 'Préchargement…'
+                      : myPupitres.length > 1
+                      ? 'Pré-télécharger mes pupitres'
+                      : 'Pré-télécharger mon pupitre'}
+                  </span>
+                </span>
+                <span className="text-[10px] font-medium text-neutral-300 truncate max-w-full">
+                  {myPupitres.length > 0 ? myPupitres.join(' · ') : 'Aucun pupitre défini'}
+                </span>
+              </button>
+            </div>
 
             <div className="flex gap-2">
               <button

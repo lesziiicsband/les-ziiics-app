@@ -28,11 +28,13 @@ export interface BandAudioContextValue {
   loadingTrack: BandAudioTrack | null;
   loadingProgress: BandAudioProgress | null;
   status: BandAudioStatus;
+  isPaused: boolean;
   error: string | null;
   errorTrackId: string | null;
   currentTime: number;
   duration: number;
   toggleTrack: (track: BandAudioTrack) => void;
+  togglePause: () => void;
   stop: () => void;
   seek: (seconds: number) => void;
   clearError: () => void;
@@ -441,6 +443,7 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [loadingTrack, setLoadingTrack] = useState<BandAudioTrack | null>(null);
   const [loadingProgress, setLoadingProgress] = useState<BandAudioProgress | null>(null);
   const [status, setStatus] = useState<BandAudioStatus>('idle');
+  const [isPaused, setIsPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorTrackId, setErrorTrackId] = useState<string | null>(null);
   const [errorTrackUrl, setErrorTrackUrl] = useState<string | null>(null);
@@ -556,6 +559,7 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     playTokenRef.current += 1;
     resetAudioElement();
     setStatus('idle');
+    setIsPaused(false);
     setActiveTrack(null);
     setCurrentTime(0);
     setDuration(0);
@@ -563,6 +567,23 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setErrorTrackId(null);
     setErrorTrackUrl(null);
   }, [cancelPendingFetch, resetAudioElement]);
+
+  const togglePause = useCallback(() => {
+    const el = audioRef.current;
+    if (!el || !activeTrackRef.current || statusRef.current !== 'playing') return;
+    if (el.paused) {
+      const p = el.play();
+      setIsPaused(false);
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          setIsPaused(true);
+        });
+      }
+    } else {
+      el.pause();
+      setIsPaused(true);
+    }
+  }, []);
 
   const clearError = useCallback(() => {
     setError(null);
@@ -654,6 +675,7 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (playTokenRef.current !== playToken) return;
           clearPlayStartTimeout();
           setStatus('playing');
+          setIsPaused(false);
           setLoadingTrack(null);
           setLoadingProgress(null);
           setError(null);
@@ -669,6 +691,7 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (playTokenRef.current !== playToken) return;
           resetAudioElement();
           setStatus('idle');
+          setIsPaused(false);
           setCurrentTime(0);
           setDuration(0);
           setActiveTrack(null);
@@ -966,11 +989,13 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       loadingTrack,
       loadingProgress,
       status,
+      isPaused,
       error,
       errorTrackId,
       currentTime,
       duration,
       toggleTrack,
+      togglePause,
       stop,
       seek,
       clearError,
@@ -981,11 +1006,13 @@ export const BandAudioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       loadingTrack,
       loadingProgress,
       status,
+      isPaused,
       error,
       errorTrackId,
       currentTime,
       duration,
       toggleTrack,
+      togglePause,
       stop,
       seek,
       clearError,
