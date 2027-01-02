@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Download, Share, X, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowDown, CheckCircle2, Download, PlusSquare, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
@@ -9,6 +10,15 @@ interface PWAInstallButtonProps {
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'full' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowIOSGuide(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showIOSGuide]);
 
   if (isInstalled) {
     if (variant === 'compact') return null;
@@ -53,64 +63,91 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'f
           <span>{variant === 'compact' ? 'iOS' : 'Installer sur iPhone / iPad'}</span>
         </button>
 
-        {showIOSGuide && (
-          <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
-            onClick={() => setShowIOSGuide(false)}
-          >
+        {showIOSGuide &&
+          typeof document !== 'undefined' &&
+          createPortal(
             <div
-              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 p-6 pb-8 sm:pb-6 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Installer sur iPhone / iPad"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 pt-[calc(env(safe-area-inset-top)+16px)] pb-[calc(env(safe-area-inset-bottom)+16px)]"
+              onClick={() => setShowIOSGuide(false)}
             >
-              <div className="flex items-start justify-between gap-4">
-                <h3 className="font-display text-2xl font-bold tracking-tight text-neutral-950 dark:text-white">
-                  Installer sur iPhone / iPad
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowIOSGuide(false)}
-                  aria-label="Fermer"
-                  className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 flex items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <ol className="mt-4 space-y-3 text-sm text-neutral-700 dark:text-neutral-300">
-                <li className="flex items-start gap-3">
-                  <span className="font-mono-num text-xs font-bold text-[#0a0a0b] bg-[#facc15] w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5">
-                    1
-                  </span>
-                  <span>
-                    Appuyez sur le bouton <strong>Partager</strong> dans la barre de Safari.
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <span className="font-mono-num text-xs font-bold text-[#0a0a0b] bg-[#facc15] w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5">
-                    2
-                  </span>
-                  <span>
-                    Faites défiler et choisissez <strong>Sur l’écran d’accueil</strong>.
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <span className="font-mono-num text-xs font-bold text-[#0a0a0b] bg-[#facc15] w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5">
-                    3
-                  </span>
-                  <span>
-                    Confirmez avec <strong>Ajouter</strong> pour ouvrir Les Ziiics en plein écran et hors-ligne.
-                  </span>
-                </li>
-              </ol>
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(false)}
-                className="mt-6 w-full min-h-[48px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] transition"
+              <div
+                className="w-full max-w-sm max-h-[82dvh] rounded-2xl bg-white dark:bg-[#121215] border border-neutral-200 dark:border-neutral-800 shadow-2xl flex flex-col overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
               >
-                Compris
-              </button>
-            </div>
-          </div>
-        )}
+                <div className="shrink-0 flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-neutral-100 dark:border-neutral-800">
+                  <h3 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-neutral-950 dark:text-white leading-tight">
+                    Installer sur iPhone / iPad
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowIOSGuide(false)}
+                    aria-label="Fermer"
+                    className="min-h-[40px] min-w-[40px] -mr-2 flex items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 dark:hover:text-white dark:hover:bg-neutral-800 shrink-0 transition"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3">
+                  <ol className="space-y-3 text-sm text-neutral-700 dark:text-neutral-300">
+                    <li className="flex items-start gap-3">
+                      <span className="font-mono-num text-xs font-bold text-[#0a0a0b] bg-[#facc15] w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5">
+                        1
+                      </span>
+                      <span className="leading-snug">
+                        Appuyez sur{' '}
+                        <strong className="inline-flex items-center gap-1 align-middle text-neutral-950 dark:text-white">
+                          <Share className="w-3.5 h-3.5 text-[#ca8a04] dark:text-[#facc15]" />
+                          Partager
+                        </strong>{' '}
+                        dans la barre de Safari.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-3">
+                      <span className="font-mono-num text-xs font-bold text-[#0a0a0b] bg-[#facc15] w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5">
+                        2
+                      </span>
+                      <span className="leading-snug">
+                        Choisissez{' '}
+                        <strong className="inline-flex items-center gap-1 align-middle text-neutral-950 dark:text-white">
+                          <PlusSquare className="w-3.5 h-3.5 text-[#ca8a04] dark:text-[#facc15]" />
+                          Sur l’écran d’accueil
+                        </strong>
+                        .
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-3">
+                      <span className="font-mono-num text-xs font-bold text-[#0a0a0b] bg-[#facc15] w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5">
+                        3
+                      </span>
+                      <span className="leading-snug">
+                        Confirmez avec <strong className="text-neutral-950 dark:text-white">Ajouter</strong> pour utiliser Les Ziiics en plein écran et hors ligne.
+                      </span>
+                    </li>
+                  </ol>
+
+                  <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3 py-2 flex items-center gap-2 text-xs font-medium text-amber-900 dark:text-amber-200">
+                    <ArrowDown className="w-4 h-4 shrink-0 text-[#ca8a04] dark:text-[#facc15]" />
+                    <span>Sur iPhone, le bouton Partager se trouve en bas du navigateur.</span>
+                  </div>
+                </div>
+
+                <div className="shrink-0 px-5 pt-2 pb-4 border-t border-neutral-100 dark:border-neutral-800">
+                  <button
+                    type="button"
+                    onClick={() => setShowIOSGuide(false)}
+                    className="w-full min-h-[46px] rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold hover:bg-[#eab308] active:scale-[0.99] transition"
+                  >
+                    Compris
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )}
       </>
     );
   }
