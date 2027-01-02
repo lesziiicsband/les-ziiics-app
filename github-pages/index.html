@@ -1552,13 +1552,14 @@
             const ctx = liveCanvas.getContext('2d');
             if (!ctx) return;
 
-            const baseViewport = page.getViewport({ scale: 1 });
+            const effectiveRotation = ((page.rotate || 0) + (Number(pm.rotation) || 0)) % 360;
+            const baseViewport = page.getViewport({ scale: 1, rotation: effectiveRotation });
             // Fit-to-width edge-to-edge (0–2px side margin) on smartphone, tablet, and PC
             const fitScale = Math.max(10, w - 2) / baseViewport.width;
             const appliedScale = fitScale * ((Number(pm.zoom) || 100) / 100);
             const dpr = Math.min(window.devicePixelRatio || 1, 3);
-            const cssViewport = page.getViewport({ scale: appliedScale });
-            const renderViewport = page.getViewport({ scale: appliedScale * dpr });
+            const cssViewport = page.getViewport({ scale: appliedScale, rotation: effectiveRotation });
+            const renderViewport = page.getViewport({ scale: appliedScale * dpr, rotation: effectiveRotation });
 
             liveCanvas.width = Math.max(1, Math.floor(renderViewport.width));
             liveCanvas.height = Math.max(1, Math.floor(renderViewport.height));
@@ -2230,9 +2231,17 @@
           return { visible: Boolean(track), track, pieceTrack };
         }
 
+        function getPdfViewportInfo() {
+          const mq = window.matchMedia && window.matchMedia('(orientation: landscape)');
+          const isLandscape = mq ? mq.matches : window.innerWidth > window.innerHeight;
+          const isCompactLandscape = Boolean(isLandscape && window.innerHeight <= 560);
+          return { isLandscape, isCompactLandscape };
+        }
+
         function renderPdfAudioBannerHtml() {
           const info = getPdfAudioBannerState();
           if (!info.visible || !info.track) return '';
+          const { isCompactLandscape } = getPdfViewportInfo();
           const t = info.track;
           const isLoading = bandAudio.status === 'loading';
           const isPlaying = bandAudio.status === 'playing' && !bandAudio.isPaused;
@@ -2270,12 +2279,25 @@
             ? 'Reprendre la lecture'
             : 'Lire l’audio';
           const btnIcon = isLoading
-            ? '<svg class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>'
+            ? `<svg class="${isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`
             : isPlaying
-            ? '<svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
-            : '<svg class="w-4 h-4 fill-current ml-0.5" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+            ? `<svg class="${isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`
+            : `<svg class="${isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current ml-0.5" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+          const sidePad = 'pl-[max(env(safe-area-inset-left),12px)] pr-[max(env(safe-area-inset-right),12px)] sm:pl-[max(env(safe-area-inset-left),16px)] sm:pr-[max(env(safe-area-inset-right),16px)]';
 
-          return `<div role="region" aria-label="Lecteur audio de la partition" class="shrink-0 z-20 bg-[#111114]/95 border-b border-neutral-800 px-3 sm:px-4 py-2 flex flex-col gap-1.5 backdrop-blur-sm">
+          if (isCompactLandscape) {
+            return `<div role="region" aria-label="Lecteur audio de la partition" class="shrink-0 z-20 bg-[#111114]/95 border-b border-neutral-800 ${sidePad} py-1 flex items-center gap-2 backdrop-blur-sm">
+              <button type="button" data-action="pdf-audio-play" ${isLoading && !bandAudio.activeTrack ? 'disabled' : ''} aria-label="${esc(btnLabel)}" title="${esc(btnLabel)}" class="min-h-[30px] min-w-[30px] rounded-lg flex items-center justify-center shrink-0 transition bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308] disabled:opacity-60">${btnIcon}</button>
+              ${isActiveOrLoading ? `<button type="button" data-action="audio-stop" aria-label="Arrêter la lecture audio" title="Arrêter" class="min-h-[30px] min-w-[30px] rounded-lg flex items-center justify-center shrink-0 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition"><svg class="w-3 h-3 fill-current" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>` : ''}
+              <div class="min-w-0 max-w-[34%] flex items-center gap-1.5 shrink">
+                <span class="text-xs font-bold text-white truncate leading-none">${t.numero !== undefined && Number.isFinite(Number(t.numero)) ? `<span class="font-mono-num text-[#facc15] mr-1">#${esc(t.numero)}</span>` : ''}${esc(t.title || '')}</span>
+              </div>
+              <input id="pdf-audio-range" type="range" min="0" max="${maxDur > 0 ? maxDur : 100}" step="0.1" value="${canSeek ? safeVal : 0}" ${canSeek ? '' : 'disabled'} aria-label="Position de lecture audio" class="flex-1 min-w-[90px] h-1.5 rounded-full accent-[#facc15] bg-white/15 cursor-pointer disabled:opacity-40 disabled:cursor-default" />
+              <span id="pdf-audio-time" class="text-[11px] font-mono-num tabular-nums text-neutral-300 whitespace-nowrap shrink-0">${formatAudioTime(safeVal)} / ${formatAudioTime(maxDur)}</span>
+            </div>`;
+          }
+
+          return `<div role="region" aria-label="Lecteur audio de la partition" class="shrink-0 z-20 bg-[#111114]/95 border-b border-neutral-800 ${sidePad} py-2 flex flex-col gap-1.5 backdrop-blur-sm">
             <div class="flex items-center gap-2 min-w-0">
               <button type="button" data-action="pdf-audio-play" ${isLoading && !bandAudio.activeTrack ? 'disabled' : ''} aria-label="${esc(btnLabel)}" title="${esc(btnLabel)}" class="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center shrink-0 transition bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308] disabled:opacity-60">${btnIcon}</button>
               <div class="min-w-0 flex-1">
@@ -2299,9 +2321,18 @@
           const pm = state.pdfModal;
           if (!pm) return;
           const barsHidden = Boolean(pm.fs);
+          const { isCompactLandscape } = getPdfViewportInfo();
           const { visible: showBanner } = getPdfAudioBannerState();
-          const topVal = `calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : showBanner ? '122px' : '58px'})`;
-          const bottomVal = barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)';
+          const stage = document.getElementById('pdf-stage');
+          let topVal = `calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : showBanner ? (isCompactLandscape ? '84px' : '122px') : (isCompactLandscape ? '42px' : '58px')})`;
+          let bottomVal = barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)';
+          if (stage) {
+            const rect = stage.getBoundingClientRect();
+            if (rect.height > 0) {
+              topVal = `${Math.max(0, Math.round(rect.top))}px`;
+              bottomVal = `${Math.max(0, Math.round(window.innerHeight - rect.bottom))}px`;
+            }
+          }
           document.querySelectorAll('[data-pdf-edge]').forEach((btn) => {
             btn.style.top = topVal;
             btn.style.bottom = bottomVal;
@@ -5367,8 +5398,15 @@
             const lyricsSizeIdx = Math.max(0, Math.min(4, Number.isFinite(pm.lyricsSizeIdx) ? pm.lyricsSizeIdx : 2));
             const lyricsFontClasses = ['text-base leading-relaxed', 'text-lg leading-relaxed', 'text-xl sm:text-2xl leading-relaxed', 'text-2xl sm:text-3xl leading-snug', 'text-3xl sm:text-4xl leading-snug'];
             const fitZoom = (Number(pm.zoom) || 100) <= 100;
-            root.innerHTML = `<div id="pdf-fs-root" class="fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh] min-h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none" role="dialog" aria-modal="true" aria-label="Lecteur PDF : ${esc(pm.title)}">
-              ${barsHidden ? `<div class="px-3 pt-[max(env(safe-area-inset-top),10px)] pb-1.5 bg-[#0a0a0b] border-b border-white/10 flex items-center justify-between gap-2 shrink-0 z-30">
+            const rot = ((Number(pm.rotation) || 0) % 360 + 360) % 360;
+            const isSideways = rot === 90 || rot === 270;
+            const { isLandscape, isCompactLandscape } = getPdfViewportInfo();
+            pm._lastCompactLandscape = isCompactLandscape;
+            const sidePad = 'pl-[max(env(safe-area-inset-left),12px)] pr-[max(env(safe-area-inset-right),12px)]';
+            const sidePadSm = `${sidePad} sm:pl-[max(env(safe-area-inset-left),16px)] sm:pr-[max(env(safe-area-inset-right),16px)]`;
+            const topBtnSz = isCompactLandscape ? 'min-h-[34px] min-w-[34px]' : 'min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px]';
+            root.innerHTML = `<div id="pdf-fs-root" data-orientation="${isLandscape ? 'landscape' : 'portrait'}" class="fixed inset-0 z-[60] flex flex-col w-[100dvw] h-[100dvh] min-h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none" role="dialog" aria-modal="true" aria-label="Lecteur PDF : ${esc(pm.title)}">
+              ${barsHidden ? `<div class="${sidePad} ${isCompactLandscape ? 'pt-[max(env(safe-area-inset-top),6px)] pb-1' : 'pt-[max(env(safe-area-inset-top),10px)] pb-1.5'} bg-[#0a0a0b] border-b border-white/10 flex items-center justify-between gap-2 shrink-0 z-30">
                 <button type="button" data-action="pdf-toggle-bars" aria-label="Afficher les barres" title="Afficher les barres" class="min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-100 bg-neutral-900/90 border border-white/10 hover:text-[#facc15] hover:border-[#facc15]/40">
                   <svg class="w-4 h-4 shrink-0 text-[#facc15]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
                   <span>Barres</span>
@@ -5382,33 +5420,34 @@
                   </button>` : ''}
                   <button type="button" data-action="close-modal" aria-label="Fermer la partition" title="Fermer" class="min-h-[34px] min-w-[34px] rounded-lg inline-flex items-center justify-center text-neutral-100 bg-neutral-900/90 border border-white/10 hover:text-[#facc15]">✕</button>
                 </div>
-              </div>` : `<div class="flex items-center justify-between gap-2 px-3 sm:px-4 pt-[max(env(safe-area-inset-top),10px)] pb-2 min-h-[56px] border-b border-neutral-800 bg-[#0a0a0b] shrink-0 z-30">
+              </div>` : `<div class="flex items-center justify-between gap-2 ${sidePadSm} ${isCompactLandscape ? 'pt-[max(env(safe-area-inset-top),6px)] pb-1 min-h-[42px]' : 'pt-[max(env(safe-area-inset-top),10px)] pb-2 min-h-[56px]'} border-b border-neutral-800 bg-[#0a0a0b] shrink-0 z-30">
                 <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2 text-xs text-neutral-400">
+                  <div class="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-neutral-400 leading-tight">
                     <b class="text-[#facc15] font-mono-num">#${pm.numero}</b>
                     <span class="truncate">${esc(pm.label)}</span>
                     ${isMultiPage ? `<span>·</span><span data-pdf-page-label class="font-mono-num text-neutral-200 font-semibold whitespace-nowrap">${esc(pageLabel)}</span>` : ''}
                     ${cached ? `<span>·</span><span class="text-emerald-400 font-semibold whitespace-nowrap">Hors ligne OK</span>` : ''}
                   </div>
-                  <div class="font-display text-xl font-bold leading-tight truncate">${esc(pm.title)}</div>
+                  <div class="font-display ${isCompactLandscape ? 'text-base sm:text-lg' : 'text-xl'} font-bold leading-tight truncate">${esc(pm.title)}</div>
                 </div>
                 <div class="flex items-center gap-0.5 sm:gap-1 shrink-0">
                   <div id="pdf-zoom-desktop" class="${showLyrics ? 'hidden' : 'hidden sm:flex'} items-center gap-0.5">
-                    <button data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl hover:bg-neutral-800">−</button>
-                    <span data-pdf-zoom-label class="font-mono-num text-xs w-10 text-center">${pm.zoom}%</span>
-                    <button data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl hover:bg-neutral-800">+</button>
+                    <button data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="${isCompactLandscape ? 'min-h-[34px] min-w-[34px]' : 'min-h-[42px] min-w-[42px]'} flex items-center justify-center rounded-xl hover:bg-neutral-800">−</button>
+                    <button type="button" data-action="pdf-fit-reset" data-pdf-zoom-label title="Ajuster à la largeur (100%)" aria-label="Zoom ${pm.zoom}% — toucher pour réajuster à 100%" class="${isCompactLandscape ? 'min-h-[34px]' : 'min-h-[42px]'} font-mono-num text-xs font-bold w-11 text-center rounded-xl hover:bg-neutral-800 ${Number(pm.zoom) === 100 ? 'text-neutral-300' : 'text-[#facc15]'}">${pm.zoom}%</button>
+                    <button data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="${isCompactLandscape ? 'min-h-[34px] min-w-[34px]' : 'min-h-[42px] min-w-[42px]'} flex items-center justify-center rounded-xl hover:bg-neutral-800">+</button>
                   </div>
-                  ${pmAudioUrl ? renderAudioPlayBtn(pmAudioKey, pm.numero, pm.title, pmAudioUrl, 'dark') : ''}
-                  ${pmShowLyricsToggle ? `<button type="button" data-action="pdf-toggle-lyrics" data-has-lyrics="${hasLyrics ? '1' : '0'}" aria-pressed="${showLyrics ? 'true' : 'false'}" aria-label="${showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}" title="${showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${showLyrics ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]' : hasLyrics ? 'text-neutral-100 hover:bg-neutral-800 hover:text-[#facc15]' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'}">
-                    <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg>
+                  ${!showLyrics ? `<button type="button" data-action="pdf-rotate" aria-label="Pivoter la partition (${rot}°)" title="${rot === 0 ? 'Pivoter (90°)' : `Pivoter (${rot}° → ${(rot + 90) % 360}°)`}" class="${topBtnSz} flex items-center justify-center rounded-xl transition shrink-0 ${rot !== 0 ? 'bg-[#facc15]/20 text-[#facc15] border border-[#facc15]/50' : 'text-neutral-300 hover:bg-neutral-800 hover:text-[#facc15]'}"><svg class="${isCompactLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px] sm:w-5 sm:h-5'}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>` : ''}
+                  ${pmAudioUrl ? renderAudioPlayBtn(pmAudioKey, pm.numero, pm.title, pmAudioUrl, isCompactLandscape ? 'dark-compact' : 'dark') : ''}
+                  ${pmShowLyricsToggle ? `<button type="button" data-action="pdf-toggle-lyrics" data-has-lyrics="${hasLyrics ? '1' : '0'}" aria-pressed="${showLyrics ? 'true' : 'false'}" aria-label="${showLyrics ? 'Retour à la partition' : 'Afficher les paroles'}" title="${showLyrics ? 'Retour à la partition' : hasLyrics ? 'Paroles' : 'Paroles (aucune enregistrée)'}" class="${isCompactLandscape ? 'min-h-[34px] min-w-[34px] px-2' : 'min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-2.5'} flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition ${showLyrics ? 'bg-[#facc15] text-[#0a0a0b] hover:bg-[#eab308]' : hasLyrics ? 'text-neutral-100 hover:bg-neutral-800 hover:text-[#facc15]' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'}">
+                    <svg class="${isCompactLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px] sm:w-5 sm:h-5'} shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/><line x1="14" y1="2" x2="14" y2="8"/><line x1="14" y1="8" x2="20" y2="8"/></svg>
                     <span data-lyrics-btn-text class="hidden sm:inline whitespace-nowrap">${showLyrics ? 'Partition' : 'Paroles'}</span>
                   </button>` : ''}
-                  <button data-action="toggle-cache" data-pid="${esc(pm.pieceId || '')}" data-label="${esc(pm.label || '')}" data-url="${esc(safeUrl || directUrl)}" data-cached="${cached ? '1' : '0'}" aria-label="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" title="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl ${cached ? 'text-[#facc15]' : ''} hover:bg-neutral-800">${cached ? '✓' : '↓'}</button>
-                  ${safeUrl && !pm.loadedLocally ? `<a href="${esc(extFallback)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir le PDF dans un nouvel onglet" title="Ouvrir dans un nouvel onglet" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800 hover:text-[#facc15]"><svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>` : ''}
-                  <button data-action="pdf-toggle-bars" aria-label="Masquer les barres" title="Masquer les barres" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-xl text-[#facc15] hover:bg-neutral-800">
-                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
+                  <button data-action="toggle-cache" data-pid="${esc(pm.pieceId || '')}" data-label="${esc(pm.label || '')}" data-url="${esc(safeUrl || directUrl)}" data-cached="${cached ? '1' : '0'}" aria-label="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" title="${cached ? 'Retirer du hors-ligne' : 'Enregistrer hors-ligne'}" class="${topBtnSz} flex items-center justify-center rounded-xl ${cached ? 'text-[#facc15]' : ''} hover:bg-neutral-800">${cached ? '✓' : '↓'}</button>
+                  ${safeUrl && !pm.loadedLocally ? `<a href="${esc(extFallback)}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir le PDF dans un nouvel onglet" title="Ouvrir dans un nouvel onglet" class="${topBtnSz} flex items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800 hover:text-[#facc15]"><svg class="${isCompactLandscape ? 'w-4 h-4' : 'w-[18px] h-[18px] sm:w-5 sm:h-5'}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>` : ''}
+                  <button data-action="pdf-toggle-bars" aria-label="Masquer les barres" title="Masquer les barres" class="${topBtnSz} flex items-center justify-center rounded-xl text-[#facc15] hover:bg-neutral-800">
+                    <svg class="${isCompactLandscape ? 'w-4 h-4' : 'w-5 h-5'}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
                   </button>
-                  <button data-action="close-modal" aria-label="Fermer la partition" class="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] ml-0.5">✕</button>
+                  <button data-action="close-modal" aria-label="Fermer la partition" class="${topBtnSz} rounded-xl bg-neutral-800 hover:bg-[#facc15] hover:text-[#0a0a0b] ml-0.5">✕</button>
                 </div>
               </div>`}
               ${(() => {
@@ -5417,8 +5456,8 @@
                 return `<div id="pdf-audio-banner" class="${bannerInfo.visible && bannerHtml ? 'shrink-0' : 'hidden'}">${bannerHtml}</div>`;
               })()}
               <div id="pdf-audio-error" class="hidden"></div>
-              <div id="pdf-stage" class="relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 ${showLyrics ? 'hidden' : ''} ${fitZoom ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'}">
-                <div class="${isIframeLike && fitZoom ? 'w-full h-full' : 'min-w-full min-h-full'} flex p-0 m-0">
+              <div id="pdf-stage" class="relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${showLyrics ? 'hidden' : ''} ${fitZoom && !isSideways ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'}">
+                <div class="${isIframeLike && fitZoom && rot === 0 ? 'w-full h-full' : 'min-w-full min-h-full'} flex p-0 m-0">
                   ${!safeUrl
                     ? `<div class="m-auto p-6 text-center"><p class="font-display text-2xl font-bold">URL de partition invalide</p><p class="mt-2 text-sm text-neutral-400">Vérifiez le lien PDF (https://) dans votre Google Sheet.</p></div>`
                     : pm.renderMode === 'loading'
@@ -5427,11 +5466,11 @@
                     ? `<div class="m-auto max-w-sm p-6 text-center space-y-3"><p class="font-display text-2xl font-bold">PDF non disponible hors ligne</p><p class="text-sm text-neutral-300 leading-relaxed">Ce PDF n’a pas encore été téléchargé avant de passer hors ligne. Reconnectez-vous puis appuyez sur « Télécharger » ou « Tout précharger » dans Profil.</p><button type="button" data-action="close-modal" class="min-h-[44px] px-5 rounded-xl bg-[#facc15] text-[#0a0a0b] text-sm font-bold">Fermer</button></div>`
                     : pm.renderMode === 'canvas'
                     ? `<canvas id="pdf-canvas" class="block m-auto bg-white shrink-0 ${fitZoom ? 'max-w-full' : ''}"></canvas>`
-                    : `<div id="pdf-iframe-spacer" class="m-auto relative shrink-0 w-full h-full"><iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="w-full h-full border-0 bg-white block" allow="autoplay"></iframe></div>`}
+                    : `<div id="pdf-iframe-spacer" class="m-auto relative shrink-0 overflow-hidden w-full h-full"><iframe id="pdf-iframe" src="${esc(iframeSrc)}" title="Partition ${esc(pm.title)}" class="w-full h-full border-0 bg-white block" allow="autoplay"></iframe></div>`}
                 </div>
                 ${showEdgeZones ? `<div id="pdf-edge-zones" class="${showLyrics ? 'hidden' : ''}">
-                  <button type="button" data-pdf-edge="prev" ${canPrev ? '' : 'disabled'} aria-label="Page précédente" class="fixed left-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : getPdfAudioBannerState().visible ? '122px' : '58px'});bottom:${barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)'};touch-action:manipulation;"></button>
-                  <button type="button" data-pdf-edge="next" ${canNext ? '' : 'disabled'} aria-label="Page suivante" class="fixed right-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : getPdfAudioBannerState().visible ? '122px' : '58px'});bottom:${barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)'};touch-action:manipulation;"></button>
+                  <button type="button" data-pdf-edge="prev" ${canPrev ? '' : 'disabled'} aria-label="Page précédente" class="fixed left-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : getPdfAudioBannerState().visible ? (isCompactLandscape ? '84px' : '122px') : (isCompactLandscape ? '42px' : '58px')});bottom:${barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)'};touch-action:manipulation;"></button>
+                  <button type="button" data-pdf-edge="next" ${canNext ? '' : 'disabled'} aria-label="Page suivante" class="fixed right-0 z-20 w-[16%] sm:w-[12%] max-w-[104px] bg-transparent border-0 outline-none disabled:pointer-events-none active:bg-white/10" style="top:calc(max(env(safe-area-inset-top), 10px) + ${barsHidden ? '42px' : getPdfAudioBannerState().visible ? (isCompactLandscape ? '84px' : '122px') : (isCompactLandscape ? '42px' : '58px')});bottom:${barsHidden ? '0' : 'calc(max(env(safe-area-inset-bottom), 10px) + 52px)'};touch-action:manipulation;"></button>
                 </div>` : ''}
                 <div id="pdf-tap-flash" aria-hidden="true" class="hidden"></div>
               </div>
@@ -5467,10 +5506,10 @@
                   </div>
                 </div>
               </div>
-              ${!barsHidden ? `<div id="pdf-bottom-bar" class="${showLyrics ? 'hidden' : 'sm:hidden flex'} items-center justify-between gap-1.5 px-3 pt-2 pb-[max(env(safe-area-inset-bottom),10px)] border-t border-neutral-800 bg-[#0a0a0b] shrink-0 z-30">
+              ${!barsHidden ? `<div id="pdf-bottom-bar" class="${showLyrics ? 'hidden' : 'sm:hidden flex'} items-center justify-between gap-1.5 ${sidePad} pt-2 pb-[max(env(safe-area-inset-bottom),10px)] border-t border-neutral-800 bg-[#0a0a0b] shrink-0 z-30">
                 <div class="flex items-center gap-1">
                   <button type="button" data-action="pdf-zoom" data-d="-15" aria-label="Réduire le zoom" class="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">−</button>
-                  <span data-pdf-zoom-label class="font-mono-num text-xs font-bold text-[#facc15] w-11 text-center">${pm.zoom}%</span>
+                  <button type="button" data-action="pdf-fit-reset" data-pdf-zoom-label title="Ajuster à la largeur (100%)" aria-label="Zoom ${pm.zoom}% — toucher pour réajuster à 100%" class="min-h-[42px] font-mono-num text-xs font-bold text-[#facc15] w-11 text-center rounded-xl hover:bg-neutral-800 transition">${pm.zoom}%</button>
                   <button type="button" data-action="pdf-zoom" data-d="15" aria-label="Augmenter le zoom" class="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-800 text-white">+</button>
                 </div>
                 ${isMultiPage ? `
@@ -5485,11 +5524,11 @@
               </div>` : ''}
             </div>`;
             if (!showLyrics) {
-              if (pm.renderMode === 'canvas') {
-                requestAnimationFrame(() => renderPdfCanvas());
-              } else if (isIframeLike) {
-                requestAnimationFrame(() => applyPdfIframeScale());
-              }
+              requestAnimationFrame(() => {
+                updatePdfEdgeOffsets();
+                if (pm.renderMode === 'canvas') renderPdfCanvas();
+                else if (isIframeLike) applyPdfIframeScale();
+              });
             }
             syncAudioButtonsDom();
             return;
@@ -6014,6 +6053,7 @@
               savedScrollTop: 0,
               savedScrollLeft: 0,
               zoom: state.prefs.pdfZoom || 100,
+              rotation: 0,
               fs: false,
               page: 1,
               numPages: 0,
@@ -6073,7 +6113,33 @@
               if (fitZoom) { stage.scrollLeft = 0; }
             }
             if (state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
-            else if (state.pdfModal.renderMode === 'iframe') applyPdfIframeScale();
+            else if (state.pdfModal.renderMode === 'iframe' || state.pdfModal.renderMode === 'blob_iframe') applyPdfIframeScale();
+            updatePdfEdgeOffsets();
+          } else if (act === 'pdf-fit-reset' && state.pdfModal) {
+            state.pdfModal.zoom = 100;
+            document.querySelectorAll('[data-pdf-zoom-label]').forEach((el) => {
+              el.textContent = '100%';
+            });
+            const stage = document.getElementById('pdf-stage');
+            const rot = ((Number(state.pdfModal.rotation) || 0) % 360 + 360) % 360;
+            const isSideways = rot === 90 || rot === 270;
+            if (stage) {
+              stage.className = `relative flex-1 w-full min-h-0 bg-neutral-900 p-0 m-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${!isSideways ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'}`;
+              const inner = stage.firstElementChild;
+              if (inner) {
+                const isIf = state.pdfModal.renderMode === 'iframe' || state.pdfModal.renderMode === 'blob_iframe';
+                inner.className = `${isIf && rot === 0 ? 'w-full h-full' : 'min-w-full min-h-full'} flex p-0 m-0`;
+              }
+              const canvas = document.getElementById('pdf-canvas');
+              if (canvas) canvas.classList.add('max-w-full');
+              stage.scrollLeft = 0;
+            }
+            if (state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
+            else if (state.pdfModal.renderMode === 'iframe' || state.pdfModal.renderMode === 'blob_iframe') applyPdfIframeScale();
+            updatePdfEdgeOffsets();
+          } else if (act === 'pdf-rotate' && state.pdfModal) {
+            state.pdfModal.rotation = ((Number(state.pdfModal.rotation) || 0) + 90) % 360;
+            renderModals();
           } else if (act === 'pdf-prev' && state.pdfModal) {
             goPdfPage(-1);
           } else if (act === 'pdf-next' && state.pdfModal) {
@@ -6686,19 +6752,24 @@
         });
 
         let pdfResizeDebounce = null;
+        let pdfResizeSettle = null;
         function applyPdfIframeScale() {
           const pm = state.pdfModal;
-          if (!pm || pm.renderMode !== 'iframe') return;
+          if (!pm || (pm.renderMode !== 'iframe' && pm.renderMode !== 'blob_iframe')) return;
           const stage = document.getElementById('pdf-stage');
           const spacer = document.getElementById('pdf-iframe-spacer');
           const iframe = document.getElementById('pdf-iframe');
           if (!stage || !spacer || !iframe) return;
           const zoom = Math.max(60, Math.min(200, Number(pm.zoom) || 100));
-          if (zoom === 100) {
+          const rot = ((Number(pm.rotation) || 0) % 360 + 360) % 360;
+          const isSideways = rot === 90 || rot === 270;
+          if (zoom === 100 && rot === 0) {
             spacer.style.width = '100%';
             spacer.style.height = '100%';
             spacer.style.minHeight = '100%';
             iframe.style.position = 'static';
+            iframe.style.top = '';
+            iframe.style.left = '';
             iframe.style.width = '100%';
             iframe.style.height = '100%';
             iframe.style.transform = '';
@@ -6709,34 +6780,54 @@
           const h = Math.floor(rect.height);
           if (w <= 0 || h <= 0) return;
           const scale = zoom / 100;
-          spacer.style.width = `${Math.floor(w * scale)}px`;
-          spacer.style.height = `${Math.floor(h * scale)}px`;
+          spacer.style.width = `${Math.max(1, Math.floor((isSideways ? h : w) * scale))}px`;
+          spacer.style.height = `${Math.max(1, Math.floor((isSideways ? w : h) * scale))}px`;
           spacer.style.minHeight = '0';
           iframe.style.position = 'absolute';
-          iframe.style.top = '0';
-          iframe.style.left = '0';
+          iframe.style.top = '50%';
+          iframe.style.left = '50%';
           iframe.style.width = `${w}px`;
           iframe.style.height = `${h}px`;
-          iframe.style.transform = `scale(${scale})`;
-          iframe.style.transformOrigin = 'top left';
+          iframe.style.transform = `translate(-50%, -50%) scale(${scale}) rotate(${rot}deg)`;
+          iframe.style.transformOrigin = 'center center';
         }
-        window.addEventListener('resize', () => {
+        function handlePdfOrientationOrResize(delayMs = 90) {
           if (!state.pdfModal) return;
           if (pdfResizeDebounce) clearTimeout(pdfResizeDebounce);
-          pdfResizeDebounce = setTimeout(() => {
-            if (!state.pdfModal) return;
-            if (state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
-            else if (state.pdfModal.renderMode === 'iframe') applyPdfIframeScale();
-          }, 120);
-        });
-        window.addEventListener('orientationchange', () => {
-          if (pdfResizeDebounce) clearTimeout(pdfResizeDebounce);
-          pdfResizeDebounce = setTimeout(() => {
-            if (!state.pdfModal) return;
-            if (state.pdfModal.renderMode === 'canvas') renderPdfCanvas();
-            else if (state.pdfModal.renderMode === 'iframe') applyPdfIframeScale();
-          }, 160);
-        });
+          if (pdfResizeSettle) clearTimeout(pdfResizeSettle);
+          const apply = () => {
+            const pm = state.pdfModal;
+            if (!pm) return;
+            const { isLandscape, isCompactLandscape } = getPdfViewportInfo();
+            const rootEl = document.getElementById('pdf-fs-root');
+            if (rootEl) rootEl.setAttribute('data-orientation', isLandscape ? 'landscape' : 'portrait');
+            if (pm._lastCompactLandscape !== isCompactLandscape) {
+              renderModals();
+              return;
+            }
+            if ((Number(pm.zoom) || 100) <= 100) {
+              const stage = document.getElementById('pdf-stage');
+              if (stage) stage.scrollLeft = 0;
+            }
+            updatePdfEdgeOffsets();
+            if (pm.renderMode === 'canvas') renderPdfCanvas();
+            else if (pm.renderMode === 'iframe' || pm.renderMode === 'blob_iframe') applyPdfIframeScale();
+          };
+          pdfResizeDebounce = setTimeout(apply, delayMs);
+          pdfResizeSettle = setTimeout(apply, 260);
+        }
+        window.addEventListener('resize', () => handlePdfOrientationOrResize(90));
+        window.addEventListener('orientationchange', () => handlePdfOrientationOrResize(140));
+        try {
+          const pdfOrientMq = window.matchMedia && window.matchMedia('(orientation: landscape)');
+          if (pdfOrientMq) {
+            if (typeof pdfOrientMq.addEventListener === 'function') {
+              pdfOrientMq.addEventListener('change', () => handlePdfOrientationOrResize(90));
+            } else if (typeof pdfOrientMq.addListener === 'function') {
+              pdfOrientMq.addListener(() => handlePdfOrientationOrResize(90));
+            }
+          }
+        } catch {}
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible' && (state.pdfModal || state.lyricsModal)) {
             requestPdfWakeLock();
