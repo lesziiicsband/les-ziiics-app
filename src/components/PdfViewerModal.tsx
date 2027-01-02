@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Maximize2,
   Minus,
   Pause,
   Pencil,
@@ -136,6 +137,27 @@ function clampZoom(val: number): number {
   return Math.max(60, Math.min(200, Math.round(num)));
 }
 
+function getViewportMetrics(): { isLandscape: boolean; width: number; height: number } {
+  if (typeof window === 'undefined') return { isLandscape: false, width: 390, height: 800 };
+  const vv = window.visualViewport;
+  const width = Math.round(vv && vv.width > 0 ? vv.width : window.innerWidth);
+  const height = Math.round(vv && vv.height > 0 ? vv.height : window.innerHeight);
+  const dimsLandscape = width > height;
+  const orientType = window.screen?.orientation?.type;
+  const screenLandscape =
+    typeof orientType === 'string' && orientType.length > 0
+      ? orientType.startsWith('landscape')
+      : undefined;
+  const mqLandscape = window.matchMedia?.('(orientation: landscape)').matches;
+  const isLandscape =
+    width > 0 && height > 0 && Math.abs(width - height) > 10
+      ? dimsLandscape
+      : typeof screenLandscape === 'boolean'
+      ? screenLandscape
+      : Boolean(mqLandscape);
+  return { isLandscape, width, height };
+}
+
 type ViewerRenderMode =
   | 'loading'
   | 'canvas'
@@ -199,16 +221,15 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
   const [viewportInfo, setViewportInfo] = useState<{
     isLandscape: boolean;
+    width: number;
     height: number;
-  }>(() => {
-    if (typeof window === 'undefined') return { isLandscape: false, height: 800 };
-    const mqLandscape = window.matchMedia?.('(orientation: landscape)').matches;
-    const isLandscape =
-      typeof mqLandscape === 'boolean' ? mqLandscape : window.innerWidth > window.innerHeight;
-    return { isLandscape, height: window.innerHeight };
-  });
+  }>(() => getViewportMetrics());
   const isLandscape = viewportInfo.isLandscape;
   const isCompactLandscape = isLandscape && viewportInfo.height <= 560;
+  const isLandscapeRef = useRef<boolean>(isLandscape);
+  const zoomRef = useRef<number>(zoom);
+  isLandscapeRef.current = isLandscape;
+  zoomRef.current = zoom;
 
   const [renderMode, setRenderMode] = useState<ViewerRenderMode>('loading');
   const [localBlobUrl, setLocalBlobUrl] = useState<string>('');
@@ -302,9 +323,23 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
   const handleFitReset = useCallback(() => {
     setZoom(100);
+    zoomRef.current = 100;
     if (stageRef.current) {
       stageRef.current.scrollLeft = 0;
+      stageRef.current.scrollTop = 0;
     }
+    window.requestAnimationFrame(() => {
+      if (stageRef.current) {
+        const rect = stageRef.current.getBoundingClientRect();
+        const nextW = Math.floor(rect.width);
+        const nextH = Math.floor(rect.height);
+        const nextTop = Math.max(0, Math.round(rect.top));
+        const nextBottom = Math.max(0, Math.round(window.innerHeight - rect.bottom));
+        if (nextW > 0 && nextH > 0) {
+          setStageSize({ width: nextW, height: nextH, top: nextTop, bottom: nextBottom });
+        }
+      }
+    });
   }, []);
 
   const toggleLyrics = useCallback(() => {
@@ -350,17 +385,30 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   }, []);
 
   const syncOrientation = useCallback(() => {
-    if (typeof window === 'undefined') return;
-    const mqLandscape = window.matchMedia?.('(orientation: landscape)').matches;
-    const nextLandscape =
-      typeof mqLandscape === 'boolean' ? mqLandscape : window.innerWidth > window.innerHeight;
-    const nextH = window.innerHeight;
+    if (typeof window === 'undefined') return false;
+    const next = getViewportMetrics();
+    const orientationChanged = isLandscapeRef.current !== next.isLandscape;
+    isLandscapeRef.current = next.isLandscape;
     setViewportInfo((prev) => {
-      if (prev.isLandscape === nextLandscape && Math.abs(prev.height - nextH) < 2) {
+      if (
+        prev.isLandscape === next.isLandscape &&
+        Math.abs(prev.width - next.width) < 2 &&
+        Math.abs(prev.height - next.height) < 2
+      ) {
         return prev;
       }
-      return { isLandscape: nextLandscape, height: nextH };
+      return next;
     });
+    if (orientationChanged) {
+      // Auto-refit partition cleanly on every Portrait <-> Landscape switch
+      setZoom(100);
+      zoomRef.current = 100;
+      if (stageRef.current) {
+        stageRef.current.scrollLeft = 0;
+        stageRef.current.scrollTop = 0;
+      }
+    }
+    return orientationChanged;
   }, []);
 
   useLayoutEffect(() => {
@@ -371,7 +419,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       stageRef.current.scrollLeft = 0;
     }
     return () => window.cancelAnimationFrame(raf);
-  }, [measureStage, barsHidden, zoom, showLyrics, showAudioBanner, isCompactLandscape, rotation]);
+  }, [measureStage, barsHidden, zoom, showLyrics, showAudioBanner, isLandscape, isCompactLandscape, rotation]);
 
   useLayoutEffect(() => {
     if (stageRef.current) {
@@ -382,26 +430,33 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
   useEffect(() => {
     let settleTimer: number | null = null;
+    const applyReflow = () => {
+      const changed = syncOrientation();
+      measureStage();
+      if ((changed || zoomRef.current <= 100) && stageRef.current) {
+        stageRef.current.scrollLeft = 0;
+        if (changed) stageRef.current.scrollTop = 0;
+      }
+    };
     const onResizeOrOrient = () => {
       syncOrientation();
       if (resizeTimerRef.current) window.clearTimeout(resizeTimerRef.current);
       if (settleTimer) window.clearTimeout(settleTimer);
-      resizeTimerRef.current = window.setTimeout(() => {
-        syncOrientation();
-        measureStage();
-        if (zoom <= 100 && stageRef.current) {
-          stageRef.current.scrollLeft = 0;
-        }
-      }, 90);
+      resizeTimerRef.current = window.setTimeout(applyReflow, 120);
       // Second delayed measure catches iOS Safari toolbar/safe-area reflow after rotation
-      settleTimer = window.setTimeout(() => {
-        syncOrientation();
-        measureStage();
-      }, 260);
+      settleTimer = window.setTimeout(applyReflow, 280);
     };
     const mq = window.matchMedia?.('(orientation: landscape)');
+    const vv = window.visualViewport;
+    const screenOrient = window.screen?.orientation;
     window.addEventListener('resize', onResizeOrOrient);
     window.addEventListener('orientationchange', onResizeOrOrient);
+    if (vv && typeof vv.addEventListener === 'function') {
+      vv.addEventListener('resize', onResizeOrOrient);
+    }
+    if (screenOrient && typeof screenOrient.addEventListener === 'function') {
+      screenOrient.addEventListener('change', onResizeOrOrient);
+    }
     if (mq) {
       if (typeof mq.addEventListener === 'function') {
         mq.addEventListener('change', onResizeOrOrient);
@@ -414,6 +469,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       if (settleTimer) window.clearTimeout(settleTimer);
       window.removeEventListener('resize', onResizeOrOrient);
       window.removeEventListener('orientationchange', onResizeOrOrient);
+      if (vv && typeof vv.removeEventListener === 'function') {
+        vv.removeEventListener('resize', onResizeOrOrient);
+      }
+      if (screenOrient && typeof screenOrient.removeEventListener === 'function') {
+        screenOrient.removeEventListener('change', onResizeOrOrient);
+      }
       if (mq) {
         if (typeof mq.removeEventListener === 'function') {
           mq.removeEventListener('change', onResizeOrOrient);
@@ -422,7 +483,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         }
       }
     };
-  }, [measureStage, syncOrientation, zoom]);
+  }, [measureStage, syncOrientation]);
 
   const triggerTapFeedback = useCallback((dir: 'prev' | 'next') => {
     if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
@@ -778,7 +839,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   return (
     <div
       data-orientation={isLandscape ? 'landscape' : 'portrait'}
-      className="fixed inset-0 z-[60] flex flex-col w-[100dvw] h-[100dvh] min-h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none"
+      className="fixed inset-0 z-[60] flex flex-col w-full h-[100dvh] min-h-[100dvh] bg-[#0a0a0b] text-white overflow-hidden select-none"
       role="dialog"
       aria-modal="true"
       aria-label={`Lecteur PDF : ${title}`}
@@ -926,6 +987,17 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                   }`}
                 >
                   <Plus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFitReset}
+                  aria-label="Ajuster et recentrer la partition"
+                  title="Ajuster à la largeur et recentrer"
+                  className={`hidden sm:flex items-center justify-center rounded-xl text-neutral-300 hover:bg-neutral-800 hover:text-[#facc15] transition shrink-0 ${
+                    isCompactLandscape ? 'min-h-[34px] min-w-[34px]' : 'min-h-[42px] min-w-[42px]'
+                  }`}
+                >
+                  <Maximize2 className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
@@ -1555,9 +1627,18 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               type="button"
               onClick={() => setZoom((z) => clampZoom(z + 15))}
               aria-label="Augmenter le zoom"
-              className="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl bg-neutral-800 text-white"
+              className="min-h-[42px] min-w-[36px] flex items-center justify-center rounded-xl bg-neutral-800 text-white"
             >
               <Plus className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleFitReset}
+              aria-label="Ajuster et recentrer la partition"
+              title="Ajuster à la largeur et recentrer"
+              className="min-h-[42px] min-w-[36px] flex items-center justify-center rounded-xl bg-neutral-800 text-neutral-200 hover:text-[#facc15] transition"
+            >
+              <Maximize2 className="w-4 h-4" />
             </button>
           </div>
 

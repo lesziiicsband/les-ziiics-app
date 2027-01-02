@@ -7,7 +7,7 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "theme_color": "#0A0A0B",
   "background_color": "#0A0A0B",
   "categories": ["music", "productivity"],
